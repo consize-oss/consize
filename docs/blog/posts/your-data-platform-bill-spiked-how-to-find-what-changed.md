@@ -1,5 +1,5 @@
 ---
-date: 2026-12-7
+date: 2026-12-07
 image: assets/blog/your-data-platform-bill-spiked-how-to-find-what-changed.png
 categories:
   - Guides
