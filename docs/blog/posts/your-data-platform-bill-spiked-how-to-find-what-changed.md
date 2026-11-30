@@ -97,6 +97,5 @@ These habits help:
 - When you find a cause, write down the date, the unit, the cause, the fix, and how
   you confirmed it.
 
-We're building Consize, an open-source tool for making cost changes safer. It isn't
-launched yet, and it doesn't cover data warehouses or lakehouses today.
+We're building Consize, an open-source tool for making cost changes safer.
 See [GitHub](https://github.com/consize-oss/consize).
