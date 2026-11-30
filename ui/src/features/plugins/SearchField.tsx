@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState , useLayoutEffect} from "react";
 import { Search } from "lucide-react";
 
 // Search that applies after a short pause and follows external changes
@@ -19,7 +19,10 @@ export function SearchField({
   const [draft, setDraft] = useState(value);
   const [applied, setApplied] = useState(value);
   const latest = useRef(onChange);
+  //latest.current = onChange;
+  useLayoutEffect(() => {
   latest.current = onChange;
+});
 
   if (applied !== value) {
     setApplied(value);

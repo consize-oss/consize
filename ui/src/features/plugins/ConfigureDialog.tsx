@@ -154,7 +154,7 @@ function ConfigureForm({
       <ModalBody>
         <p className="pb-1 text-xs text-fg-secondary">Complete the required fields to enable this plugin.</p>
 
-        <Row label="Repositories *" labelId={repoLabelId}>
+        {/* <Row label="Repositories *" labelId={repoLabelId}>
           <div
             role="group"
             aria-labelledby={repoLabelId}
@@ -215,7 +215,70 @@ function ConfigureForm({
               longer available and will be removed when you save.
             </p>
           )}
-        </Row>
+        </Row> */}
+        <Row label="Repositories *" labelId={repoLabelId}>
+  <div
+    role="group"
+    aria-labelledby={repoLabelId}
+    aria-describedby={repoHelpId}
+    className={"overflow-hidden rounded-md border " + (needsRepo ? "border-bad-line" : "border-app-border")}
+  >
+    <div className="flex items-center justify-between bg-app-bg px-3 py-3 text-[11px]">
+      <span className="text-fg-muted">Connected accounts</span>
+      {config.connect_url ? (
+        <a
+          href={config.connect_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium text-ok-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
+        >
+          Connect account
+        </a>
+      ) : (
+        <span className="text-fg-muted" title="Connecting accounts isn't available here yet">Connect account</span>
+      )}
+    </div>
+    {config.accounts.length === 0 && (
+      <p className="border-t border-app-border px-3 py-4 text-xs text-fg-muted">
+        No accounts are connected yet. Connect an account to choose repositories.
+      </p>
+    )}
+    {config.accounts.map((account) => (
+      <fieldset key={account.id} aria-labelledby={`${ids}-acct-${account.id}`} className="border-t border-app-border px-3 py-3">
+        <p id={`${ids}-acct-${account.id}`} className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+          <Building2 aria-hidden="true" className="h-3.5 w-3.5" />
+          {account.name}
+        </p>
+        {account.repositories.map((repo) => (
+          <label key={repo.id} className="mt-3 flex cursor-pointer items-center gap-2.5 text-xs text-fg">
+            <input
+              type="checkbox"
+              checked={selected.has(repo.id)}
+              disabled={busy}
+              aria-invalid={needsRepo || undefined}
+              onChange={() => toggle(repo.id)}
+              className="h-3.5 w-3.5 cursor-pointer accent-emerald-600"
+            />
+            {repo.full_name}
+          </label>
+        ))}
+      </fieldset>
+    ))}
+  </div>
+  <p id={repoHelpId} className="mt-2 text-[11px] leading-relaxed text-fg-muted">
+    Select repositories from one or more GitHub App installations.
+  </p>
+  {needsRepo && (
+    <p role="alert" className="mt-2 text-xs text-bad-fg">Select at least one repository to enable this plugin.</p>
+  )}
+  {unavailable.length > 0 && (
+    <p role="status" className="mt-2 text-xs text-warn-fg">
+      {unavailable.length} previously selected {unavailable.length === 1 ? "repository is" : "repositories are"} no
+      longer available and will be removed when you save.
+    </p>
+  )}
+</Row>
+
 
         <div className="mt-2 border-t border-app-border pt-4">
           <button
