@@ -12,7 +12,7 @@ description: >
   look on three common platforms, and what to record for next time.
 ---
 
-# Your Data Platform Bill Spiked. How to Find What Changed
+# How to Find Out Why Your Data Platform Bill Went Up
 ![how to verify a cost change was safe](../../assets/blog/your-data-platform-bill-spiked-how-to-find-what-changed.png)
 
 <!-- more -->
