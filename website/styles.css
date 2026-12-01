@@ -388,7 +388,7 @@ p {
 
 .hero h1 {
   letter-spacing: -.075em;
-  font-size: clamp(3.8rem, 7.9vw, 6.5rem);
+  font-size: clamp(2.6rem, 5.4vw, 4.25rem);
   font-weight: 550;
   line-height: 1.045;
 }
@@ -1544,7 +1544,7 @@ p {
   }
 
   .hero h1 {
-    font-size: clamp(3rem, 9vw, 5.5rem);
+    font-size: clamp(2rem, 6vw, 3.2rem);
   }
 
   .hero-description {
@@ -1778,7 +1778,7 @@ p {
   }
 
   .hero h1 {
-    font-size: clamp(2.85rem, 12.1vw, 3.3rem);
+    font-size: clamp(1.75rem, 7.5vw, 2rem);
   }
 
   .hero-eyebrow {
