@@ -5,7 +5,7 @@
   const setTheme = (theme) => {
     root.dataset.theme = theme;
     themeButton.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`);
-    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#141414' : '#fafafa';
+    document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#090c0b' : '#fcfdfc';
   };
   try { const saved = localStorage.getItem('consize-website-theme'); if (saved === 'light' || saved === 'dark') setTheme(saved); } catch {}
   themeButton.addEventListener('click', () => {
