@@ -55,3 +55,7 @@ func (s MetricsSnapshot) Measurement(key, unit string, at time.Time) (evidence.R
 	}
 	return evidence.Record{}, fmt.Errorf("missing provenance for %s", key)
 }
+
+// ContainerSignal binds measurements to an exact container without inferring
+// per-container demand from a workload aggregate.
+func ContainerSignal(container, signal string) string { return "container:" + container + ":" + signal }

@@ -46,8 +46,14 @@ func (k *K8sPatcher) PrepareSnapshot(ctx context.Context, ns, name string, diff 
 	if err != nil {
 		return snapshot{}, snapshot{}, err
 	}
+	if diff.ResourceVersion != "" && dep.ResourceVersion != diff.ResourceVersion || diff.UID != "" && string(dep.UID) != diff.UID {
+		return snapshot{}, snapshot{}, errors.New("deployment identity or version changed since recommendation")
+	}
 	var request, limit int64
 	for _, c := range dep.Spec.Template.Spec.Containers {
+		if diff.Container != "" && c.Name != diff.Container {
+			continue
+		}
 		r, l := fieldValues(diff.Resource, c.Resources.Requests, c.Resources.Limits)
 		request += r
 		limit += l
@@ -61,6 +67,9 @@ func (k *K8sPatcher) PrepareSnapshot(ctx context.Context, ns, name string, diff 
 	}
 	var proposedReq, proposedLim int64
 	for _, c := range dep.Spec.Template.Spec.Containers {
+		if diff.Container != "" && c.Name != diff.Container {
+			continue
+		}
 		r, l := fieldValues(diff.Resource, c.Resources.Requests, c.Resources.Limits)
 		if r < 0 || l < 0 || (l > 0 && r > l) {
 			return snapshot{}, snapshot{}, errors.New("invalid per-container request or limit")

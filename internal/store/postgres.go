@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -146,7 +147,9 @@ func marshal(value any) ([]byte, error) { return json.Marshal(value) }
 
 func decode[T any](data []byte) (T, error) {
 	var value T
-	err := json.Unmarshal(data, &value)
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&value)
 	return value, err
 }
 
@@ -207,6 +210,66 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 		return Recommendation{}, err
 	}
 	defer tx.Rollback(ctx)
+	// Serialize bound proposal creation against resource updates and other
+	// evaluations, without imposing new semantics on legacy producers.
+	binding, err := bindingOf(rec)
+	if err != nil {
+		return Recommendation{}, err
+	}
+	replacements := []Recommendation{}
+	if binding != nil {
+		var payload []byte
+		if err := tx.QueryRow(ctx, `SELECT payload FROM resources WHERE id=$1 FOR UPDATE`, rec.ResourceID).Scan(&payload); err != nil {
+			return Recommendation{}, notFound(err)
+		}
+		current, err := decode[resource.Resource](payload)
+		if err != nil {
+			return Recommendation{}, err
+		}
+		if err = ValidateRecommendationResource(rec, current); err != nil {
+			return Recommendation{}, err
+		}
+		rows, err := tx.Query(ctx, `SELECT payload FROM recommendations WHERE resource_id=$1 AND algorithm_id=$2 AND status IN ('pending','planned','approved') ORDER BY id FOR UPDATE`, rec.ResourceID, rec.AlgorithmID)
+		if err != nil {
+			return Recommendation{}, err
+		}
+		var duplicate *Recommendation
+		for rows.Next() {
+			var raw []byte
+			if err = rows.Scan(&raw); err != nil {
+				break
+			}
+			prior, e := decode[Recommendation](raw)
+			if e != nil {
+				err = e
+				break
+			}
+			same, replace, e := boundRecommendationMatch(rec, prior, now)
+			if e != nil {
+				err = e
+				break
+			}
+			if same {
+				copy := prior
+				duplicate = &copy
+			}
+			if replace {
+				replacements = append(replacements, prior)
+			}
+		}
+		readErr := rows.Err()
+		rows.Close()
+		if err != nil {
+			return Recommendation{}, err
+		}
+		if readErr != nil {
+			return Recommendation{}, readErr
+		}
+		if duplicate != nil {
+			return *duplicate, nil
+		}
+	}
+
 	if err := tx.QueryRow(ctx, `INSERT INTO recommendations(resource_id,plugin_id,algorithm_id,status,expires_at,payload,created_at,updated_at)
         VALUES($1,$2,$3,$4,NULLIF($5,'0001-01-01T00:00:00Z')::timestamptz,'{}',$6,$7) RETURNING id`, rec.ResourceID, rec.PluginID, rec.AlgorithmID, rec.Status, rec.ExpiresAt.Format(time.RFC3339Nano), now, now).Scan(&rec.ID); err != nil {
 		return Recommendation{}, fmt.Errorf("create recommendation: %w", err)
@@ -214,6 +277,19 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 	payload, _ := marshal(rec)
 	if _, err := tx.Exec(ctx, `UPDATE recommendations SET payload=$2 WHERE id=$1`, rec.ID, payload); err != nil {
 		return Recommendation{}, err
+	}
+	for _, prior := range replacements {
+		prior.Status = RecommendationSuperseded
+		prior.SupersededBy = rec.ID
+		prior.StatusReason = "new headroom inputs"
+		prior.UpdatedAt = now
+		payload, err := marshal(prior)
+		if err != nil {
+			return Recommendation{}, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE recommendations SET status=$2,payload=$3,updated_at=$4 WHERE id=$1`, prior.ID, prior.Status, payload, now); err != nil {
+			return Recommendation{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Recommendation{}, err

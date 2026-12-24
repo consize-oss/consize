@@ -28,11 +28,14 @@ type Config struct {
 }
 
 type PatchDiff struct {
-	Resource      string `json:"resource"`
-	CurrentReq    int64  `json:"current_request"`
-	ProposedReq   int64  `json:"proposed_request"`
-	CurrentLimit  int64  `json:"current_limit"`
-	ProposedLimit int64  `json:"proposed_limit"`
+	Container       string `json:"container,omitempty"`
+	ResourceVersion string `json:"resource_version,omitempty"`
+	UID             string `json:"uid,omitempty"`
+	Resource        string `json:"resource"`
+	CurrentReq      int64  `json:"current_request"`
+	ProposedReq     int64  `json:"proposed_request"`
+	CurrentLimit    int64  `json:"current_limit"`
+	ProposedLimit   int64  `json:"proposed_limit"`
 }
 
 type Patcher interface {
@@ -122,6 +125,10 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 	if err != nil {
 		return plugin.ActionPlan{}, err
 	}
+	if patch.Container != "" {
+		patch.ResourceVersion, _ = input.Resource.Metadata["resource_version"].(string)
+		patch.UID, _ = input.Resource.Metadata["uid"].(string)
+	}
 	if patch.CurrentReq <= 0 || patch.ProposedReq > patch.CurrentReq || patch.ProposedReq < patch.CurrentReq-patch.CurrentReq/4 {
 		return plugin.ActionPlan{}, errors.New("rightsizing requires a positive request and a reduction of no more than 25%")
 	}
@@ -129,7 +136,19 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 		return plugin.ActionPlan{}, errors.New("rightsizing preserves limits; limit changes require a separate action capability")
 	}
 	if p.patcher != nil {
-		req, lim, err := p.patcher.ReadDeploymentResources(ctx, ns, name, patch.Resource)
+		var req, lim int64
+		var err error
+		if patch.Container != "" {
+			scoped, ok := p.patcher.(interface {
+				ReadContainerResources(context.Context, string, string, string, string) (int64, int64, error)
+			})
+			if !ok {
+				return plugin.ActionPlan{}, errors.New("patcher does not support exact container targets")
+			}
+			req, lim, err = scoped.ReadContainerResources(ctx, ns, name, patch.Container, patch.Resource)
+		} else {
+			req, lim, err = p.patcher.ReadDeploymentResources(ctx, ns, name, patch.Resource)
+		}
 		if err != nil {
 			return plugin.ActionPlan{}, err
 		}
@@ -161,8 +180,18 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 	if patch.Resource == "cpu" {
 		suffix = "_millicores"
 	}
-	plan.AppliedState[patch.Resource+"_request"+suffix] = patch.ProposedReq
-	plan.AppliedState[patch.Resource+"_limit"+suffix] = patch.ProposedLimit
+	proposedTotal := patch.ProposedReq
+	if patch.Container != "" {
+		currentTotal := int64Value(input.Resource.CurrentState[patch.Resource+"_request"+suffix])
+		if currentTotal < patch.CurrentReq {
+			return plugin.ActionPlan{}, errors.New("invalid aggregate request for container target")
+		}
+		proposedTotal = currentTotal - patch.CurrentReq + patch.ProposedReq
+	}
+	plan.AppliedState[patch.Resource+"_request"+suffix] = proposedTotal
+	if patch.Container == "" {
+		plan.AppliedState[patch.Resource+"_limit"+suffix] = patch.ProposedLimit
+	}
 	if recoverable, ok := p.patcher.(snapshotPatcher); ok {
 		original, target, err := recoverable.PrepareSnapshot(ctx, ns, name, patch)
 		if err != nil {

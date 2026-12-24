@@ -165,6 +165,22 @@ type containerShare struct {
 }
 
 func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
+	if diff.Container != "" {
+		for i := range containers {
+			c := &containers[i]
+			if c.Name != diff.Container {
+				continue
+			}
+			req, lim := fieldValues(diff.Resource, c.Resources.Requests, c.Resources.Limits)
+			if req != diff.CurrentReq || lim != diff.CurrentLimit || diff.ProposedReq <= 0 || diff.ProposedLimit != lim {
+				return false
+			}
+			setField(c, diff.Resource, true, diff.ProposedReq)
+			return true
+		}
+		return false
+	}
+
 	var targets []containerShare
 	var totalReq int64
 	for i, c := range containers {
@@ -249,4 +265,18 @@ func setField(c *corev1.Container, kind string, request bool, value int64) {
 		c.Resources.Limits = corev1.ResourceList{}
 	}
 	c.Resources.Limits[name] = q
+}
+
+func (k *K8sPatcher) ReadContainerResources(ctx context.Context, namespace, name, container, kind string) (int64, int64, error) {
+	dep, err := k.client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, c := range dep.Spec.Template.Spec.Containers {
+		if c.Name == container {
+			r, l := fieldValues(kind, c.Resources.Requests, c.Resources.Limits)
+			return r, l, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("container target no longer exists")
 }

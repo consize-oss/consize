@@ -105,6 +105,9 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if err != nil {
 		return store.Job{}, err
 	}
+	if err = store.ValidateRecommendationResource(rec, res); err != nil {
+		return store.Job{}, err
+	}
 	action, err := c.plugins.ActionPlugin(rec.PluginID, res.Type, rec.ActionType)
 	if err != nil {
 		return store.Job{}, err
@@ -171,7 +174,7 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 		return store.Job{}, errors.New("baseline evidence is stale or mismatched")
 	}
 	if rec.AlgorithmID == recommender.BuiltInHeadroomAlgorithmID {
-		assessment := recommender.AssessConfidence(c.recommendationCfg, res, baseline, c.now())
+		assessment := recommender.ConfidenceForRecommendation(c.recommendationCfg, rec, res, baseline, c.now())
 		if assessment.Label == "low" {
 			return store.Job{}, fmt.Errorf("recommendation history rejected: %v", assessment.Reasons)
 		}

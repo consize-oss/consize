@@ -153,7 +153,7 @@ func (m *Memory) ListResources(context.Context) ([]resource.Resource, error) {
 	return clone(out), nil
 }
 
-func (m *Memory) CreateRecommendation(_ context.Context, rec Recommendation) (Recommendation, error) {
+func (m *Memory) CreateRecommendation(ctx context.Context, rec Recommendation) (Recommendation, error) {
 	if err := validateRecommendationEvidence(rec); err != nil {
 		return Recommendation{}, err
 	}
@@ -165,7 +165,34 @@ func (m *Memory) CreateRecommendation(_ context.Context, rec Recommendation) (Re
 	if _, ok := m.resources[rec.ResourceID]; !ok {
 		return Recommendation{}, errors.New("recommendation resource does not exist")
 	}
+	if err := ctx.Err(); err != nil {
+		return Recommendation{}, err
+	}
+	if err := ValidateRecommendationResource(rec, m.resources[rec.ResourceID]); err != nil {
+		return Recommendation{}, err
+	}
 	now := m.now().UTC()
+	if rec.Status != "" && rec.Status != RecommendationPending {
+		return Recommendation{}, errors.New("new recommendation must start pending")
+	}
+	if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
+		return Recommendation{}, errors.New("recommendation expiry must be in the future")
+	}
+
+	replacements := map[int64]Recommendation{}
+	for id, prior := range m.recs {
+		duplicate, replace, err := boundRecommendationMatch(rec, prior, now)
+		if err != nil {
+			return Recommendation{}, err
+		}
+		if duplicate {
+			return clone(prior), nil
+		}
+		if replace {
+			replacements[id] = prior
+		}
+	}
+
 	if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
 		return Recommendation{}, errors.New("recommendation expiry must be in the future")
 	}
@@ -198,8 +225,19 @@ func (m *Memory) CreateRecommendation(_ context.Context, rec Recommendation) (Re
 	}
 	rec.CreatedAt = now
 	rec.UpdatedAt = now
+	for id, prior := range replacements {
+		updated := prior
+		updated.Status = RecommendationSuperseded
+		updated.SupersededBy = rec.ID
+		updated.StatusReason = "new headroom inputs"
+		updated.UpdatedAt = now
+		m.recs[id] = updated
+	}
 	m.recs[rec.ID] = clone(rec)
 	if err := m.persistLocked(); err != nil {
+		for id, prior := range replacements {
+			m.recs[id] = prior
+		}
 		delete(m.recs, rec.ID)
 		m.nextRecID--
 		return Recommendation{}, err
