@@ -103,7 +103,7 @@ func TestTypedQueryProvenance(t *testing.T) {
 	if err = s.ValidateRecords(); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Records) != 28 {
+	if len(s.Records) != 36 {
 		t.Fatal("incomplete provenance", len(s.Records))
 	}
 	for _, r := range s.Records {

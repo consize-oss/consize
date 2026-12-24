@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/evidence/quality"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
@@ -105,5 +106,39 @@ func AssessQuality(cfg bootstrap.RecommenderConfig, res resource.Resource, snaps
 	if snapshot.ResourceID != res.ID || snapshot.PluginID != cfg.MetricsPluginID {
 		snapshot.Records = nil
 	}
-	return snapshot.AssessQuality([]quality.Signal{{Name: cfg.MetricKey, Unit: "bytes", PeakName: quality.BaseSignal(cfg.MetricKey) + "_max"}}, quality.Recommendation, thresholds, now)
+	unit := "bytes"
+	if cfg.ResourceKind == "cpu" {
+		unit = "cores"
+	}
+	return snapshot.AssessQuality([]quality.Signal{{Name: cfg.MetricKey, Unit: unit, PeakName: quality.BaseSignal(cfg.MetricKey) + "_max"}}, quality.Recommendation, thresholds, now)
+}
+
+// ConfidenceForRecommendation revalidates the proposal's resource dimension
+// against fresh evidence using operator configuration, never caller thresholds.
+func ConfidenceForRecommendation(cfg bootstrap.RecommenderConfig, rec store.Recommendation, res resource.Resource, snapshot plugin.MetricsSnapshot, at time.Time) ConfidenceReport {
+	kind, _ := rec.Current["resource"].(string)
+	configured := withDefaults(cfg)
+	if kind != "" && kind != configured.ResourceKind {
+		configured.ResourceKind = kind
+		configured.MetricKey = ""
+		configured.CurrentRequestKey = ""
+		configured.CurrentLimitKey = ""
+		configured = withDefaults(configured)
+	}
+	container, _ := rec.Current["container"].(string)
+	if container != "" {
+		key := plugin.ContainerSignal(container, configured.MetricKey)
+		trace, _ := rec.Parameters["headroom"].(map[string]any)
+		originalMetric, _ := trace["metric"].(string)
+		if originalMetric == key {
+			configured.MetricKey = key
+		}
+		for _, record := range snapshot.Records {
+			if record.Signal == key {
+				configured.MetricKey = key
+				break
+			}
+		}
+	}
+	return AssessConfidence(configured, res, snapshot, at)
 }

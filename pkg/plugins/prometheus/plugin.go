@@ -264,6 +264,7 @@ func (p *Plugin) ReadMetricsBetween(ctx context.Context, res resource.Resource, 
 				}
 			}
 		}
+		containerSeries := append([]Series(nil), series...)
 		aggregateDiscarded := 0
 		if mapping.Status == "mapped" && definition.Aggregation != "single-series-custom" {
 			target, _ := targetForMapping(res)
@@ -356,6 +357,16 @@ func (p *Plugin) ReadMetricsBetween(ctx context.Context, res resource.Resource, 
 				return plugin.MetricsSnapshot{}, err
 			}
 			records = append(records, rec)
+			scoped, err := containerRecords(record, containerSeries, cfg, key, stat, p.step, requiredSamples)
+			if err != nil {
+				return plugin.MetricsSnapshot{}, err
+			}
+			for _, containerRecord := range scoped {
+				records = append(records, containerRecord)
+				if containerRecord.Value != nil {
+					signals[containerRecord.Signal] = *containerRecord.Value
+				}
+			}
 		}
 
 	}

@@ -85,21 +85,34 @@ type PrometheusConfig struct {
 	Units                  map[string]string          `json:"units"`
 }
 
+type HeadroomBounds struct {
+	MinimumRequest    int64 `json:"minimum_request,omitempty"`
+	MinimumChange     int64 `json:"minimum_change,omitempty"`
+	Rounding          int64 `json:"rounding,omitempty"`
+	NoChangeTolerance int64 `json:"no_change_tolerance,omitempty"`
+}
 type RecommenderConfig struct {
-	AlgorithmPluginID string         `json:"algorithm_plugin_id,omitempty"`
-	Quality           quality.Config `json:"quality,omitempty"`
-	ConfidenceProfile string         `json:"confidence_profile,omitempty"`
-	Enabled           bool           `json:"enabled"`
-	MetricsPluginID   string         `json:"metrics_plugin_id"`
-	ActionPluginID    string         `json:"action_plugin_id"`
-	ActionType        string         `json:"action_type"`
-	ResourceKind      string         `json:"resource_kind"`
-	MetricKey         string         `json:"metric_key"`
-	CurrentRequestKey string         `json:"current_request_key"`
-	CurrentLimitKey   string         `json:"current_limit_key"`
-	HeadroomRatio     float64        `json:"headroom_ratio"`
-	MinReductionRatio float64        `json:"min_reduction_ratio"`
-	MaxReductionRatio float64        `json:"max_reduction_ratio"`
+	Bounds            map[string]HeadroomBounds `json:"bounds,omitempty"`
+	ResourceKinds     []string                  `json:"resource_kinds,omitempty"`
+	MinimumRequest    int64                     `json:"minimum_request,omitempty"`
+	MinimumChange     int64                     `json:"minimum_change,omitempty"`
+	Rounding          int64                     `json:"rounding,omitempty"`
+	NoChangeTolerance int64                     `json:"no_change_tolerance,omitempty"`
+	LimitStrategy     string                    `json:"limit_strategy,omitempty"`
+	AlgorithmPluginID string                    `json:"algorithm_plugin_id,omitempty"`
+	Quality           quality.Config            `json:"quality,omitempty"`
+	ConfidenceProfile string                    `json:"confidence_profile,omitempty"`
+	Enabled           bool                      `json:"enabled"`
+	MetricsPluginID   string                    `json:"metrics_plugin_id"`
+	ActionPluginID    string                    `json:"action_plugin_id"`
+	ActionType        string                    `json:"action_type"`
+	ResourceKind      string                    `json:"resource_kind"`
+	MetricKey         string                    `json:"metric_key"`
+	CurrentRequestKey string                    `json:"current_request_key"`
+	CurrentLimitKey   string                    `json:"current_limit_key"`
+	HeadroomRatio     float64                   `json:"headroom_ratio"`
+	MinReductionRatio float64                   `json:"min_reduction_ratio"`
+	MaxReductionRatio float64                   `json:"max_reduction_ratio"`
 }
 
 type VerificationConfig struct {

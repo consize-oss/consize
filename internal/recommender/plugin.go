@@ -15,7 +15,7 @@ type adapter struct{ engine *HeadroomRecommender }
 
 func (p *adapter) ID() string { return p.engine.ID() }
 func (p *adapter) Manifest() plugin.Manifest {
-	return plugin.Manifest{ID: p.ID(), DisplayName: "Headroom recommender", Version: "1.0.0", Category: plugin.CategoryAlgorithm, SupportedResourceTypes: []string{resource.TypeKubernetesDeployment}, Capabilities: []string{plugin.CapabilityRecommend}, Runtime: &plugin.RuntimeManifest{SDKRange: ">=1.0.0 <2.0.0", CoreRange: ">=0.3.0-alpha <1.0.0", Provider: "kubernetes", ConfigurationVersion: "1", Distribution: "builtin", Capabilities: []plugin.CapabilityDescriptor{{Name: plugin.CapabilityRecommend, Version: "1.0.0", ResourceTypes: []string{resource.TypeKubernetesDeployment}, Providers: []string{resource.ProviderKubernetes}}}}}
+	return plugin.Manifest{ID: p.ID(), DisplayName: "Headroom recommender", Version: AlgorithmVersion, Category: plugin.CategoryAlgorithm, SupportedResourceTypes: []string{resource.TypeKubernetesDeployment}, Capabilities: []string{plugin.CapabilityRecommend}, Runtime: &plugin.RuntimeManifest{SDKRange: ">=1.0.0 <2.0.0", CoreRange: ">=0.3.0-alpha <1.0.0", Provider: "kubernetes", ConfigurationVersion: "1", Distribution: "builtin", Capabilities: []plugin.CapabilityDescriptor{{Name: plugin.CapabilityRecommend, Version: "1.0.0", ResourceTypes: []string{resource.TypeKubernetesDeployment}, Providers: []string{resource.ProviderKubernetes}}}}}
 }
 func (p *adapter) Health(context.Context) plugin.Health {
 	return plugin.Health{Status: "healthy", Message: "Configured", CheckedAt: time.Now().UTC()}
@@ -45,9 +45,35 @@ func Register(m *plugin.Manager, cfg bootstrap.RecommenderConfig) error {
 	} else if !errors.Is(err, plugin.ErrNotFound) {
 		return err
 	}
-	return m.RegisterRecommender(&adapter{engine: New(cfg)})
+	engine := New(cfg)
+	if _, err := engine.configurations(); err != nil {
+		return err
+	}
+	return m.RegisterRecommender(&adapter{engine: engine})
 }
-func Generate(ctx context.Context, m *plugin.Manager, id string, input Input) ([]store.Recommendation, error) {
+func proposal(rec store.Recommendation) plugin.RecommendationProposal {
+	return plugin.RecommendationProposal{Runtime: rec.Runtime, ResourceID: rec.ResourceID, ActionPluginID: rec.PluginID, ActionType: rec.ActionType, AlgorithmID: rec.AlgorithmID, AlgorithmVersion: rec.AlgorithmVersion, Title: rec.Title, Summary: rec.Summary, Current: rec.Current, Proposed: rec.Proposed, Parameters: rec.Parameters, Confidence: rec.Confidence, Risk: rec.Risk, Evidence: rec.Evidence, EvidenceRefs: rec.EvidenceRefs, EvidenceSnapshot: rec.EvidenceSnapshot}
+}
+func recommendation(v plugin.RecommendationProposal) store.Recommendation {
+	return store.Recommendation{Runtime: v.Runtime, ResourceID: v.ResourceID, PluginID: v.ActionPluginID, ActionType: v.ActionType, AlgorithmID: v.AlgorithmID, AlgorithmVersion: v.AlgorithmVersion, Title: v.Title, Summary: v.Summary, Current: v.Current, Proposed: v.Proposed, Parameters: v.Parameters, Confidence: v.Confidence, Risk: v.Risk, Evidence: v.Evidence, EvidenceRefs: v.EvidenceRefs, EvidenceSnapshot: v.EvidenceSnapshot}
+}
+func (p *adapter) EvaluateRecommendations(ctx context.Context, in plugin.RecommendationInput) ([]plugin.RecommendationEvaluation, error) {
+	results, err := p.engine.Evaluate(ctx, Input{Resource: in.Resource, Evidence: in.Evidence}, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	out := []plugin.RecommendationEvaluation{}
+	for _, r := range results {
+		v := plugin.RecommendationEvaluation{Status: r.Status, Code: r.Code, Message: r.Message, Container: r.Container, ResourceKind: r.ResourceKind, Quality: r.Quality}
+		if r.Recommendation != nil {
+			q := proposal(*r.Recommendation)
+			v.Proposal = &q
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+func Evaluate(ctx context.Context, m *plugin.Manager, id string, input Input) ([]plugin.RecommendationEvaluation, error) {
 	if id == "" {
 		id = BuiltInHeadroomAlgorithmID
 	}
@@ -55,13 +81,40 @@ func Generate(ctx context.Context, m *plugin.Manager, id string, input Input) ([
 	if err != nil {
 		return nil, err
 	}
+	if evaluator, ok := p.(plugin.RecommendationEvaluator); ok {
+		return evaluator.EvaluateRecommendations(ctx, plugin.RecommendationInput{Resource: input.Resource, Evidence: input.Evidence})
+	}
 	proposals, err := p.Recommend(ctx, plugin.RecommendationInput{Resource: input.Resource, Evidence: input.Evidence})
 	if err != nil {
 		return nil, err
 	}
-	out := make([]store.Recommendation, 0, len(proposals))
-	for _, v := range proposals {
-		out = append(out, store.Recommendation{Runtime: v.Runtime, ResourceID: v.ResourceID, PluginID: v.ActionPluginID, ActionType: v.ActionType, AlgorithmID: v.AlgorithmID, AlgorithmVersion: v.AlgorithmVersion, Title: v.Title, Summary: v.Summary, Current: v.Current, Proposed: v.Proposed, Parameters: v.Parameters, Confidence: v.Confidence, Risk: v.Risk, Evidence: v.Evidence, EvidenceRefs: v.EvidenceRefs, EvidenceSnapshot: v.EvidenceSnapshot})
+	out := []plugin.RecommendationEvaluation{}
+	for i := range proposals {
+		out = append(out, plugin.RecommendationEvaluation{Status: "actionable", Code: "proposal", Message: "Provider returned a recommendation.", Proposal: &proposals[i]})
+	}
+	return out, nil
+}
+func FromEvaluation(results []plugin.RecommendationEvaluation) []store.Recommendation {
+	out := []store.Recommendation{}
+	for _, r := range results {
+		if r.Status == "actionable" && r.Proposal != nil {
+			out = append(out, recommendation(*r.Proposal))
+		}
+	}
+	return out
+}
+func Generate(ctx context.Context, m *plugin.Manager, id string, input Input) ([]store.Recommendation, error) {
+	results, err := Evaluate(ctx, m, id, input)
+	if err != nil {
+		return nil, err
+	}
+	out := FromEvaluation(results)
+	if len(out) == 0 {
+		r := []Result{}
+		for _, v := range results {
+			r = append(r, Result{Status: v.Status, Code: v.Code, Message: v.Message, Quality: v.Quality})
+		}
+		return nil, &OutcomeError{Results: r}
 	}
 	return out, nil
 }

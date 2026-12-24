@@ -318,7 +318,7 @@ paths:
       tags: [Product]
       operationId: generateRecommendations
       summary: Generate recommendations
-      description: Reads configured metrics for one resource and persists recommendations produced by the active algorithm.
+      description: Reads configured metrics for one resource, returns independent per-target decisions, and atomically reuses or supersedes bound proposals. No-op and blocked targets do not create recommendations.
       parameters:
         - name: resource_id
           in: query
@@ -337,6 +337,7 @@ paths:
                 properties:
                   recommendations: {type: array, items: {$ref: '#/components/schemas/Recommendation'}}
                   evidence: {$ref: '#/components/schemas/MetricsSnapshot'}
+                  evaluations: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/RecommendationEvaluation'}}
         '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
@@ -578,7 +579,7 @@ components:
       type: string
       enum: [info, warning, error, critical]
     JsonObject: {type: object, additionalProperties: true}
-    Error: {type: object, required: [error], properties: {error: {type: string}, quality: {$ref: '#/components/schemas/EvidenceQualityAssessment'}}}
+    Error: {type: object, required: [error], properties: {error: {type: string}, quality: {$ref: '#/components/schemas/EvidenceQualityAssessment'}, evaluations: {type: array, items: {$ref: '#/components/schemas/RecommendationEvaluation'}}}}
     ActionRequest: {type: object, additionalProperties: false, properties: {mode: {type: string, enum: [approved]}}}
     AuditActor:
       type: object
@@ -791,6 +792,61 @@ components:
         observed_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    RecommendationEvaluation:
+      type: object
+      required: [status, code, message]
+      properties:
+        status: {type: string, enum: [actionable, no_op, blocked, insufficient_evidence]}
+        code: {type: string, description: Stable reason code for the target decision.}
+        message: {type: string}
+        container: {type: string}
+        resource_kind: {type: string, enum: [cpu, memory]}
+        quality: {$ref: '#/components/schemas/EvidenceQualityAssessment'}
+        proposal: {$ref: '#/components/schemas/RecommendationProposal'}
+    RecommendationProposal:
+      type: object
+      description: Algorithm output before core-owned IDs, review, policy and persistence. Only present for actionable decisions.
+      required: [resource_id, action_plugin_id, action_type, algorithm_id, algorithm_version, title, summary, current, proposed, parameters, confidence, risk, evidence, evidence_refs, evidence_snapshot]
+      properties:
+        runtime: {$ref: '#/components/schemas/PluginProvenance'}
+        resource_id: {type: string}
+        action_plugin_id: {type: string}
+        action_type: {type: string}
+        algorithm_id: {type: string}
+        algorithm_version: {type: string}
+        title: {type: string}
+        summary: {type: string}
+        current: {$ref: '#/components/schemas/JsonObject'}
+        proposed: {$ref: '#/components/schemas/JsonObject'}
+        parameters: {$ref: '#/components/schemas/RecommendationParameters'}
+        confidence: {type: string}
+        risk: {type: string}
+        evidence: {type: array, items: {type: string}}
+        evidence_refs: {type: array, items: {type: string}}
+        evidence_snapshot: {type: array, items: {$ref: '#/components/schemas/EvidenceRecord'}}
+    RecommendationParameters:
+      type: object
+      additionalProperties: true
+      properties:
+        headroom: {$ref: '#/components/schemas/HeadroomTrace'}
+    HeadroomTrace:
+      type: object
+      required: [version, resource_fingerprint, input_fingerprint, scope, configuration, resource_snapshot, metric, observed, observation_unit, request_unit, current_request, proposed_request, limit_strategy, bounds_applied]
+      properties:
+        version: {type: string}
+        resource_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+        input_fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+        scope: {type: string}
+        configuration: {$ref: '#/components/schemas/JsonObject'}
+        resource_snapshot: {$ref: '#/components/schemas/JsonObject'}
+        metric: {type: string}
+        observed: {type: number}
+        observation_unit: {type: string, enum: [bytes, cores]}
+        request_unit: {type: string, enum: [bytes, millicores]}
+        current_request: {type: integer, format: int64, minimum: 1}
+        proposed_request: {type: integer, format: int64, minimum: 1}
+        limit_strategy: {type: string, enum: [preserve, require_limit]}
+        bounds_applied: {type: array, items: {type: string}}
     Recommendation:
       type: object
       required: [id, resource_id, plugin_id, algorithm_id, action_type, title, summary, current, proposed, parameters, estimated_savings_monthly, confidence, risk, evidence, policy_id, status, created_at, updated_at]
@@ -808,7 +864,7 @@ components:
         summary: {type: string}
         current: {$ref: '#/components/schemas/JsonObject'}
         proposed: {$ref: '#/components/schemas/JsonObject'}
-        parameters: {$ref: '#/components/schemas/JsonObject'}
+        parameters: {$ref: '#/components/schemas/RecommendationParameters'}
         estimated_savings_monthly: {type: number}
         savings_estimate: {$ref: '#/components/schemas/SavingsEstimate'}
         cost_estimate: {$ref: '#/components/schemas/CostEstimate'}

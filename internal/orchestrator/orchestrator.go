@@ -98,6 +98,15 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
+	if req.RecommendationID > 0 {
+		rec, err := s.st.GetRecommendation(ctx, req.RecommendationID)
+		if err != nil {
+			return out, err
+		}
+		if err = store.ValidateRecommendationResource(rec, res); err != nil {
+			return out, err
+		}
+	}
 	actionPlugin, err := s.plugins.ActionPlugin(req.PluginID, res.Type, req.ActionType)
 	if err != nil {
 		return out, err

@@ -267,7 +267,7 @@ export interface paths {
         put?: never;
         /**
          * Generate recommendations
-         * @description Reads configured metrics for one resource and persists recommendations produced by the active algorithm.
+         * @description Reads configured metrics for one resource, returns independent per-target decisions, and atomically reuses or supersedes bound proposals. No-op and blocked targets do not create recommendations.
          */
         post: operations["generateRecommendations"];
         delete?: never;
@@ -452,6 +452,7 @@ export interface components {
         Error: {
             error: string;
             quality?: components["schemas"]["EvidenceQualityAssessment"];
+            evaluations?: components["schemas"]["RecommendationEvaluation"][];
         };
         ActionRequest: {
             /** @enum {string} */
@@ -685,6 +686,63 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        RecommendationEvaluation: {
+            /** @enum {string} */
+            status: "actionable" | "no_op" | "blocked" | "insufficient_evidence";
+            /** @description Stable reason code for the target decision. */
+            code: string;
+            message: string;
+            container?: string;
+            /** @enum {string} */
+            resource_kind?: "cpu" | "memory";
+            quality?: components["schemas"]["EvidenceQualityAssessment"];
+            proposal?: components["schemas"]["RecommendationProposal"];
+        };
+        /** @description Algorithm output before core-owned IDs, review, policy and persistence. Only present for actionable decisions. */
+        RecommendationProposal: {
+            runtime?: components["schemas"]["PluginProvenance"];
+            resource_id: string;
+            action_plugin_id: string;
+            action_type: string;
+            algorithm_id: string;
+            algorithm_version: string;
+            title: string;
+            summary: string;
+            current: components["schemas"]["JsonObject"];
+            proposed: components["schemas"]["JsonObject"];
+            parameters: components["schemas"]["RecommendationParameters"];
+            confidence: string;
+            risk: string;
+            evidence: string[];
+            evidence_refs: string[];
+            evidence_snapshot: components["schemas"]["EvidenceRecord"][];
+        };
+        RecommendationParameters: {
+            headroom?: components["schemas"]["HeadroomTrace"];
+        } & {
+            [key: string]: unknown;
+        };
+        HeadroomTrace: {
+            version: string;
+            resource_fingerprint: string;
+            input_fingerprint: string;
+            scope: string;
+            configuration: components["schemas"]["JsonObject"];
+            resource_snapshot: components["schemas"]["JsonObject"];
+            metric: string;
+            observed: number;
+            /** @enum {string} */
+            observation_unit: "bytes" | "cores";
+            /** @enum {string} */
+            request_unit: "bytes" | "millicores";
+            /** Format: int64 */
+            current_request: number;
+            /** Format: int64 */
+            proposed_request: number;
+            /** @enum {string} */
+            limit_strategy: "preserve" | "require_limit";
+            bounds_applied: string[];
+        };
         Recommendation: {
             runtime?: components["schemas"]["PluginProvenance"];
             schema_version?: number;
@@ -700,7 +758,7 @@ export interface components {
             summary: string;
             current: components["schemas"]["JsonObject"];
             proposed: components["schemas"]["JsonObject"];
-            parameters: components["schemas"]["JsonObject"];
+            parameters: components["schemas"]["RecommendationParameters"];
             estimated_savings_monthly: number;
             savings_estimate?: components["schemas"]["SavingsEstimate"];
             cost_estimate?: components["schemas"]["CostEstimate"];
@@ -1894,6 +1952,7 @@ export interface operations {
                     "application/json": {
                         recommendations: components["schemas"]["Recommendation"][];
                         evidence: components["schemas"]["MetricsSnapshot"];
+                        evaluations?: components["schemas"]["RecommendationEvaluation"][];
                     };
                 };
             };

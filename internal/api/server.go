@@ -398,7 +398,7 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	recs, err := recommender.Generate(r.Context(), s.plugins, s.cfg.Recommender.AlgorithmPluginID, recommender.Input{Resource: res, Evidence: []plugin.MetricsSnapshot{snapshot}})
+	evaluations, err := recommender.Evaluate(r.Context(), s.plugins, s.cfg.Recommender.AlgorithmPluginID, recommender.Input{Resource: res, Evidence: []plugin.MetricsSnapshot{snapshot}})
 	if err != nil {
 		var blocked *quality.BlockedError
 		if errors.As(err, &blocked) {
@@ -408,6 +408,16 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	recs := recommender.FromEvaluation(evaluations)
+	if len(recs) == 0 {
+		for _, v := range evaluations {
+			if v.Quality != nil && !v.Quality.Eligible {
+				w.Header().Set("Cache-Control", "no-store")
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "evidence not qualified", "quality": v.Quality, "evaluations": evaluations})
+				return
+			}
+		}
 	}
 	created := make([]store.Recommendation, 0, len(recs))
 	for _, rec := range recs {
@@ -428,7 +438,7 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 		}
 		created = append(created, out)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"recommendations": created, "evidence": snapshot})
+	writeJSON(w, http.StatusOK, map[string]any{"recommendations": created, "evidence": snapshot, "evaluations": evaluations})
 }
 
 func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Request) {
