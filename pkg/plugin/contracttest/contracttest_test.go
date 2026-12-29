@@ -61,8 +61,8 @@ func TestAdditionalAuthorChecks(t *testing.T) {
 	CheckDeadline(t, func(ctx context.Context) error { return ctx.Err() })
 	CheckIdempotent(t, func(context.Context) (any, error) { return map[string]any{"result": "stable"}, nil })
 	CheckInvalidInput(t, func(context.Context) error { return errors.New("rejected") })
-	CheckErrorRedaction(t, func() error { return errors.New("safe provider failure") }, "private-marker")
-	CheckRedaction(t, map[string]any{"api_token": "private-marker", "region": "west"}, "private-marker")
+	CheckErrorRedaction(t, func() error { return errors.New("safe provider failure") }, "fake-private-marker")
+	CheckRedaction(t, map[string]any{"api_token": "fake-private-marker", "region": "west"}, "fake-private-marker")
 }
 
 type lifecycleFixture struct{ calls []string }
