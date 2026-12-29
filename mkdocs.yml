@@ -89,6 +89,7 @@ plugins:
           - reference/resource-registry.md
           - reference/evidence.md
           - reference/supported-platforms.md
+          - reference/plugin-sdk.md: Plugin SDK author guide
           - reference/api.md
         Resources:
           - resources/decisions.md: How and why decisions get documented
@@ -121,6 +122,7 @@ nav:
       - Resource Identity Decision: engineering/adr-0001-universal-resource-identity.md
       - Proposal and Attempt Decision: engineering/adr-0002-proposals-attempts-and-evidence.md
       - Supported Platforms: reference/supported-platforms.md
+      - Plugin SDK: reference/plugin-sdk.md
       - API Reference: reference/api.md
       - Audit Subsystem: engineering/audit-subsystem.md
       - Runtime Data and Demo Isolation: engineering/runtime-data.md

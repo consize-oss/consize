@@ -26,10 +26,19 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pluginctl catalog|install|artifact|sign")
+		return errors.New("usage: pluginctl catalog|install|artifact|sign|init")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
+	case "init":
+		dir := fs.String("dir", "", "New plugin project directory (must not exist)")
+		module := fs.String("module", "", "Go module path for the plugin project")
+		id := fs.String("id", "", "Plugin ID (lowercase letters, digits, dot, underscore, hyphen)")
+		name := fs.String("name", "", "Plugin display name")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		return scaffold(*dir, *module, *id, *name)
 	case "catalog", "install":
 		url := fs.String("catalog", "", "HTTPS signed catalog URL")
 		keyPath := fs.String("public-key", "", "Trusted publisher public key file (base64 Ed25519)")
