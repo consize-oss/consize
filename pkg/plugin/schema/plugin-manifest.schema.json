@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://consizehq.com/schemas/plugin-manifest-v1.json",
+  "title": "Consize Plugin Manifest",
+  "description": "The package manifest accepted by the Consize plugin runtime SDK 1.x.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "display_name", "version", "category", "supported_resource_types", "supported_action_types", "capabilities", "can_mutate_infrastructure", "requires_approval", "runtime"],
+  "properties": {
+    "data_version": {"type": "string", "maxLength": 64},
+    "id": {"$ref": "#/$defs/id"},
+    "display_name": {"type": "string", "minLength": 1, "maxLength": 160},
+    "version": {"$ref": "#/$defs/semver"},
+    "category": {"enum": ["action", "data_source", "metrics", "cost", "algorithm"]},
+    "supported_resource_types": {"$ref": "#/$defs/selectors"},
+    "supported_action_types": {"$ref": "#/$defs/selectors"},
+    "capabilities": {"type": "array", "minItems": 1, "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+    "can_mutate_infrastructure": {"type": "boolean"},
+    "requires_approval": {"type": "boolean"},
+    "runtime": {"$ref": "#/$defs/runtime"}
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+    "semver": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"},
+    "selectors": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sdk_range", "core_range", "provider", "configuration_version", "distribution", "capabilities"],
+      "properties": {
+        "sdk_range": {"$ref": "#/$defs/versionRange"},
+        "core_range": {"$ref": "#/$defs/versionRange"},
+        "provider": {"$ref": "#/$defs/id"},
+        "configuration_version": {"$ref": "#/$defs/id"},
+        "distribution": {"enum": ["builtin", "external"]},
+        "integrity": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "capabilities": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/capability"}}
+      }
+    },
+    "versionRange": {"type": "string", "minLength": 1, "maxLength": 160},
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"enum": ["action.plan", "action.execute", "action.preflight", "metrics.read", "cost.read", "resource.discover", "recommendation.generate", "notification.send"]},
+        "version": {"type": "string", "pattern": "^1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"},
+        "resource_types": {"$ref": "#/$defs/selectors"},
+        "providers": {"$ref": "#/$defs/selectors"},
+        "operations": {"$ref": "#/$defs/selectors"},
+        "modes": {"$ref": "#/$defs/selectors"}
+      }
+    }
+  }
+}
