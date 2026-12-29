@@ -64,7 +64,7 @@ func (p *adapter) EvaluateRecommendations(ctx context.Context, in plugin.Recomme
 	}
 	out := []plugin.RecommendationEvaluation{}
 	for _, r := range results {
-		v := plugin.RecommendationEvaluation{Status: r.Status, Code: r.Code, Message: r.Message, Container: r.Container, ResourceKind: r.ResourceKind, Quality: r.Quality}
+		v := plugin.RecommendationEvaluation{Status: r.Status, Code: r.Code, Message: r.Message, Container: r.Container, ResourceKind: r.ResourceKind, Quality: r.Quality, Details: map[string]any{"confidence": r.Confidence}}
 		if r.Recommendation != nil {
 			q := proposal(*r.Recommendation)
 			v.Proposal = &q

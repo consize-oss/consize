@@ -412,9 +412,9 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 	recs := recommender.FromEvaluation(evaluations)
 	if len(recs) == 0 {
 		for _, v := range evaluations {
-			if v.Quality != nil && !v.Quality.Eligible {
+			if v.Quality != nil && !v.Quality.Eligible || v.Code == "confidence_insufficient" {
 				w.Header().Set("Cache-Control", "no-store")
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "evidence not qualified", "quality": v.Quality, "evaluations": evaluations})
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": v.Message, "quality": v.Quality, "confidence": v.Details["confidence"], "evaluations": evaluations})
 				return
 			}
 		}

@@ -94,16 +94,49 @@ Observed peaks describe history and do not predict future demand.
 ## Workflow behavior and limits
 
 Generation rejects mandatory failures before creating a recommendation and returns
-HTTP 400 with `error` and structured `quality` diagnostics. Successful recommendations
-retain `quality_assessment` beside their immutable evidence in parameters.
+HTTP 400 with `error`, structured `quality` diagnostics, and a versioned `confidence`
+report. The confidence report contains an integer score, label, eligibility decision,
+effective label thresholds, dimension scores and weights, stable block reason codes,
+and remediation guidance. Successful recommendations retain `confidence_assessment`
+beside their immutable evidence in parameters.
+
+## Recommendation confidence and peak safety
+
+The built-in recommender uses `confidence-eligibility-v2`. Its weighted score is an
+explanation of the observed evidence, not a probability and not authorization. The
+score combines evidence quality (20%), history (20%), coverage (15%), continuity
+(15%), mapping certainty (10%), workload stability and container/replica coverage
+(10%), observed peak exposure (5%) and freshness (5%). Dimension values range from
+0 to 100; their weights sum to 1. A score of 50 is the medium label threshold and
+95 is the high label threshold. High confidence also requires the full
+environment-specific high-confidence history window and at least 98% coverage.
+A low label blocks recommendation creation.
+
+Independent mandatory gates still take precedence over the score. In particular,
+bad or ambiguous mapping, incomplete/stale evidence, insufficient observations,
+unstable replica/container membership, excessive gaps or peaks, a recently changed
+workload, an active Deployment rollout, or unavailable desired replicas cannot be
+made eligible by a high score. Production/high-criticality resources need at least
+seven days for recommendation eligibility and fourteen days for high confidence;
+lab mode is limited to non-critical development and cannot produce a high label.
+The configurable `recommender.quality` limits remain bounds on the evidence gates;
+they do not turn unknown facts into passing observations.
+
+Peak safety uses the observed maximum relative to p95 and the configured
+`maximum_peak_ratio` gate. The report explicitly limits the score to the recorded
+window. It does not forecast spikes, infer seasonality, or claim future safety.
+Assessment inputs and model version are stored with each generated recommendation
+so operators can reproduce why it was eligible at that time. A later run reassesses
+current evidence; it does not rewrite the historical report on an existing record.
 Verification results retain both assessments. The execution controller reassesses
 baseline quality, including for legacy recommendations.
 
 Current Prometheus aggregation removes pod/container identity and does not supply
 historical membership, workload changes or actual source timestamps. These remain
 **unknown** and block actionable eligibility until a producer supplies observed
-facts. No permissive metadata fallback is provided. Provider transport and
-resource discovery/mapping collection remain in CON-17/CON-19.
+facts. No permissive metadata fallback is provided. Kubernetes discovery state is
+also checked for an active rollout and unavailable desired replicas where available.
+Provider transport and resource discovery/mapping collection remain in CON-17/CON-19.
 
 The resource inventory uses this same reporting-purpose assessment over persisted
 records, with dimensions under `assessment.telemetry.quality`. It never queries
