@@ -404,6 +404,33 @@ paths:
         '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/reconcile:
+    post:
+      tags: [Product]
+      operationId: reconcileRecommendationJob
+      summary: Inspect an unresolved action
+      description: Performs read-only, targeted provider inspection under a fenced worker lease. Reports captured original or applied state separately from restoration readiness. Does not mutate infrastructure or clear manual intervention; use the approved recovery operation to resume restoration.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '200':
+          description: Provider state and restoration readiness observed under a lease.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job, observed_state, restoration_health]
+                properties:
+                  job: {$ref: '#/components/schemas/Job'}
+                  observed_state: {type: string, enum: [original, applied, drifted]}
+                  restoration_health: {type: string, enum: [not_checked, passed, failed], description: Readiness is checked only when the captured original state is observed.}
+                  health_message: {type: string, description: Provider readiness failure detail when restoration_health is failed.}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/audit:
     get:
       tags: [Product]

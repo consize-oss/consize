@@ -389,6 +389,71 @@ func TestExplicitRecoveryStillRejectsDrift(t *testing.T) {
 	}
 }
 
+func TestTargetedReconciliationReportsRestorationSeparatelyFromHealth(t *testing.T) {
+	h := newHarness(t)
+	h.submit(t)
+	h.toWindow(t)
+	h.action.state = plugin.StateDrifted
+	h.tick(t)
+	if h.job(t).State != "manual_intervention" {
+		t.Fatal("expected unresolved drift")
+	}
+
+	h.action.state = plugin.StateOriginal
+	h.action.unready = true
+	result, err := h.c.Reconcile(h.ctx, h.id, "operator")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ObservedState != plugin.StateOriginal || result.RestorationHealth != "failed" || result.HealthMessage == "" {
+		t.Fatalf("restored state and failed health were conflated: %+v", result)
+	}
+	if result.Job.State != "manual_intervention" || h.action.applies != 1 || h.action.rollbacks != 0 {
+		t.Fatalf("reconciliation changed action state or mutated infrastructure: %+v applies=%d rollbacks=%d", result, h.action.applies, h.action.rollbacks)
+	}
+	if result.Job.Lease != nil {
+		t.Fatal("reconciliation did not release its worker lease")
+	}
+
+	h.action.unready = false
+	result, err = h.c.Reconcile(h.ctx, h.id, "operator")
+	if err != nil || result.RestorationHealth != "passed" {
+		t.Fatalf("healthy restored state was not reported: %+v err=%v", result, err)
+	}
+	if h.job(t).State != "manual_intervention" {
+		t.Fatal("read-only reconciliation cleared the manual recovery state")
+	}
+}
+
+func TestTargetedReconciliationHonorsOtherWorkerLeaseAndResourceLock(t *testing.T) {
+	h := newHarness(t)
+	h.submit(t)
+	h.toWindow(t)
+	h.action.state = plugin.StateDrifted
+	h.tick(t)
+	job := h.job(t)
+	if job.State != "manual_intervention" {
+		t.Fatal("expected unresolved drift")
+	}
+	claimed, err := h.st.ClaimJob(h.ctx, job, "other-worker", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Reconcile(h.ctx, h.id, "operator"); !errors.Is(err, store.ErrJobBusy) {
+		t.Fatalf("reconciliation bypassed an active worker lease: %v", err)
+	}
+	if err := h.st.ReleaseJobLease(h.ctx, claimed, "test"); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := h.st.CreateRecommendation(h.ctx, store.Recommendation{ResourceID: "test", PluginID: h.action.ID(), ActionType: "resize", AlgorithmID: "test-algorithm", EvidenceRefs: []string{"metrics:test:baseline"}, Confidence: "medium"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Submit(h.ctx, rec.ID, "operator"); err == nil {
+		t.Fatal("unresolved action released its resource lock")
+	}
+}
+
 func TestStorageFailurePreventsMutation(t *testing.T) {
 	h := newHarness(t)
 	h.submit(t)
