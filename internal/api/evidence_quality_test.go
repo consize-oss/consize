@@ -122,13 +122,17 @@ func TestQualityFailureDoesNotCreateRecommendation(t *testing.T) {
 		t.Fatalf("%d: %s", w.Code, w.Body)
 	}
 	var body struct {
-		Quality quality.Assessment `json:"quality"`
+		Quality    quality.Assessment           `json:"quality"`
+		Confidence recommender.ConfidenceReport `json:"confidence"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
 	if body.Quality.Eligible || body.Quality.Version != quality.Version {
 		t.Fatal("missing quality rejection")
+	}
+	if body.Confidence.Model != recommender.ConfidenceModelVersion || body.Confidence.Eligible || len(body.Confidence.Reasons) == 0 {
+		t.Fatalf("missing structured confidence rejection: %+v", body.Confidence)
 	}
 	after, err := st.ListRecommendations(context.Background())
 	if err != nil || len(before) != len(after) {

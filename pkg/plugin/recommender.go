@@ -94,6 +94,7 @@ type RecommendationEvaluation struct {
 	Container    string                  `json:"container,omitempty"`
 	ResourceKind string                  `json:"resource_kind,omitempty"`
 	Quality      *quality.Assessment     `json:"quality,omitempty"`
+	Details      map[string]any          `json:"details,omitempty"`
 	Proposal     *RecommendationProposal `json:"proposal,omitempty"`
 }
 type RecommendationEvaluator interface {

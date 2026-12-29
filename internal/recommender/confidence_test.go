@@ -1,11 +1,12 @@
 package recommender
 
 import (
-	"github.com/consize-oss/consize/internal/testevidence"
+	"math"
 	"testing"
 	"time"
 
 	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/testevidence"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 )
@@ -86,5 +87,46 @@ func TestConfidenceRejectsBadEvidence(t *testing.T) {
 				t.Fatalf("bad evidence: %+v", got)
 			}
 		})
+	}
+}
+
+func TestConfidenceScoreDoesNotOverrideEligibilityGates(t *testing.T) {
+	now := time.Now().UTC()
+	cfg := bootstrap.RecommenderConfig{MetricsPluginID: "prometheus-metrics", ActionPluginID: "kubernetes-action"}
+	for _, tc := range []struct {
+		name, reason string
+		metadata     map[string]any
+	}{
+		{"rollout", "deployment_rollout_in_progress", map[string]any{"generation": float64(4), "observed_generation": float64(3), "desired_replicas": float64(3), "available_replicas": float64(3), "unavailable_replicas": float64(0)}},
+		{"unavailable replicas", "deployment_replicas_unavailable", map[string]any{"generation": float64(4), "observed_generation": float64(4), "desired_replicas": float64(3), "available_replicas": float64(2), "unavailable_replicas": float64(1)}},
+		{"unknown replica state", "deployment_replica_state_unknown", map[string]any{"generation": float64(4), "observed_generation": float64(4)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := resource.Resource{ID: "test", Environment: resource.EnvProduction, Metadata: map[string]any{"discovery": tc.metadata}}
+			report := AssessConfidence(cfg, res, history(now, 14*24*time.Hour, time.Minute), now)
+			if report.Eligible || report.Label != "low" || report.Score < 95 || !contains(report.Reasons, tc.reason) {
+				t.Fatalf("high score must not override %s gate: %+v", tc.name, report)
+			}
+		})
+	}
+}
+
+func TestConfidenceReportsVersionedDimensionsAndWeights(t *testing.T) {
+	now := time.Now().UTC()
+	report := AssessConfidence(bootstrap.RecommenderConfig{MetricsPluginID: "prometheus-metrics", ActionPluginID: "kubernetes-action"}, resource.Resource{ID: "test", Environment: resource.EnvProduction}, history(now, 14*24*time.Hour, time.Minute), now)
+	if report.Model != ConfidenceModelVersion || !report.Eligible || report.Score < 95 {
+		t.Fatalf("unexpected confidence report: %+v", report)
+	}
+	weights := 0.0
+	names := map[string]bool{}
+	for _, dimension := range report.Dimensions {
+		weights += dimension.Weight
+		if dimension.Name == "" || dimension.Score < 0 || dimension.Score > 100 || names[dimension.Name] {
+			t.Fatalf("invalid confidence dimension: %+v", dimension)
+		}
+		names[dimension.Name] = true
+	}
+	if math.Abs(weights-1) > 1e-9 {
+		t.Fatalf("dimension weights sum to %f, want 1", weights)
 	}
 }

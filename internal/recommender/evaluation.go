@@ -35,6 +35,7 @@ type Result struct {
 	Container      string                `json:"container,omitempty"`
 	ResourceKind   string                `json:"resource_kind"`
 	Quality        *quality.Assessment   `json:"quality,omitempty"`
+	Confidence     *ConfidenceReport     `json:"confidence,omitempty"`
 	Recommendation *store.Recommendation `json:"recommendation,omitempty"`
 }
 type OutcomeError struct{ Results []Result }
@@ -248,6 +249,8 @@ func evaluateTarget(res resource.Resource, snapshot plugin.MetricsSnapshot, t ta
 			return fail("insufficient_evidence", "container_evidence_missing", "Container-specific evidence is required; workload totals cannot be divided among containers.")
 		}
 	}
+	confidence := AssessConfidence(c, res, snapshot, now)
+	result.Confidence = &confidence
 	assessment := AssessQuality(c, res, snapshot, now)
 	result.Quality = &assessment
 	if !assessment.Eligible {
@@ -272,9 +275,8 @@ func evaluateTarget(res resource.Resource, snapshot plugin.MetricsSnapshot, t ta
 			return fail("blocked", "container_identity_mismatch", "Evidence is not bound to the target container.")
 		}
 	}
-	confidence := AssessConfidence(c, res, snapshot, now)
-	if confidence.Label == "low" {
-		return fail("blocked", "confidence_insufficient", "The configured confidence profile does not permit this recommendation.")
+	if !confidence.Eligible {
+		return fail("blocked", "confidence_insufficient", "Confidence or a mandatory recommendation safety gate is not satisfied.")
 	}
 	proposed, bounds, err := calculate(t.Request, *record.Value, scale, c)
 	if err != nil {
