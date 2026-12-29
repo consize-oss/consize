@@ -515,6 +515,31 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
 		return
 	}
+	if op == "reconcile" {
+		if s.controller == nil {
+			writeError(w, http.StatusServiceUnavailable, "durable worker unavailable")
+			return
+		}
+		result, err := s.controller.Reconcile(r.Context(), id, actor)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "job not found")
+			return
+		}
+		if errors.Is(err, store.ErrJobBusy) || errors.Is(err, store.ErrJobChanged) {
+			writeError(w, http.StatusConflict, "job changed or is owned by a worker; reload its current state before retrying reconciliation")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := s.writeAudit(r.Context(), "reconciliation", result); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "reconciliation audit could not be persisted")
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	if op == "execute" {
 		if mode != "approved" {
 			writeError(w, http.StatusBadRequest, "execution requires explicit approved mode")
@@ -651,7 +676,7 @@ func parseRecommendationPath(path string) (int64, string, error) {
 	if err != nil || id <= 0 {
 		return 0, "", fmt.Errorf("invalid recommendation id")
 	}
-	if parts[3] != "plan" && parts[3] != "execute" && parts[3] != "recover" && parts[3] != "cancel" {
+	if parts[3] != "plan" && parts[3] != "execute" && parts[3] != "recover" && parts[3] != "cancel" && parts[3] != "reconcile" {
 		return 0, "", fmt.Errorf("unknown recommendation operation")
 	}
 	return id, parts[3], nil
@@ -670,10 +695,20 @@ func (s *Server) writeAudit(ctx context.Context, recordType string, payload any)
 	family := audit.FamilyAction
 	reasonCode := "action_complete"
 	summary := "Governed action completed"
+	details := map[string]any{"operation": recordType, "status": "completed"}
 	if recordType == "discovery" {
 		family = audit.FamilyDiscovery
 		reasonCode = "discovery_complete"
 		summary = "Infrastructure discovery completed"
+	} else if recordType == "reconciliation" {
+		reasonCode = "action_reconciled"
+		summary = "Unresolved action reconciled"
+		if result, ok := payload.(safety.Reconciliation); ok {
+			details["operation"] = "targeted_reconcile"
+			details["target"] = fmt.Sprintf("job:%d", result.Job.ID)
+			details["observed"] = result.ObservedState
+			details["status"] = result.RestorationHealth
+		}
 	}
 	_, err := s.audit.Append(ctx, audit.Input{
 		IdempotencyKey: correlationID + ":" + recordType + ":completed",
@@ -681,7 +716,7 @@ func (s *Server) writeAudit(ctx context.Context, recordType string, payload any)
 		Actor: actor, Source: "api", CorrelationID: correlationID,
 		Result: audit.ResultSucceeded, Severity: audit.SeverityInfo,
 		Visibility: audit.VisibilitySummary, ReasonCode: reasonCode, Summary: summary,
-		Details: map[string]any{"operation": recordType, "status": "completed"},
+		Details: details,
 	})
 	if err != nil {
 		return fmt.Errorf("persist required audit event: %w", err)

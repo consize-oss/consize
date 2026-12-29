@@ -66,3 +66,55 @@ func TestWorkerCancellationAPIIsAtomicAndHonest(t *testing.T) {
 		})
 	}
 }
+
+func TestTargetedReconciliationAPIIsReadOnlyAndReportsRestoration(t *testing.T) {
+	server, st, client := apiFixture(t)
+	request := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		server.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, nil))
+		return w
+	}
+	submit := httptest.NewRecorder()
+	server.Handler().ServeHTTP(submit, httptest.NewRequest(http.MethodPost, "/api/recommendations/1/execute", strings.NewReader(`{"mode":"approved"}`)))
+	if w := submit; w.Code != http.StatusAccepted {
+		t.Fatalf("submit: %d %s", w.Code, w.Body)
+	}
+	jobs, err := st.ListJobs(context.Background())
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs: %v %v", jobs, err)
+	}
+	job := jobs[0]
+	job.State = "manual_intervention"
+	if err := st.SaveJob(context.Background(), job, "test unresolved action"); err != nil {
+		t.Fatal(err)
+	}
+	w := request("/api/recommendations/1/reconcile")
+	if w.Code != http.StatusOK {
+		t.Fatalf("reconcile: %d %s", w.Code, w.Body)
+	}
+	var response struct {
+		Job               store.Job `json:"job"`
+		ObservedState     string    `json:"observed_state"`
+		RestorationHealth string    `json:"restoration_health"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.ObservedState != "original" || response.RestorationHealth != "passed" || response.Job.State != "manual_intervention" {
+		t.Fatalf("unexpected reconciliation: %+v", response)
+	}
+	if w.Header().Get("X-Request-ID") == "" {
+		t.Fatal("missing request correlation")
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "update" {
+			t.Fatal("read-only reconciliation mutated infrastructure")
+		}
+	}
+	if _, err := st.ClaimJob(context.Background(), response.Job, "other-worker", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("/api/recommendations/1/reconcile"); w.Code != http.StatusConflict {
+		t.Fatalf("reconciliation bypassed concurrent lease: %d %s", w.Code, w.Body)
+	}
+}

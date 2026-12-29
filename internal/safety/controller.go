@@ -31,6 +31,17 @@ type Controller struct {
 	now               func() time.Time
 }
 
+// Reconciliation is an operator-triggered, read-only observation of an
+// unresolved action. Provider state and workload readiness are reported
+// separately: observing the captured original state does not itself prove
+// that the restored workload is healthy or complete recovery.
+type Reconciliation struct {
+	Job               store.Job `json:"job"`
+	ObservedState     string    `json:"observed_state"`
+	RestorationHealth string    `json:"restoration_health"`
+	HealthMessage     string    `json:"health_message,omitempty"`
+}
+
 func New(st store.JobStore, plugins *plugin.Manager, policies *policy.Engine, cfg bootstrap.VerificationConfig, recommendationConfig ...bootstrap.RecommenderConfig) *Controller {
 	var rc bootstrap.RecommenderConfig
 	if len(recommendationConfig) > 0 {
@@ -322,6 +333,89 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 		return job, nil
 	}
 	return store.Job{}, store.ErrNotFound
+}
+
+// Reconcile inspects one unresolved job under a fenced lease. It never applies
+// or rolls back infrastructure changes and never clears manual intervention.
+func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out Reconciliation, resultErr error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if actor == "" {
+		return Reconciliation{}, errors.New("reconciliation requires an explicit actor")
+	}
+	if err := ctx.Err(); err != nil {
+		return Reconciliation{}, err
+	}
+	jobs, err := c.st.ListJobs(ctx)
+	if err != nil {
+		return Reconciliation{}, err
+	}
+	for _, candidate := range jobs {
+		if candidate.ID != id {
+			continue
+		}
+		if candidate.State != "manual_intervention" {
+			return Reconciliation{}, errors.New("only unresolved actions can be reconciled")
+		}
+		job, err := c.st.ClaimJob(ctx, candidate, c.workerID, c.leaseDuration)
+		if err != nil {
+			return Reconciliation{}, err
+		}
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, c.stepTimeout)
+		defer cancelInspect()
+		defer func() {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := c.st.ReleaseJobLease(releaseCtx, job, "operator_reconcile"); err != nil && resultErr == nil {
+				resultErr = err
+			}
+			if resultErr != nil {
+				return
+			}
+			latestJobs, err := c.st.ListJobs(releaseCtx)
+			if err != nil {
+				resultErr = err
+				return
+			}
+			for _, latest := range latestJobs {
+				if latest.ID == id {
+					out.Job = latest
+					return
+				}
+			}
+			resultErr = store.ErrNotFound
+		}()
+		action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+		if err != nil {
+			return Reconciliation{}, err
+		}
+		if err := matchingRelease(job.Plan, action); err != nil {
+			return Reconciliation{}, err
+		}
+		recovery, ok := action.(plugin.RecoverableActionPlugin)
+		if !ok {
+			return Reconciliation{}, errors.New("recovery plugin unavailable")
+		}
+		observed, err := recovery.Inspect(inspectCtx, job.Plan)
+		if err != nil {
+			return Reconciliation{}, err
+		}
+		if observed != plugin.StateOriginal && observed != plugin.StateApplied && observed != plugin.StateDrifted {
+			return Reconciliation{}, errors.New("plugin returned an unknown resource state")
+		}
+		out.ObservedState = observed
+		out.RestorationHealth = "not_checked"
+		if observed == plugin.StateOriginal {
+			if err := recovery.Ready(inspectCtx, job.Plan); err != nil {
+				out.RestorationHealth = "failed"
+				out.HealthMessage = "provider readiness check did not pass"
+			} else {
+				out.RestorationHealth = "passed"
+			}
+		}
+		return out, nil
+	}
+	return Reconciliation{}, store.ErrNotFound
 }
 
 func (c *Controller) Tick(ctx context.Context) error {

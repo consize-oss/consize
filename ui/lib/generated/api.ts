@@ -356,6 +356,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recommendations/{recommendation_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect an unresolved action
+         * @description Performs read-only, targeted provider inspection under a fenced worker lease. Reports captured original or applied state separately from restoration readiness. Does not mutate infrastructure or clear manual intervention; use the approved recovery operation to resume restoration.
+         */
+        post: operations["reconcileRecommendationJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -2063,6 +2083,47 @@ export interface operations {
             400: components["responses"]["ErrorResponse"];
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
+        };
+    };
+    reconcileRecommendationJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provider state and restoration readiness observed under a lease. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["Job"];
+                        /** @enum {string} */
+                        observed_state: "original" | "applied" | "drifted";
+                        /**
+                         * @description Readiness is checked only when the captured original state is observed.
+                         * @enum {string}
+                         */
+                        restoration_health: "not_checked" | "passed" | "failed";
+                        /** @description Generic readiness result when restoration_health is failed. */
+                        health_message?: string;
+                    };
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            409: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
         };
     };
     listAuditEvents: {
