@@ -108,7 +108,9 @@ score combines evidence quality (20%), history (20%), coverage (15%), continuity
 (15%), mapping certainty (10%), workload stability and container/replica coverage
 (10%), observed peak exposure (5%) and freshness (5%). Dimension values range from
 0 to 100; their weights sum to 1. A score of 50 is the medium label threshold and
-95 is the high label threshold. A low label blocks recommendation creation.
+95 is the high label threshold. High confidence also requires the full
+environment-specific high-confidence history window and at least 98% coverage.
+A low label blocks recommendation creation.
 
 Independent mandatory gates still take precedence over the score. In particular,
 bad or ambiguous mapping, incomplete/stale evidence, insufficient observations,

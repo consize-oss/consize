@@ -1,12 +1,14 @@
 package recommender
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
 
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/testevidence"
+	"github.com/consize-oss/consize/pkg/evidence"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 )
@@ -21,7 +23,7 @@ func TestConfidenceRequiresActualHistory(t *testing.T) {
 	for _, tc := range []struct {
 		window time.Duration
 		label  string
-	}{{time.Hour, "low"}, {24 * time.Hour, "low"}, {7 * 24 * time.Hour, "medium"}, {14 * 24 * time.Hour, "high"}} {
+	}{{time.Hour, "low"}, {24 * time.Hour, "low"}, {7 * 24 * time.Hour, "medium"}, {11 * 24 * time.Hour, "medium"}, {14 * 24 * time.Hour, "high"}} {
 		got := AssessConfidence(bootstrap.RecommenderConfig{MetricsPluginID: "prometheus-metrics", ActionPluginID: "kubernetes-action"}, res, history(now, tc.window, time.Minute), now)
 		if got.Label != tc.label {
 			t.Fatalf("%s: %+v", tc.window, got)
@@ -128,5 +130,38 @@ func TestConfidenceReportsVersionedDimensionsAndWeights(t *testing.T) {
 	}
 	if math.Abs(weights-1) > 1e-9 {
 		t.Fatalf("dimension weights sum to %f, want 1", weights)
+	}
+}
+
+func TestConfidenceParsesFrozenKubernetesDiscoveryNumbers(t *testing.T) {
+	now := time.Now().UTC()
+	res := resource.Resource{ID: "test", Environment: resource.EnvProduction, Metadata: map[string]any{"discovery": map[string]any{
+		"generation": json.Number("4"), "observed_generation": json.Number("4"),
+		"desired_replicas": json.Number("3"), "available_replicas": json.Number("3"), "unavailable_replicas": json.Number("0"),
+	}}}
+	report := AssessConfidence(bootstrap.RecommenderConfig{MetricsPluginID: "prometheus-metrics", ActionPluginID: "kubernetes-action"}, res, history(now, 14*24*time.Hour, time.Minute), now)
+	if !report.Eligible || report.Label != "high" || contains(report.Reasons, "deployment_rollout_state_unknown") || contains(report.Reasons, "deployment_replica_state_unknown") {
+		t.Fatalf("valid frozen Kubernetes discovery values were rejected: %+v", report)
+	}
+}
+
+func TestHighNumericScoreCannotOverrideFailedPeakGate(t *testing.T) {
+	now := time.Now().UTC()
+	snapshot := history(now, 14*24*time.Hour, time.Minute)
+	snapshot.Signals["memory_working_set_bytes_max"] = 300
+	for i, record := range snapshot.Records {
+		if record.Signal != "memory_working_set_bytes_max" {
+			continue
+		}
+		*record.Value = 300
+		sealed, err := evidence.Seal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot.Records[i] = sealed
+	}
+	report := AssessConfidence(bootstrap.RecommenderConfig{MetricsPluginID: "prometheus-metrics", ActionPluginID: "kubernetes-action"}, resource.Resource{ID: "test", Environment: resource.EnvProduction}, snapshot, now)
+	if report.Score < report.HighThreshold || report.Eligible || report.Label != "low" || !contains(report.Reasons, "burst_sensitive") {
+		t.Fatalf("mandatory peak gate was overridden by the confidence score: %+v", report)
 	}
 }

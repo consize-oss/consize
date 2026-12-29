@@ -1,8 +1,10 @@
 package recommender
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -150,7 +152,7 @@ func AssessConfidence(cfg bootstrap.RecommenderConfig, res resource.Resource, sn
 		return report
 	}
 	switch {
-	case report.Score >= 95:
+	case report.Score >= report.HighThreshold && span >= highHistory && report.CoverageRatio >= .98:
 		report.Label = "high"
 	case report.Score >= 50:
 		report.Label = "medium"
@@ -164,6 +166,10 @@ func AssessConfidence(cfg bootstrap.RecommenderConfig, res resource.Resource, sn
 		report.Eligible = false
 		report.Reasons = appendUnique(report.Reasons, "confidence_below_action_threshold")
 		report.Remediations = appendUnique(report.Remediations, "Collect a longer, fresher, more complete and stable observation window.")
+	}
+	if report.Score >= report.HighThreshold && report.Label != "high" {
+		report.Reasons = appendUnique(report.Reasons, "high_confidence_history_or_coverage_not_met")
+		report.Remediations = appendUnique(report.Remediations, fmt.Sprintf("Collect at least %s of history with at least 98%% coverage for high confidence.", highHistory))
 	}
 	if report.Label != "low" {
 		report.Reasons = append(report.Reasons, fmt.Sprintf("confidence score %d from versioned quality, history, coverage, peak and freshness dimensions", report.Score))
@@ -251,6 +257,12 @@ func finiteNumber(value any) (float64, bool) {
 		n = float64(typed)
 	case int64:
 		n = float64(typed)
+	case json.Number:
+		parsed, err := strconv.ParseFloat(typed.String(), 64)
+		if err != nil {
+			return 0, false
+		}
+		n = parsed
 	default:
 		return 0, false
 	}
