@@ -424,7 +424,7 @@ paths:
                   job: {$ref: '#/components/schemas/Job'}
                   observed_state: {type: string, enum: [original, applied, drifted]}
                   restoration_health: {type: string, enum: [not_checked, passed, failed], description: Readiness is checked only when the captured original state is observed.}
-                  health_message: {type: string, description: Provider readiness failure detail when restoration_health is failed.}
+                  health_message: {type: string, description: Generic readiness result when restoration_health is failed.}
         '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}

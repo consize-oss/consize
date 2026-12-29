@@ -111,4 +111,10 @@ func TestTargetedReconciliationAPIIsReadOnlyAndReportsRestoration(t *testing.T) 
 			t.Fatal("read-only reconciliation mutated infrastructure")
 		}
 	}
+	if _, err := st.ClaimJob(context.Background(), response.Job, "other-worker", time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("/api/recommendations/1/reconcile"); w.Code != http.StatusConflict {
+		t.Fatalf("reconciliation bypassed concurrent lease: %d %s", w.Code, w.Body)
+	}
 }

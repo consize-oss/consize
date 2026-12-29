@@ -525,8 +525,8 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusNotFound, "job not found")
 			return
 		}
-		if errors.Is(err, store.ErrJobBusy) {
-			writeError(w, http.StatusConflict, "job is currently owned by a worker; retry reconciliation after the lease ends")
+		if errors.Is(err, store.ErrJobBusy) || errors.Is(err, store.ErrJobChanged) {
+			writeError(w, http.StatusConflict, "job changed or is owned by a worker; reload its current state before retrying reconciliation")
 			return
 		}
 		if err != nil {
