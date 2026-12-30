@@ -100,6 +100,7 @@ nav:
   - Get started:
       - Overview: getting-started/get-started.md
       - Interactive Sandbox: getting-started/sandbox.md
+      - Local Quickstart (v0.3 alpha): getting-started/local-quickstart.md
       - Production Installation: getting-started/installation.md
 
   - Guides:

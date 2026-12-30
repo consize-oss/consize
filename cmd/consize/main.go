@@ -34,7 +34,7 @@ func main() {
 	defer cancel()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
@@ -43,6 +43,10 @@ func run(ctx context.Context, args []string) (resultErr error) {
 		return usage()
 	}
 	switch args[0] {
+	case "init":
+		return runInit(args[1:])
+	case "doctor":
+		return runDoctor(ctx, args[1:])
 	case "storage":
 		return runStorage(ctx, args[1:])
 	case "discover":
@@ -329,7 +333,7 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 }
 
 func usage() error {
-	return fmt.Errorf("usage: consize <discover|plugins|health|metrics|recommend|plan|execute|run|serve|storage> [flags]")
+	return fmt.Errorf("usage: consize <init|doctor|discover|plugins|health|metrics|recommend|plan|execute|run|serve|storage> [flags]")
 }
 
 const defaultStorageOperationTimeout = 30 * time.Second
@@ -593,6 +597,9 @@ func initializeHTTPServer(ctx context.Context, st store.RuntimeStore, plugins *p
 func serveHTTP(ctx context.Context, configPath, addr, resourcePath, recommendationPath string, demo bool) (resultErr error) {
 	st, plugins, policies, cfg, err := optionalFoundation(ctx, configPath)
 	if err != nil {
+		if configPath != "" {
+			return fmt.Errorf("startup failed: %w\nrun `consize doctor -config %s` to find the failing layer", err, configPath)
+		}
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, closeRuntime(st, plugins)) }()
@@ -612,7 +619,16 @@ func serveHTTP(ctx context.Context, configPath, addr, resourcePath, recommendati
 	if demo {
 		fmt.Fprintln(os.Stderr, "demo: Synthetic design data enabled; use a disposable state store.")
 	}
-	fmt.Printf("Consize API listening on http://%s\n", addr)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("address %s is already in use; stop the other process or choose another with -addr 127.0.0.1:PORT", addr)
+		}
+		return fmt.Errorf("cannot listen on %s: %w", addr, err)
+	}
+	defer listener.Close()
+	fmt.Printf("Consize API ready on http://%s\n", listener.Addr())
+	fmt.Printf("Frontend: start it with NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://%s (see DEVELOPMENT.md); diagnose setup with `consize doctor`\n", listener.Addr())
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	httpServer := &http.Server{
@@ -638,7 +654,7 @@ func serveHTTP(ctx context.Context, configPath, addr, resourcePath, recommendati
 		defer stop()
 		httpServer.Shutdown(shutdownCtx)
 	}()
-	err = httpServer.ListenAndServe()
+	err = httpServer.Serve(listener)
 	cancel()
 	workerErr := <-workerDone
 	if workerErr != nil {
