@@ -427,3 +427,126 @@ func TestReportMachineReadableSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestGeneratedConfigWithoutKubernetesStartsCleanly(t *testing.T) {
+	srv := fakePrometheus(t, map[string]string{"container_memory_working_set_bytes": "5", "kube_pod_container_status_restarts_total": "5"})
+	defer srv.Close()
+	dir := t.TempDir()
+	opts := initOpts(dir)
+	opts.PrometheusURL = srv.URL
+	if _, err := Init(opts); err != nil {
+		t.Fatal(err)
+	}
+	r := Doctor(context.Background(), DoctorOptions{ConfigPath: opts.ConfigPath, Timeout: 3 * time.Second})
+	if !r.OK {
+		t.Fatalf("a freshly initialized install must pass doctor: %+v", r.Checks)
+	}
+	if s := stage(r, "evidence"); s.State != "available" {
+		t.Fatalf("%+v", s)
+	}
+	if s := stage(r, "actions"); s.State != "disabled" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestGeneratedConfigWithKubernetesEnablesWorkflow(t *testing.T) {
+	dir := t.TempDir()
+	opts := initOpts(dir)
+	opts.Kubeconfig, opts.KubeContext = writeKubeconfig(t, dir), "lab"
+	if _, err := Init(opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadBootstrap(opts.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Kubernetes.Enabled || !cfg.Recommender.Enabled || !cfg.Verification.Enabled || cfg.Kubernetes.Context != "lab" {
+		t.Fatalf("%+v", cfg)
+	}
+	if !cfg.Verification.RollbackOnFailure || !cfg.Verification.RollbackOnTimeout {
+		t.Fatal("rollback must be on by default")
+	}
+}
+
+// fakeKubeAPI answers like a cluster whose identity lacks list permissions.
+func fakeKubeAPI(t *testing.T, status int) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/version" || r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"major":"1","minor":"31","gitVersion":"v1.31.0"}`))
+			return
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"forbidden: User \"consize\" cannot list resource","reason":"Forbidden","code":403}`))
+	}))
+}
+
+func kubeConfigFor(t *testing.T, server string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "kubeconfig")
+	body := "apiVersion: v1\nkind: Config\ncurrent-context: lab\nclusters:\n- name: lab\n  cluster: {server: \"" + server + "\"}\ncontexts:\n- name: lab\n  context: {cluster: lab, user: u}\nusers:\n- name: u\n  user: {token: \"rbac-test-token\"}\n"
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestDoctorDistinguishesInsufficientRBACFromUnreachableCluster(t *testing.T) {
+	prom := fakePrometheus(t, map[string]string{"container_memory_working_set_bytes": "5", "kube_pod_container_status_restarts_total": "5"})
+	defer prom.Close()
+	for name, tc := range map[string]struct {
+		up     bool
+		status int
+		want   string
+	}{"forbidden": {true, http.StatusForbidden, "forbidden from listing"}, "unreachable": {false, 0, "unreachable"}} {
+		t.Run(name, func(t *testing.T) {
+			server := "http://127.0.0.1:1"
+			if tc.up {
+				api := fakeKubeAPI(t, tc.status)
+				defer api.Close()
+				server = api.URL
+			}
+			cfg := promConfig(prom.URL)
+			cfg["kubernetes"] = map[string]any{"enabled": true, "kubeconfig": kubeConfigFor(t, server), "context": "lab", "cluster_id": "c", "location": "l"}
+			cfg["recommender"] = map[string]any{"enabled": true, "metrics_plugin_id": "prometheus-metrics", "action_plugin_id": "kubernetes-action", "action_type": "k8s.patch_resources", "resource_kind": "memory", "metric_key": "memory_working_set_bytes_p95", "current_request_key": "memory_request_bytes", "current_limit_key": "memory_limit_bytes", "headroom_ratio": 1.5, "min_reduction_ratio": 0.1}
+			r := Doctor(context.Background(), DoctorOptions{ConfigPath: writeConfig(t, t.TempDir(), cfg), Timeout: 5 * time.Second})
+			if r.OK {
+				t.Fatalf("a cluster the identity cannot use must not pass: %+v", r.Checks)
+			}
+			var kube *Check
+			for i, c := range r.Checks {
+				if c.Layer == LayerKubernetes && c.Status != Pass && c.Status != Skip {
+					kube = &r.Checks[i]
+				}
+			}
+			if kube == nil {
+				t.Fatalf("failure must be attributed to the kubernetes layer: %+v", r.Checks)
+			}
+			out, _ := json.Marshal(r)
+			if strings.Contains(string(out), "rbac-test-token") {
+				t.Fatal("diagnostics leaked the kubeconfig token")
+			}
+			if s := stage(r, "actions"); s.State != "blocked" {
+				t.Fatalf("actions must be blocked: %+v", s)
+			}
+			if !strings.Contains(kube.Message, tc.want) {
+				t.Fatalf("expected %q in %q", tc.want, kube.Message)
+			}
+		})
+	}
+}
+
+func TestInitScopesDiscoveryToNamespaces(t *testing.T) {
+	dir := t.TempDir()
+	opts := initOpts(dir)
+	opts.Kubeconfig, opts.KubeContext = writeKubeconfig(t, dir), "lab"
+	opts.Namespaces = []string{"consize-demo"}
+	if _, err := Init(opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadBootstrap(opts.ConfigPath)
+	if err != nil || len(cfg.Kubernetes.Discovery.Namespaces) != 1 || cfg.Kubernetes.Discovery.Namespaces[0] != "consize-demo" {
+		t.Fatalf("%+v %v", cfg.Kubernetes.Discovery, err)
+	}
+}

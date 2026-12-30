@@ -38,6 +38,8 @@ type InitOptions struct {
 	ClusterID string
 	// PrometheusURL is the evidence source.
 	PrometheusURL string
+	// Namespaces limits Kubernetes discovery; empty means all namespaces.
+	Namespaces []string
 	// EnableAuth turns on bearer-token API auth (token read from DefaultAdminTokenEnv).
 	// The bundled UI does not send tokens yet, so local mode defaults to loopback-only
 	// with auth off; serve refuses non-loopback addresses unless auth is enabled.
@@ -205,6 +207,9 @@ func resolveKubernetes(opts InitOptions) (map[string]any, []string, error) {
 func renderConfig(opts InitOptions, statePath string, kube map[string]any) ([]byte, error) {
 	kube["cluster_id"] = opts.ClusterID
 	kube["location"] = "local"
+	if len(opts.Namespaces) > 0 {
+		kube["discovery"] = map[string]any{"namespaces": opts.Namespaces}
+	}
 	cfg := map[string]any{
 		"state_path":      statePath,
 		"allowed_origins": []string{"http://localhost:3000", "http://127.0.0.1:3000"},
@@ -218,7 +223,9 @@ func renderConfig(opts InitOptions, statePath string, kube map[string]any) ([]by
 		// Conservative defaults: recommendations stay advisory and any applied
 		// change is verified and rolled back on regression.
 		"recommender": map[string]any{
-			"enabled":             true,
+			// Recommendations bind to the Kubernetes action plugin; without a
+			// selected cluster they stay off rather than failing startup.
+			"enabled":             kube["enabled"] == true,
 			"metrics_plugin_id":   "prometheus-metrics",
 			"action_plugin_id":    "kubernetes-action",
 			"action_type":         "k8s.patch_resources",
@@ -247,6 +254,10 @@ func renderConfig(opts InitOptions, statePath string, kube map[string]any) ([]by
 			"enabled": true,
 			"tokens":  []map[string]string{{"subject": "local-admin", "role": "admin", "token_env": DefaultAdminTokenEnv}},
 		}
+	}
+	if kube["enabled"] != true {
+		// Without a cluster there is nothing to act on, so verification stays off too.
+		cfg["verification"].(map[string]any)["enabled"] = false
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

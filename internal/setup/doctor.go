@@ -14,6 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8s "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/consize-oss/consize/internal/bootstrap"
@@ -281,11 +284,9 @@ func (d *doctor) checkPlugins(ctx context.Context) {
 	if err != nil {
 		// Required plugins are health-checked when installed, so a down dependency
 		// surfaces here. Probe each dependency directly to name the failing layer.
-		attributed := d.probePrometheus(ctx)
-		if d.cfg.Kubernetes.Enabled && d.status["kubernetes.context"] != Fail && d.status["kubernetes.config"] != Fail {
-			d.add("health.kubernetes-action", LayerKubernetes, Warn, "Kubernetes plugin could not be verified because plugin registration failed", "verify the cluster is reachable and the identity can list Deployments, Pods and Namespaces (see examples/rbac)")
-		}
-		if attributed {
+		attributedProm := d.probePrometheus(ctx)
+		attributedKube := d.probeKubernetes(ctx)
+		if attributedProm || attributedKube {
 			d.add("plugins.register", LayerPlugins, Fail, "plugins were not registered because a required dependency is unavailable", "fix the failing dependency above, then rerun `consize doctor`")
 		} else {
 			d.add("plugins.register", LayerPlugins, Fail, "plugins cannot be registered: "+scrub(err), "check plugin versions, instance configuration and capability bindings (recommender/verification plugin IDs); a required cluster that is unreachable also fails here")
@@ -329,6 +330,43 @@ func remedyFor(layer string) string {
 		return "verify prometheus.base_url is reachable from this machine; for a cluster Prometheus run `kubectl port-forward` first"
 	}
 	return "check the plugin configuration"
+}
+
+// probeKubernetes separates an unreachable cluster from an identity that lacks
+// permission, using the same call discovery makes. It reports whether it found
+// the failing dependency.
+func (d *doctor) probeKubernetes(ctx context.Context) bool {
+	k := d.cfg.Kubernetes
+	if !k.Enabled || k.Kubeconfig == "" || d.status["kubernetes.config"] == Fail || d.status["kubernetes.context"] == Fail {
+		return false
+	}
+	rest, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		&clientcmd.ClientConfigLoadingRules{ExplicitPath: k.Kubeconfig},
+		&clientcmd.ConfigOverrides{CurrentContext: k.Context},
+	).ClientConfig()
+	if err != nil {
+		return false
+	}
+	rest.Timeout = d.opts.Timeout
+	client, err := k8s.NewForConfig(rest)
+	if err != nil {
+		return false
+	}
+	lctx, cancel := context.WithTimeout(ctx, d.opts.Timeout)
+	defer cancel()
+	_, err = client.AppsV1().Deployments(metav1.NamespaceAll).List(lctx, metav1.ListOptions{Limit: 1})
+	const id = "health.kubernetes-action"
+	switch {
+	case err == nil:
+		return false
+	case apierrors.IsForbidden(err):
+		d.add(id, LayerKubernetes, Fail, fmt.Sprintf("the identity in context %q is forbidden from listing Deployments on %s", k.Context, rest.Host), "grant read access to Deployments in the namespaces you scope discovery to; start from examples/rbac/kubernetes-discovery.yaml (use the cluster-wide variant only for intentional all-namespace discovery)")
+	case apierrors.IsUnauthorized(err):
+		d.add(id, LayerKubernetes, Fail, fmt.Sprintf("the credentials in context %q were rejected by %s", k.Context, rest.Host), "refresh credentials (for example `kubectl config view --minify` and re-login), then rerun")
+	default:
+		d.add(id, LayerKubernetes, Fail, "the Kubernetes API is unreachable at "+rest.Host, "check the cluster endpoint, VPN or network, and that the context points at the intended cluster")
+	}
+	return true
 }
 
 // probePrometheus reports whether Prometheus itself is the failing dependency.
