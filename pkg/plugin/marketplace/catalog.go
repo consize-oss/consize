@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/pkg/plugin"
-	"golang.org/x/sys/unix"
 )
 
 const Protocol = 1
@@ -184,28 +183,12 @@ func Install(ctx context.Context, root string, e Envelope, key ed25519.PublicKey
 	if err != nil {
 		return "", err
 	}
-	root, err = filepath.Abs(root)
+	root, unlock, err := lockRoot(root)
 	if err != nil {
 		return "", err
 	}
-	if err = os.MkdirAll(root, 0700); err != nil {
-		return "", err
-	}
-	// Reject symlinked install roots; installation must be in administrator-owned storage.
-	resolved, err := filepath.EvalSymlinks(root)
-	if err != nil || resolved != root {
-		return "", errors.New("install root must not contain symlinks")
-	}
-	lock, err := os.OpenFile(filepath.Join(root, ".install.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return "", err
-	}
-	defer lock.Close()
-	if err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return "", errors.New("another plugin installation is active")
-	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-	destination := filepath.Join(root, id+"-"+version+"-"+runtime.GOOS+"-"+runtime.GOARCH)
+	defer unlock()
+	destination := versionDirectory(root, id, version)
 	if _, err = os.Lstat(destination); err == nil {
 		return "", errors.New("version already installed; refusing overwrite")
 	} else if !os.IsNotExist(err) {

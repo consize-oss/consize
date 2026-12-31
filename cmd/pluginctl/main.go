@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
+	"github.com/consize-oss/consize/internal/config"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/plugin/marketplace"
 )
@@ -26,7 +28,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pluginctl catalog|install|artifact|sign|init")
+		return errors.New("usage: pluginctl catalog|install|activate|rollback|disable|remove|status|artifact|sign|init")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -67,6 +69,66 @@ func run(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"installed_directory": path, "status": "installed_not_enabled"})
+	case "activate", "rollback", "disable", "remove", "status":
+		activating := args[0] == "activate" || args[0] == "rollback"
+		var root *string
+		if !activating {
+			root = fs.String("dir", ".consize/plugins", "Install root")
+		}
+		id := fs.String("id", "", "Plugin ID")
+		var version, runtimeConfig *string
+		var downgrade, blockAll, purge *bool
+		if args[0] == "activate" || args[0] == "remove" {
+			version = fs.String("version", "", "Exact installed version")
+		}
+		if activating {
+			runtimeConfig = fs.String("runtime-config", "", "Consize configuration file the runtime starts with")
+		}
+		if args[0] == "activate" {
+			downgrade = fs.Bool("allow-downgrade", false, "Permit activating an older or unordered version")
+		}
+		if args[0] == "disable" {
+			blockAll = fs.Bool("all", false, "Also stop inspection and rollback, for a compromised plugin")
+		}
+		if args[0] == "remove" {
+			purge = fs.Bool("purge", false, "Delete the files; changes made by this release can no longer be rolled back")
+		}
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == "" || (version != nil && *version == "") {
+			return errors.New(args[0] + " requires id, and an exact version where applicable")
+		}
+		var opts marketplace.ActivateOptions
+		if activating {
+			dir, fromRuntime, err := runtimePlugin(*runtimeConfig, *id)
+			if err != nil {
+				return err
+			}
+			root, opts = &dir, fromRuntime
+		}
+		var state marketplace.State
+		var err error
+		switch args[0] {
+		case "activate":
+			opts.AllowDowngrade = *downgrade
+			state, err = marketplace.Activate(context.Background(), *root, *id, *version, opts)
+		case "rollback":
+			state, err = marketplace.Rollback(context.Background(), *root, *id, opts)
+		case "disable":
+			state, err = marketplace.Disable(*root, *id, *blockAll)
+		case "remove":
+			if err = marketplace.Remove(*root, *id, *version, *purge); err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"id": *id, "version": *version, "status": "removed"})
+		case "status":
+			state, err = marketplace.ReadState(*root, *id)
+		}
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(state)
 	case "artifact":
 		binary := fs.String("binary", "", "Built plugin executable")
 		manifest := fs.String("manifest", "", "Plugin manifest JSON file")
@@ -137,4 +199,33 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+// runtimePlugin returns the install root, publisher key and configuration that
+// the runtime uses for a plugin, so activation checks exactly those.
+func runtimePlugin(path, id string) (string, marketplace.ActivateOptions, error) {
+	var opts marketplace.ActivateOptions
+	if path == "" {
+		return "", opts, errors.New("runtime-config is required")
+	}
+	cfg, err := config.LoadBootstrap(path)
+	if err != nil {
+		return "", opts, err
+	}
+	var matches []marketplace.ExternalConfig
+	for _, external := range cfg.ExternalPlugins {
+		if external.PluginID == id && external.Root != "" && external.Directory == "" {
+			matches = append(matches, external)
+		}
+	}
+	if len(matches) != 1 {
+		return "", opts, fmt.Errorf("runtime config needs one external_plugins entry with root and plugin_id %q; a directory entry pins one version and ignores activation", id)
+	}
+	entry := matches[0]
+	// A relative path would resolve differently here and in the runtime.
+	if !filepath.IsAbs(entry.Root) || !filepath.IsAbs(entry.PublicKeyPath) {
+		return "", opts, errors.New("root and public_key_path must be absolute paths in the runtime config")
+	}
+	opts.PublicKeyPath, opts.Config = entry.PublicKeyPath, entry.Config
+	return entry.Root, opts, nil
 }

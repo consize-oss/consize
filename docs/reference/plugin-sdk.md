@@ -73,3 +73,63 @@ capability change increments its major version; a breaking wire change increment
 the protocol version. Update the schema, compatibility table, external fixture,
 examples, and changelog in the same change. Core and SDK versions are separate:
 plugin authors must declare both ranges.
+
+## Manage installed versions
+
+Installing a plugin does not run it. To have the runtime follow the active
+version, add an entry to the runtime configuration with the install root and
+plugin ID in place of `directory`. Both paths must be absolute.
+
+```json
+{"external_plugins": [{"root": "/var/lib/consize/plugins", "plugin_id": "acme.metrics", "public_key_path": "/etc/consize/publisher.pub", "config": {}}]}
+```
+
+Then activate an installed version. The install root, publisher key and plugin
+configuration are read from that file, so activation checks what the runtime
+will use. Run it where the plugin can reach the same services as the runtime.
+
+```sh
+go run ./cmd/pluginctl activate --runtime-config /etc/consize/consize.json \
+  --id acme.metrics --version 1.1.0
+```
+
+Activation verifies the signature and digest, then runs the plugin's handshake
+and health check. If any step fails, the current version stays active. `rollback`
+takes the same `--runtime-config`. `disable` works while another command is
+running, and an activation that was in progress is then refused.
+
+| Command | Effect |
+| --- | --- |
+| `pluginctl status` | Show the active and previous versions and their source, digest and signer. |
+| `pluginctl rollback` | Return to the previous version after the same checks. |
+| `pluginctl disable` | Stop new changes and baselines. Inspection and rollback of changes already made keep working. `activate` enables it again. |
+| `pluginctl disable --all` | Stop every call, for a compromised plugin. Unfinished changes need operator recovery after you re-enable it. |
+| `pluginctl remove` | Retire one installed version. The active and previous versions require `disable` first. |
+| `pluginctl remove --purge` | Delete its files. Changes made by that release can no longer be rolled back. |
+
+Activation accepts a `healthy` plugin, or a `degraded` one that does not report
+itself as not ready.
+
+Activating an older version, or one that is not `MAJOR.MINOR.PATCH`, requires
+`--allow-downgrade`.
+
+A version switch takes effect when the runtime restarts. A change already in
+progress is inspected and rolled back with the release that made it, including a
+removed one. `disable` applies to running processes on their next call. A queued
+change that has not started is cancelled.
+
+### Rotate a publisher key
+
+Set `public_key_path` to the new key, list the old one in
+`previous_public_key_paths`, activate a version signed with the new key, and
+restart.
+
+```json
+{"public_key_path": "/etc/consize/publisher-2.pub", "previous_public_key_paths": ["/etc/consize/publisher-1.pub"]}
+```
+
+An earlier key only lets the runtime inspect and roll back a change made by the
+exact release it signed. It cannot start new work, and `pluginctl rollback` does
+not return to a release signed with it. Keep the old key listed until those
+changes are finished. Leave out a compromised key; jobs that need it then stop
+for manual intervention.

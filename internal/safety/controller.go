@@ -147,6 +147,12 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if err != nil {
 		return store.Job{}, err
 	}
+	// Checked here because plugin errors are sanitized and would hide the reason.
+	for _, id := range []string{rec.PluginID, c.cfg.MetricsPluginID} {
+		if err := c.plugins.NewChangesBlocked(id); err != nil {
+			return store.Job{}, fmt.Errorf("%s: %w", id, err)
+		}
+	}
 	recoverable, ok := action.(plugin.RecoverableActionPlugin)
 	if !ok {
 		return store.Job{}, errors.New("action plugin must implement inspection, readiness and rollback")
@@ -362,7 +368,10 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 				}
 			}
 		}()
-		action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+			return store.Job{}, err
+		}
+		action, err := c.capturedRelease(job)
 		if err != nil {
 			return store.Job{}, err
 		}
@@ -450,7 +459,10 @@ func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out
 			}
 			resultErr = store.ErrNotFound
 		}()
-		action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+			return Reconciliation{}, err
+		}
+		action, err := c.capturedRelease(job)
 		if err != nil {
 			return Reconciliation{}, err
 		}
@@ -590,8 +602,28 @@ func matchingRelease(plan plugin.ActionPlan, action plugin.ActionPlugin) error {
 	return nil
 }
 
+func (c *Controller) capturedRelease(job store.Job) (plugin.ActionPlugin, error) {
+	return c.plugins.ActionRelease(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType, job.Plan.PluginVersion, job.Plan.PluginArtifactDigest)
+}
+
+// dispatchBlocked reports why a queued plan may no longer start its change. An
+// earlier release is available for recovery only.
+func (c *Controller) dispatchBlocked(plan plugin.ActionPlan, resourceType string) error {
+	if err := c.plugins.NewChangesBlocked(plan.PluginID); err != nil {
+		return err
+	}
+	current, err := c.plugins.ActionPlugin(plan.PluginID, resourceType, plan.ActionType)
+	if err != nil {
+		return nil // The caller's own lookup reports and retries this.
+	}
+	return matchingRelease(plan, current)
+}
+
 func (c *Controller) step(ctx context.Context, job store.Job) error {
-	action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+	if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+		return c.save(ctx, job, "manual_intervention", err.Error()+"; then run operator recovery")
+	}
+	action, err := c.capturedRelease(job)
 	if err != nil {
 		return c.retry(ctx, job, err)
 	}
@@ -627,6 +659,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		return c.save(ctx, job, "applying", "Apply intent persisted before infrastructure mutation")
 	case "applying":
 		if state == plugin.StateOriginal {
+			if err := c.dispatchBlocked(job.Plan, job.Resource.Type); err != nil {
+				return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
+			}
 			preflight, ok := action.(plugin.PreflightActionPlugin)
 			if !ok {
 				return c.save(ctx, job, "cancelled", "Action plugin cannot perform live preflight; no mutation performed")
