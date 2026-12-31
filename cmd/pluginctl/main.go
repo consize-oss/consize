@@ -47,6 +47,8 @@ func run(args []string) error {
 		id := fs.String("id", "", "Plugin ID")
 		version := fs.String("version", "", "Exact version; no implicit latest")
 		root := fs.String("dir", ".consize/plugins", "Install root")
+		catalogFile := fs.String("catalog-file", "", "Signed catalog on disk, for offline use")
+		artifact := fs.String("artifact", "", "Plugin binary on disk, for offline install")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -54,7 +56,7 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		e, c, err := marketplace.Fetch(context.Background(), *url, key)
+		e, c, err := loadCatalog(context.Background(), *url, *catalogFile, key)
 		if err != nil {
 			return err
 		}
@@ -64,7 +66,12 @@ func run(args []string) error {
 		if *id == "" || *version == "" {
 			return errors.New("install requires id and exact version")
 		}
-		path, err := marketplace.Install(context.Background(), *root, e, key, *id, *version)
+		var path string
+		if *artifact != "" {
+			path, err = marketplace.InstallFile(*root, e, key, *id, *version, *artifact)
+		} else {
+			path, err = marketplace.Install(context.Background(), *root, e, key, *id, *version)
+		}
 		if err != nil {
 			return err
 		}
@@ -199,6 +206,27 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+// loadCatalog reads a signed catalog from exactly one of a URL or a file.
+func loadCatalog(ctx context.Context, url, file string, key ed25519.PublicKey) (marketplace.Envelope, marketplace.Catalog, error) {
+	var e marketplace.Envelope
+	if (url == "") == (file == "") {
+		return e, marketplace.Catalog{}, errors.New("set exactly one of catalog or catalog-file")
+	}
+	if url != "" {
+		return marketplace.Fetch(ctx, url, key)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return e, marketplace.Catalog{}, err
+	}
+	defer f.Close()
+	if err = json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&e); err != nil {
+		return e, marketplace.Catalog{}, err
+	}
+	c, err := marketplace.Verify(e, key, true)
+	return e, c, err
 }
 
 // runtimePlugin returns the install root, publisher key and configuration that

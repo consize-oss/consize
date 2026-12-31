@@ -122,8 +122,19 @@ func client() *http.Client {
 		if len(via) >= 5 {
 			return errors.New("too many redirects")
 		}
-		return secureURL(req.URL.String())
+		if err := secureURL(req.URL.String()); err != nil {
+			return err
+		}
+		return allowedRedirect(via[0].URL, req.URL)
 	}}
+}
+// allowedRedirect keeps a download on the host the signed catalog or operator
+// named. GitHub serves release assets from its own content hosts.
+func allowedRedirect(from, to *url.URL) error {
+	if to.Host == from.Host || (from.Host == "github.com" && (to.Host == "objects.githubusercontent.com" || to.Host == "release-assets.githubusercontent.com")) {
+		return nil
+	}
+	return fmt.Errorf("redirect from %s to %s is not allowed", from.Host, to.Host)
 }
 func get(ctx context.Context, raw string) (*http.Response, error) {
 	if err := secureURL(raw); err != nil {
@@ -173,14 +184,47 @@ func selectRelease(c Catalog, id, version, osName, arch string) (Release, error)
 	return Release{}, errors.New("requested plugin version/platform is not in signed catalog")
 }
 
+// compatible rejects a release this core cannot run. Releases signed before
+// compatibility ranges existed declare none.
+func compatible(m plugin.Manifest) error {
+	if m.Runtime == nil {
+		return nil
+	}
+	for _, c := range []struct{ name, current, constraint string }{{"SDK", plugin.RuntimeSDKVersion, m.Runtime.SDKRange}, {"core", plugin.RuntimeCoreVersion, m.Runtime.CoreRange}} {
+		if ok, err := plugin.MatchVersionRange(c.current, c.constraint); err != nil || !ok {
+			return fmt.Errorf("release requires %s %q; this Consize has %s", c.name, c.constraint, c.current)
+		}
+	}
+	return nil
+}
+
 // Install downloads data only. It never invokes a downloaded program.
 func Install(ctx context.Context, root string, e Envelope, key ed25519.PublicKey, id, version string) (string, error) {
+	return install(root, e, key, id, version, func(r Release) (io.ReadCloser, error) {
+		resp, err := get(ctx, r.URL)
+		if err != nil {
+			return nil, err
+		}
+		return resp.Body, nil
+	})
+}
+
+// InstallFile installs an artifact that was copied to this machine. The signed
+// catalog still decides what it must be, so no network access is needed.
+func InstallFile(root string, e Envelope, key ed25519.PublicKey, id, version, artifact string) (string, error) {
+	return install(root, e, key, id, version, func(Release) (io.ReadCloser, error) { return os.Open(artifact) })
+}
+
+func install(root string, e Envelope, key ed25519.PublicKey, id, version string, open func(Release) (io.ReadCloser, error)) (string, error) {
 	c, err := Verify(e, key, true)
 	if err != nil {
 		return "", err
 	}
 	r, err := selectRelease(c, id, version, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
+		return "", err
+	}
+	if err = compatible(r.Manifest); err != nil {
 		return "", err
 	}
 	root, unlock, err := lockRoot(root)
@@ -199,17 +243,17 @@ func Install(ctx context.Context, root string, e Envelope, key ed25519.PublicKey
 		return "", err
 	}
 	defer os.RemoveAll(temp)
-	resp, err := get(ctx, r.URL)
+	source, err := open(r)
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer source.Close()
 	f, err := os.OpenFile(filepath.Join(temp, "plugin"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return "", err
 	}
 	hash := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, r.Size+1))
+	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(source, r.Size+1))
 	syncErr := f.Sync()
 	closeErr := f.Close()
 	if copyErr != nil {
