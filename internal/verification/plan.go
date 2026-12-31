@@ -112,6 +112,12 @@ func (p Plan) Verify() error {
 	if p.RuleSetDigest != p.RuleSet.Digest() {
 		return errors.New("verification rule set does not match its recorded digest")
 	}
+	// The digest is an unkeyed hash. It detects accidental or partial edits, not
+	// a writer who recomputes it, so the rules are also re-validated here: a
+	// resealed plan cannot carry limits that configuration would refuse.
+	if err := p.RuleSet.Validate(); err != nil {
+		return fmt.Errorf("verification rule set is not valid: %w", err)
+	}
 	return nil
 }
 
@@ -142,7 +148,13 @@ func QueryVersions(s plugin.MetricsSnapshot) map[string]string {
 	for _, name := range signals {
 		for _, r := range s.Records {
 			if r.Signal == name {
-				sum := sha256.Sum256([]byte(r.Query))
+				// Prefer the plugin's stable query identity: the query text can
+				// differ between a point-in-time read and a windowed read.
+				identity := r.Query
+				if digest := r.Extensions["query_digest"]; digest != "" {
+					identity = digest
+				}
+				sum := sha256.Sum256([]byte(identity))
 				out[name] = hex.EncodeToString(sum[:8])
 			}
 		}

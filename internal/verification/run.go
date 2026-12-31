@@ -35,6 +35,7 @@ type Run struct {
 	FailStreak    int                `json:"fail_streak"`
 	LastCounted   time.Time          `json:"last_counted,omitempty"`
 	Observations  []RunObservation   `json:"observations,omitempty"`
+	LastFailure   *Evaluation        `json:"last_failure,omitempty"`
 	Conclusion    *Evaluation        `json:"conclusion,omitempty"`
 	Rollback      RollbackAssessment `json:"rollback"`
 	Reason        string             `json:"reason,omitempty"`
@@ -77,6 +78,12 @@ func (r Run) EvidenceWindowStart() time.Time { return r.WarmUpEnds }
 // Observe records one evaluation and returns the updated run. The run
 // concludes when the failure streak or the pass streak (after the minimum
 // window) is reached, or expires when the deadline passes first.
+//
+// All timing uses the evaluation's own time, not the caller's clock: an
+// evaluation is accepted only if it is current (within one query step of now),
+// is counted only if its evidence began after warm-up, and a result that is not
+// at least one query step newer than the last counted one is not counted, so a
+// replayed evaluation cannot add to a streak.
 func (r Run) Observe(plan Plan, ev Evaluation, now time.Time) (Run, error) {
 	if r.State.Terminal() {
 		return Run{}, fmt.Errorf("run %s already ended as %s", r.ID, r.Outcome)
@@ -87,21 +94,28 @@ func (r Run) Observe(plan Plan, ev Evaluation, now time.Time) (Run, error) {
 	if now.After(r.Deadline) {
 		return r.expire(plan, now), nil
 	}
+	sc := plan.RuleSet.Schedule
+	at := ev.EvaluatedAt
+	if at.IsZero() {
+		return Run{}, errors.New("evaluation has no evaluation time")
+	}
+	if d := now.Sub(at); d < -sc.QueryStep || d > sc.QueryStep {
+		return Run{}, fmt.Errorf("evaluation was made at %s, which is not current at %s", at.Format(time.RFC3339), now.UTC().Format(time.RFC3339))
+	}
 	if r.State == RunPending {
 		r.State = RunCollecting
 	}
 	r.Outcome = OutcomeCollecting
-	sc := plan.RuleSet.Schedule
 	note := ""
 	counted := true
 	switch {
-	case now.Before(r.WarmUpEnds):
-		counted, note = false, "warm-up: result not counted"
-	case !r.LastCounted.IsZero() && now.Sub(r.LastCounted) < sc.QueryStep:
-		counted, note = false, "closer than the query step to the previous result: not counted"
+	case at.Before(r.WarmUpEnds) || ev.WindowStart.Before(r.WarmUpEnds):
+		counted, note = false, "evidence is not from after warm-up: result not counted"
+	case !r.LastCounted.IsZero() && at.Sub(r.LastCounted) < sc.QueryStep:
+		counted, note = false, "less than one query step after the previous counted result: not counted"
 	}
 	if counted {
-		r.LastCounted = now.UTC()
+		r.LastCounted = at.UTC()
 		switch ev.Outcome {
 		case OutcomePassed, OutcomeWarning:
 			r.PassStreak++
@@ -109,17 +123,20 @@ func (r Run) Observe(plan Plan, ev Evaluation, now time.Time) (Run, error) {
 		case OutcomeFailed:
 			r.FailStreak++
 			r.PassStreak = 0
+			failure := ev
+			r.LastFailure = &failure
 		default:
-			// A gap in evidence breaks both streaks: results must be
-			// consecutive to count.
-			r.PassStreak, r.FailStreak = 0, 0
+			// A gap in evidence is not a recovery: it breaks the pass streak
+			// but keeps the failure streak, so alternating failures and gaps
+			// still conclude as failed.
+			r.PassStreak = 0
 		}
 	}
-	r.record(RunObservation{At: now.UTC(), Outcome: ev.Outcome, Counted: counted, Note: note})
+	r.record(RunObservation{At: at.UTC(), Outcome: ev.Outcome, Counted: counted, Note: note})
 	switch {
-	case counted && r.FailStreak >= sc.ConsecutiveFail:
-		return r.conclude(ev, now, "mandatory safety checks failed on consecutive evaluations"), nil
-	case counted && r.PassStreak >= sc.ConsecutivePass && !now.Before(r.MinWindowEnds):
+	case counted && r.FailStreak >= sc.ConsecutiveFail && r.LastFailure != nil:
+		return r.conclude(*r.LastFailure, now, "mandatory safety checks failed on consecutive evaluations"), nil
+	case counted && r.PassStreak >= sc.ConsecutivePass && !at.Before(r.MinWindowEnds):
 		return r.conclude(ev, now, "required consecutive passing evaluations reached after the minimum window"), nil
 	}
 	return r, nil

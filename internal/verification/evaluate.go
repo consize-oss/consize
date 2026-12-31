@@ -118,6 +118,14 @@ func (s *Service) qualityCheck(plan Plan, obs Observation) (CheckResult, gate) {
 			return globalBlock(ReasonUnitMismatch, fmt.Sprintf("%s is measured in %q after the action but %q in the baseline", record.Signal, record.Unit, before))
 		}
 	}
+	if want := plan.QueryVersions; len(want) > 0 {
+		got := QueryVersions(after)
+		for signal, version := range want {
+			if now, ok := got[signal]; ok && now != version {
+				return globalBlock(ReasonQueryChanged, fmt.Sprintf("%s was collected with a different query than the one the plan was sealed with", signal))
+			}
+		}
+	}
 	assessment := s.AssessQuality(after, obs.Now)
 	c.Quality = assessment.State
 	g := gate{blocked: map[string]string{}}

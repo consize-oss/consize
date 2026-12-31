@@ -103,6 +103,20 @@ func (s *Service) Verify(before, after plugin.MetricsSnapshot) (result Result) {
 	rules.Availability.Enabled = false
 	plan := adHocPlan(before, rules)
 	ev := s.Evaluate(plan, Observation{After: after, WindowStart: before.CollectedAt, WindowEnd: after.CollectedAt, Now: after.CollectedAt})
+	return s.resultFrom(ev, rules, before, after)
+}
+
+// VerifyPlan evaluates post-action evidence against a sealed plan, using the
+// rules and baseline the plan was created with. The window starts at
+// windowStart and the evidence must have been collected by now.
+func (s *Service) VerifyPlan(plan Plan, before, after plugin.MetricsSnapshot, windowStart, now time.Time) Result {
+	ev := s.Evaluate(plan, Observation{After: after, WindowStart: windowStart, WindowEnd: now, Now: now})
+	r := s.resultFrom(ev, plan.RuleSet, before, after)
+	r.Quality = []quality.Assessment{s.AssessQuality(before, before.CollectedAt), s.AssessQuality(after, now)}
+	return r
+}
+
+func (s *Service) resultFrom(ev Evaluation, rules RuleSet, before, after plugin.MetricsSnapshot) Result {
 	return Result{
 		Status:         legacyStatus(ev.Outcome),
 		Outcome:        ev.Outcome,
@@ -157,6 +171,7 @@ func adHocPlan(before plugin.MetricsSnapshot, rules RuleSet) Plan {
 		State:           PlanActive,
 		ResourceID:      before.ResourceID,
 		MetricsPluginID: before.PluginID,
+		QueryVersions:   QueryVersions(before),
 		RuleSet:         rules,
 		RuleSetDigest:   rules.Digest(),
 		Baseline:        Baseline{ResourceID: before.ResourceID, PluginID: before.PluginID, CollectedAt: before.CollectedAt, Window: before.Window, Values: values, Units: units},

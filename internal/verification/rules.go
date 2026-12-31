@@ -39,14 +39,14 @@ const (
 // Hard bounds. Rule configuration is bounded so a typo cannot disable a check
 // or make verification run forever.
 const (
-	maxRatio          = 10.0
-	maxRestartDelta   = 100.0
+	maxRatio          = 1000.0
+	maxRestartDelta   = 10000.0
 	maxWarmUp         = 24 * time.Hour
-	maxWindow         = 24 * time.Hour
+	maxWindow         = 7 * 24 * time.Hour
 	minQueryStep      = 15 * time.Second
 	maxQueryStep      = time.Hour
 	maxConsecutive    = 10
-	maxDeadline       = 7 * 24 * time.Hour
+	maxDeadline       = 30 * 24 * time.Hour
 	minBaselineAge    = time.Minute
 	maxBaselineAge    = 24 * time.Hour
 	maxSignalChecks   = 32

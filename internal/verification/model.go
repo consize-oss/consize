@@ -141,6 +141,7 @@ const (
 	ReasonReplicasShort     = "replicas_unavailable"
 	ReasonRolloutIncomplete = "rollout_incomplete"
 	ReasonAdvisoryOnly      = "advisory_check_not_passing"
+	ReasonQueryChanged      = "query_changed"
 )
 
 // Limit records one threshold applied by a check and whether it was exceeded.

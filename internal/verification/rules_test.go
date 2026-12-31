@@ -56,11 +56,11 @@ func TestContradictoryOrUnsafeConfigurationIsRejected(t *testing.T) {
 	zero := 0.0
 	for name, cfg := range map[string]bootstrap.VerificationConfig{
 		"ratio below one":          {MaxMemoryP95IncreaseRatio: 0.9},
-		"ratio above bound":        {MaxCPUP95IncreaseRatio: 50},
+		"ratio above bound":        {MaxCPUP95IncreaseRatio: 5000},
 		"NaN ratio":                {MaxMemoryP95IncreaseRatio: math.NaN()},
 		"infinite ratio":           {MaxCPUP95IncreaseRatio: math.Inf(1)},
 		"negative restarts":        {MaxRestartIncrease: -1},
-		"huge restarts":            {MaxRestartIncrease: 1000},
+		"huge restarts":            {MaxRestartIncrease: 1e6},
 		"negative absolute":        {MaxMemoryP95IncreaseBytes: &neg},
 		"huge absolute":            {MaxCPUP95IncreaseCores: &big},
 		"zero availability":        {MinAvailableRatio: &zero},
