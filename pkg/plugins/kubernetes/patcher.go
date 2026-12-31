@@ -182,7 +182,7 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 	}
 
 	var targets []containerShare
-	var totalReq int64
+	var totalReq, totalLim int64
 	for i, c := range containers {
 		req, lim := fieldValues(diff.Resource, c.Resources.Requests, c.Resources.Limits)
 		if req == 0 && lim == 0 {
@@ -190,6 +190,12 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 		}
 		targets = append(targets, containerShare{idx: i, hasReq: req != 0, hasLim: lim != 0, curReq: req})
 		totalReq += req
+		totalLim += lim
+	}
+	// The step below is relative to the declared current values, so they must
+	// match the live totals or a small declared change could be a large one.
+	if totalReq != diff.CurrentReq || diff.ProposedLimit != diff.CurrentLimit && totalLim != diff.CurrentLimit {
+		return false
 	}
 	if len(targets) == 0 {
 		return false
