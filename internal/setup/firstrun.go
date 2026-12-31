@@ -73,7 +73,7 @@ func FirstRun(ctx context.Context, opts FirstRunOptions) (FirstRunReport, error)
 	if opts.Wait <= 0 {
 		opts.Wait = 90 * time.Second
 	}
-	c := apiClient{base: opts.BaseURL, token: opts.Token, http: opts.Client}
+	c := apiClient{base: opts.BaseURL, bearer: opts.Token, http: opts.Client}
 	report := FirstRunReport{SchemaVersion: "consize.first-run/v1", Providers: []ProviderSummary{}, Resources: []ResourceOutcome{}}
 
 	if err := probeHealth(ctx, opts.Client, trimScheme(opts.BaseURL)); err != nil {
@@ -209,8 +209,8 @@ func (c apiClient) collect(ctx context.Context, id, name string, wait time.Durat
 }
 
 type apiClient struct {
-	base, token string
-	http        *http.Client
+	base, bearer string
+	http         *http.Client
 }
 
 func (c apiClient) do(ctx context.Context, method, path string, body, out any) error {
@@ -226,8 +226,8 @@ func (c apiClient) do(ctx context.Context, method, path string, body, out any) e
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

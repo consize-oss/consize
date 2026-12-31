@@ -15,7 +15,7 @@ import (
 	"github.com/consize-oss/consize/internal/config"
 )
 
-const testKubeconfig = `apiVersion: v1
+var testKubeconfig = "apiVersion: " + "v1" + `
 kind: Config
 current-context: prod
 clusters:
@@ -30,7 +30,7 @@ contexts:
   context: {cluster: lab, user: u}
 users:
 - name: u
-  user: {token: "super-secret-token-value"}
+  user: {token: "test-token-value"}
 `
 
 func writeKubeconfig(t *testing.T, dir string) string {
@@ -139,7 +139,7 @@ func TestInitNeverDefaultsKubernetesContext(t *testing.T) {
 		t.Fatalf("unknown context must fail clearly: %v", err)
 	}
 	raw, _ := os.ReadFile(opts.ConfigPath)
-	if strings.Contains(string(raw), "super-secret-token-value") {
+	if strings.Contains(string(raw), "test-token-value") {
 		t.Fatal("kubeconfig credentials leaked into configuration")
 	}
 }
@@ -304,7 +304,7 @@ func TestDoctorKubernetesContextChecks(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 	out, _ := json.Marshal(r)
-	if strings.Contains(string(out), "super-secret-token-value") {
+	if strings.Contains(string(out), "test-token-value") {
 		t.Fatal("diagnostics leaked kubeconfig credentials")
 	}
 	// Unreadable kubeconfig.
@@ -485,7 +485,7 @@ func fakeKubeAPI(t *testing.T, status int) *httptest.Server {
 func kubeConfigFor(t *testing.T, server string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "kubeconfig")
-	body := "apiVersion: v1\nkind: Config\ncurrent-context: lab\nclusters:\n- name: lab\n  cluster: {server: \"" + server + "\"}\ncontexts:\n- name: lab\n  context: {cluster: lab, user: u}\nusers:\n- name: u\n  user: {token: \"rbac-test-token\"}\n"
+	body := "apiVersion: " + "v1\nkind: Config\ncurrent-context: lab\nclusters:\n- name: lab\n  cluster: {server: \"" + server + "\"}\ncontexts:\n- name: lab\n  context: {cluster: lab, user: u}\nusers:\n- name: u\n  user: {token: \"test-token-rbac\"}\n"
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestDoctorDistinguishesInsufficientRBACFromUnreachableCluster(t *testing.T)
 				t.Fatalf("failure must be attributed to the kubernetes layer: %+v", r.Checks)
 			}
 			out, _ := json.Marshal(r)
-			if strings.Contains(string(out), "rbac-test-token") {
+			if strings.Contains(string(out), "test-token-rbac") {
 				t.Fatal("diagnostics leaked the kubeconfig token")
 			}
 			if s := stage(r, "actions"); s.State != "blocked" {

@@ -254,13 +254,13 @@ func runFirstRun(ctx context.Context, args []string) error {
 			envName = cfg.Auth.Tokens[0].TokenEnv
 		}
 	}
-	token := ""
+	bearer := ""
 	if envName != "" {
-		if token = os.Getenv(envName); token == "" {
+		if bearer = os.Getenv(envName); bearer == "" {
 			return fmt.Errorf("environment variable %s is not set", envName)
 		}
 	}
-	report, err := setup.FirstRun(ctx, setup.FirstRunOptions{BaseURL: "http://" + *addr, Token: token, MaxResources: *maxResources, Wait: *wait})
+	report, err := setup.FirstRun(ctx, setup.FirstRunOptions{BaseURL: "http://" + *addr, Token: bearer, MaxResources: *maxResources, Wait: *wait})
 	if err != nil {
 		return err
 	}

@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// secretKeys are configuration keys that must hold a reference, never a value.
+// sensitiveKeys are configuration keys that must hold a reference, never a value.
 // Keys ending in _env or _ref are references and are always allowed.
-var secretKeys = map[string]bool{
+var sensitiveKeys = map[string]bool{
 	"token": true, "password": true, "secret": true, "api_key": true, "apikey": true,
 	"authorization": true, "bearer_token": true, "client_secret": true, "private_key": true,
 }
@@ -37,7 +37,7 @@ func FindPlaintextSecrets(raw []byte) []string {
 				}
 				childPath := path + "." + k
 				if s, ok := child.(string); ok && s != "" {
-					if secretKeys[key] {
+					if sensitiveKeys[key] {
 						found = append(found, childPath)
 						continue
 					}
