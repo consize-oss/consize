@@ -96,6 +96,7 @@ func RequiredIndexes() []string {
 		"evidence_collections(id) unique",
 		"evidence_collections(next_run,id) pending",
 		"evidence_collections(resource_id,created_at,id)",
+		"verification_attempts(job_id,run_attempt,slot) unique append-only",
 	}
 }
 

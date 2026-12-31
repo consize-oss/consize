@@ -21,6 +21,7 @@ type Memory struct {
 	pluginStatuses          map[string]plugin.InstanceStatus
 	discoveryRuns           map[string]DiscoveryRun
 	collections             map[string]Collection
+	attempts                map[int64][]VerificationAttempt
 	path                    string
 	lockFile                *os.File
 	poison                  error
@@ -48,6 +49,7 @@ func NewMemory() *Memory {
 		pluginStatuses:          map[string]plugin.InstanceStatus{},
 		jobs:                    map[int64]Job{},
 		collections:             map[string]Collection{},
+		attempts:                map[int64][]VerificationAttempt{},
 		discoveryRuns:           map[string]DiscoveryRun{},
 		now:                     time.Now,
 		resources:               map[string]resource.Resource{},

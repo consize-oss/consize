@@ -26,6 +26,7 @@ type Job struct {
 
 	Result           *verification.Result         `json:"verification_result,omitempty"`
 	VerificationPlan *verification.Plan           `json:"verification_plan,omitempty"`
+	VerificationRun  *verification.Run            `json:"verification_run,omitempty"`
 	PluginResult     *plugin.ActionResult         `json:"plugin_result,omitempty"`
 	ID               int64                        `json:"id"`
 	ActionID         int64                        `json:"action_id"`
@@ -60,6 +61,7 @@ type JobStore interface {
 	CreateJob(context.Context, Job) (Job, error)
 	SaveJob(context.Context, Job, string) error
 	ListJobs(context.Context) ([]Job, error)
+	VerificationAttemptStore
 }
 
 func (m *Memory) CreateJob(_ context.Context, job Job) (Job, error) {
@@ -90,6 +92,9 @@ func (m *Memory) CreateJob(_ context.Context, job Job) (Job, error) {
 	}
 	if _, exists := m.activeJobByResource[job.Resource.ID]; exists {
 		return Job{}, errors.New("resource already has an active or unresolved action")
+	}
+	if err := validateJobVerification(nil, job); err != nil {
+		return Job{}, err
 	}
 	job.Version = 1
 	job.State = "prepared"

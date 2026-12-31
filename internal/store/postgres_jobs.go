@@ -38,6 +38,9 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job) (Job, error) {
 	if job.Resource.ID != rec.ResourceID || job.Plan.ResourceID != rec.ResourceID || job.Plan.PluginID != rec.PluginID || job.Plan.ActionType != rec.ActionType {
 		return Job{}, errors.New("job resource or plan does not match its recommendation")
 	}
+	if err := validateJobVerification(nil, job); err != nil {
+		return Job{}, err
+	}
 	job.Version = 1
 	job.State, job.UpdatedAt, job.NextRun = "prepared", p.now().UTC(), p.now().UTC()
 	payload, _ := marshal(job)
