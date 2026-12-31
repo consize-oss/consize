@@ -432,6 +432,182 @@ paths:
         '404': {$ref: '#/components/responses/ErrorResponse'}
         '409': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/policies:
+    get:
+      tags: [Product]
+      operationId: listPolicies
+      summary: List the active policy set
+      description: Returns what evaluation currently enforces and which capabilities can enforce it.
+      responses:
+        '200':
+          description: Active policy set.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PolicyList'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+  /api/policies/{policy_id}:
+    get:
+      tags: [Product]
+      operationId: getPolicy
+      summary: Get an active policy set
+      description: Returns the active set with the given identifier.
+      parameters: [{name: policy_id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: Policy set.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PolicySetSummary'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+  /api/policies/validate:
+    post:
+      tags: [Product]
+      operationId: validatePolicy
+      summary: Validate a proposed policy document
+      description: Parses the document without activating it. An invalid document is a successful response with valid false.
+      requestBody:
+        required: true
+        description: A complete policy document, at most 1 MiB.
+        content: {application/json: {schema: {$ref: '#/components/schemas/JsonObject'}}}
+      responses:
+        '200':
+          description: Validation result.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PolicyValidation'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/policies/reload:
+    post:
+      tags: [Product]
+      operationId: reloadPolicy
+      summary: Reload the configured policy file
+      description: Re-reads the server-side file in this process only; a separate worker reloads on SIGHUP. A rejected file leaves the previous set active.
+      responses:
+        '200':
+          description: Newly active set.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PolicySetSummary'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: The request was refused.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '422':
+          description: The request was refused.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/safety:
+    get:
+      tags: [Product]
+      operationId: getRecommendationSafety
+      summary: Get the safety state of a recommendation
+      description: Returns policy and preflight state for each action mode. Clients offer only modes reported available. Reading records nothing.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '200':
+          description: Safety view.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyView'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/evaluate:
+    post:
+      tags: [Product]
+      operationId: evaluateRecommendation
+      summary: Evaluate policy for a recommendation
+      description: Same view as the safety read, with the evaluations recorded in the audit history.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '200':
+          description: Safety view.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyView'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/preflight:
+    post:
+      tags: [Product]
+      operationId: startPreflight
+      summary: Start a preflight
+      description: Plans and runs live checks asynchronously without applying anything. The report is evidence only; execution runs its own checks.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/PreflightRequest'}}}
+      responses:
+        '202':
+          description: Accepted or already running operation.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PreflightOperation'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: The request was refused.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '429':
+          description: The request was refused.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/preflights:
+    get:
+      tags: [Product]
+      operationId: listPreflights
+      summary: List preflights of a recommendation
+      description: Newest first, including dry-run, submission and dispatch reports.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '200':
+          description: Preflight history.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PreflightList'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/preflights/{preflight_id}:
+    get:
+      tags: [Product]
+      operationId: getPreflight
+      summary: Get a preflight operation
+      description: Returns the state and, when completed, the report.
+      parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '200':
+          description: Operation.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PreflightOperation'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/preflights/{preflight_id}/cancel:
+    post:
+      tags: [Product]
+      operationId: cancelPreflight
+      summary: Cancel a running preflight
+      description: Stops the checks. Only the process running the operation can cancel it.
+      parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}]
+      responses:
+        '202':
+          description: Cancellation requested; read the operation for its final state.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/PreflightOperation'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: The request was refused.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/audit:
     get:
       tags: [Product]
@@ -964,6 +1140,115 @@ components:
         status: {type: string}
         message: {type: string}
         checked_at: {type: string, format: date-time}
+    PolicySetSummary:
+      type: object
+      required: [source, policy_id, config_digest, evaluator_version, rules]
+      properties:
+        source: {type: string, enum: [builtin, file]}
+        policy_id: {type: string}
+        config_digest: {type: string}
+        evaluator_version: {type: string}
+        rules: {type: array, items: {$ref: '#/components/schemas/JsonObject'}}
+    PolicyList:
+      type: object
+      required: [policies, health]
+      properties:
+        policies: {type: array, items: {$ref: '#/components/schemas/PolicySetSummary'}}
+        health: {$ref: '#/components/schemas/SafetyHealth'}
+    SafetyHealth:
+      type: object
+      required: [reload_supported, preflight_history, durable_worker, verification_enabled, action_plugins]
+      properties:
+        reload_supported: {type: boolean}
+        preflight_history: {type: boolean}
+        durable_worker: {type: boolean}
+        verification_enabled: {type: boolean}
+        action_plugins:
+          type: array
+          items:
+            type: object
+            required: [plugin_id, preflight]
+            properties: {plugin_id: {type: string}, preflight: {type: boolean}}
+    PolicyValidation:
+      type: object
+      required: [valid, rules, warnings]
+      properties:
+        valid: {type: boolean}
+        config_digest: {type: string}
+        rules: {type: integer}
+        warnings: {type: array, items: {type: string}}
+        error: {type: string}
+    SafetyConflict:
+      type: object
+      required: [error, code]
+      properties:
+        error: {type: string}
+        code:
+          type: string
+          enum: [revision_conflict, unsupported_mode, policy_denied, policy_recommend_only, policy_not_file, policy_invalid, recommendation_not_actionable, recommendation_expired, execution_in_progress, stale_resource, action_plugin_unavailable, preflight_unsupported, rollback_unsupported, low_confidence, verification_disabled, worker_unavailable, verification_unsupported, metrics_unavailable, resource_busy, preflight_busy, preflight_not_running]
+        revision: {type: string}
+        next_steps: {type: array, items: {type: string}}
+        decision: {$ref: '#/components/schemas/PolicyDecision'}
+    SafetyView:
+      type: object
+      required: [recommendation_id, recommendation_status, resource_id, revision, evaluated_at, modes]
+      properties:
+        recommendation_id: {type: integer, format: int64}
+        recommendation_status: {type: string}
+        resource_id: {type: string}
+        revision: {type: string, description: "Send as expected_revision to refuse a preflight after anything changed."}
+        evaluated_at: {type: string, format: date-time}
+        modes: {type: array, items: {$ref: '#/components/schemas/SafetyMode'}}
+    SafetyMode:
+      type: object
+      required: [mode, available, reason_codes, next_steps, policy, preflight]
+      properties:
+        mode: {type: string, enum: [dry_run, approved]}
+        available: {type: boolean}
+        reason_codes: {type: array, items: {type: string}}
+        next_steps: {type: array, items: {type: string}}
+        policy:
+          type: object
+          required: [state, decision]
+          properties:
+            state: {type: string, enum: [allowed, constrained, review_required, denied]}
+            decision: {$ref: '#/components/schemas/PolicyDecision'}
+        preflight:
+          type: object
+          required: [state, stale_reasons]
+          properties:
+            state: {type: string, enum: [not_run, running, passed, warning, blocked, expired, stale, failed, unavailable]}
+            stale_reasons:
+              type: array
+              items: {type: string, enum: [policy_changed, inputs_changed, plugin_changed, resource_changed]}
+            operation: {$ref: '#/components/schemas/PreflightOperation'}
+    PreflightRequest:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [dry_run, approved]}
+        expected_revision: {type: string}
+    PreflightOperation:
+      type: object
+      required: [id, resource_id, status, requested_at]
+      properties:
+        id: {type: string}
+        recommendation_id: {type: integer, format: int64}
+        resource_id: {type: string}
+        mode: {type: string}
+        actor: {type: string}
+        stage: {type: string, description: "dry_run, on_demand, submission or dispatch"}
+        status: {type: string, enum: [running, completed, failed, cancelled, interrupted]}
+        reason_code: {type: string}
+        requested_at: {type: string, format: date-time}
+        report: {$ref: '#/components/schemas/PreflightReport'}
+    PreflightList:
+      type: object
+      required: [operations, truncated]
+      properties:
+        truncated: {type: boolean, description: Older operations were too many to read.}
+        operations: {type: array, items: {$ref: '#/components/schemas/PreflightOperation'}}
     PolicyDecision:
       type: object
       required: [policy_id, decision, reasons]

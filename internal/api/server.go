@@ -24,6 +24,7 @@ import (
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
@@ -42,6 +43,7 @@ type Server struct {
 	audit              *audit.Writer
 	actionMu           sync.Mutex
 	preflightTTL       time.Duration
+	preflights         *preflight.Manager
 	st                 store.Store
 	plugins            *plugin.Manager
 	policies           *policy.Engine
@@ -109,6 +111,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
 	s.inventoryNow = time.Now
+	s.preflights = preflight.NewManager(st, preflightTTL)
 	if auditStore, ok := st.(audit.Store); ok {
 		s.audit = audit.NewWriter(auditStore)
 	}
@@ -197,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/audit/integrity", s.protect(auth.RoleViewer, s.handleAuditIntegrity))
 	mux.HandleFunc("/api/audit", s.protect(auth.RoleViewer, s.handleAudit))
 	mux.HandleFunc("/api/jobs", s.protect(auth.RoleViewer, s.handleJobs))
+	s.registerSafety(mux)
 	return s.logRequests(mux)
 }
 

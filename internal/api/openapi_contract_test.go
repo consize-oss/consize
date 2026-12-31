@@ -37,6 +37,10 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"POST /api/recommendations/generate", "POST /api/recommendations/{recommendation_id}/execute",
 		"POST /api/recommendations/{recommendation_id}/plan", "POST /api/recommendations/{recommendation_id}/recover", "POST /api/recommendations/{recommendation_id}/reconcile",
 		"POST /api/resources", "POST /api/recommendations/{recommendation_id}/cancel",
+		"GET /api/policies", "GET /api/policies/{policy_id}", "POST /api/policies/validate", "POST /api/policies/reload",
+		"GET /api/recommendations/{recommendation_id}/safety", "POST /api/recommendations/{recommendation_id}/evaluate",
+		"POST /api/recommendations/{recommendation_id}/preflight", "GET /api/recommendations/{recommendation_id}/preflights",
+		"GET /api/preflights/{preflight_id}", "POST /api/preflights/{preflight_id}/cancel",
 	}
 	sort.Strings(want)
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

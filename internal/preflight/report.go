@@ -34,6 +34,9 @@ const (
 	StageDryRun     = "dry_run"
 	StageSubmission = "submission"
 	StageDispatch   = "dispatch"
+	// StageOnDemand is a check an operator asked for. Its report is evidence
+	// only: submission and dispatch run their own checks.
+	StageOnDemand = "on_demand"
 )
 
 const (
@@ -44,6 +47,8 @@ const (
 const (
 	maxChecks = 32
 	maxText   = 512
+	// maxCompactCode bounds identifiers in a report too large to store whole.
+	maxCompactCode = 96
 	// Audit details above audit.DefaultMaxDetailsBytes are dropped whole, so a
 	// report is compacted well before that.
 	maxAuditBytes = 24 << 10
@@ -56,6 +61,8 @@ type PolicyBinding struct {
 	ConfigDigest string `json:"config_digest,omitempty"`
 	InputDigest  string `json:"input_digest,omitempty"`
 }
+
+func newID() string { return "preflight-" + uuid.NewString() }
 
 // PlanDigest identifies the approved mutation. Live check results and the
 // execution envelope are excluded because they are refreshed at dispatch.
@@ -72,6 +79,9 @@ func PlanDigest(plan plugin.ActionPlan) string {
 
 // Binding is everything a report is only valid for.
 type Binding struct {
+	// ID, when set, names the report and every audit event of this run, so a
+	// caller can hand it out before the checks finish.
+	ID                   string
 	RecommendationID     int64
 	ResourceID           string
 	Mode                 string
@@ -116,12 +126,15 @@ func Build(b Binding, checks []plugin.PreflightCheck, now time.Time, ttl time.Du
 	}
 	now = now.UTC()
 	r := Report{
-		SchemaVersion: SchemaVersion, ID: "preflight-" + uuid.NewString(),
+		SchemaVersion: SchemaVersion, ID: b.ID,
 		RecommendationID: b.RecommendationID, ResourceID: b.ResourceID, Mode: b.Mode, Actor: b.Actor, Stage: b.Stage,
 		Status:   StatusPassed,
 		Policy:   PolicyBinding{PolicyID: b.Policy.PolicyID, Decision: b.Policy.Decision, ConfigDigest: b.Policy.ConfigDigest, InputDigest: b.Policy.InputDigest},
 		PluginID: b.PluginID, PluginVersion: b.PluginVersion, PluginArtifactDigest: b.PluginArtifactDigest, PlanDigest: b.PlanDigest,
 		CreatedAt: now, ExpiresAt: now.Add(ttl),
+	}
+	if r.ID == "" {
+		r.ID = newID()
 	}
 	err := plugin.RequirePreflight(checks)
 	if err == nil && len(checks) > maxChecks {
@@ -218,6 +231,23 @@ func compact(r Report) Report {
 	for i := range r.Checks {
 		r.Checks[i].Message, r.Checks[i].Remediation = "", ""
 	}
+	if fits() {
+		return r
+	}
+	short := func(s string) string {
+		if len(s) <= maxCompactCode {
+			return s
+		}
+		return strings.ToValidUTF8(s[:maxCompactCode], "")
+	}
+	for i := range r.Checks {
+		c := &r.Checks[i]
+		c.ID, c.Status, c.ReasonCode = short(c.ID), short(c.Status), short(c.ReasonCode)
+	}
+	r.ReasonCodes = slices.Clone(r.ReasonCodes)
+	for i := range r.ReasonCodes {
+		r.ReasonCodes[i] = short(r.ReasonCodes[i])
+	}
 	return r
 }
 
@@ -270,7 +300,12 @@ func (rec Recorder) append(ctx context.Context, b Binding, id, event string, res
 // A blocked report is not an error; callers must test Status, and keep the
 // report's checks rather than the plugin's unredacted ones.
 func (rec Recorder) Run(ctx context.Context, b Binding, ttl time.Duration, now func() time.Time, checks func(context.Context) ([]plugin.PreflightCheck, error)) (Report, error) {
-	run := "preflight-run-" + uuid.NewString()
+	// Every event of a run shares one ID, so a failure stays visible in the
+	// same history as the reports.
+	if b.ID == "" {
+		b.ID = newID()
+	}
+	run := b.ID
 	if err := rec.append(ctx, b, run, "started", audit.ResultRequested, audit.SeverityInfo, "preflight_started", "Preflight started", map[string]any{"operation": b.Stage, "mode": b.Mode}); err != nil {
 		return Report{}, err
 	}

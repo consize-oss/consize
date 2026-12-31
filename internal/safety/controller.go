@@ -17,6 +17,7 @@ import (
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/plugin"
+	"github.com/consize-oss/consize/pkg/resource"
 )
 
 type Controller struct {
@@ -55,6 +56,37 @@ func New(st store.JobStore, plugins *plugin.Manager, policies *policy.Engine, cf
 		rc = recommendationConfig[0]
 	}
 	return &Controller{workerID: randomWorkerID(), pollInterval: 5 * time.Second, leaseDuration: time.Minute, heartbeatInterval: 5 * time.Second, stepTimeout: 20 * time.Second, maxAttempts: 8, maxJobsPerTick: 32, st: st, plugins: plugins, policies: policies, cfg: cfg, now: time.Now, recommendationCfg: rc}
+}
+
+// Submission blockers that can be known without collecting evidence.
+const (
+	BlockerVerification = "verification_unsupported"
+	BlockerMetrics      = "metrics_unavailable"
+	BlockerResourceBusy = "resource_busy"
+)
+
+// SubmitBlockers lists why Submit would refuse any change to this resource. It
+// lets a client be told before trying; Submit still enforces each itself.
+func (c *Controller) SubmitBlockers(ctx context.Context, res resource.Resource) ([]string, error) {
+	var out []string
+	if _, _, _, err := durations(c.cfg); err != nil || validateSubmission(c.cfg) != nil {
+		out = append(out, BlockerVerification)
+	}
+	metrics, err := c.plugins.MetricsPlugin(c.cfg.MetricsPluginID, res.Type)
+	if _, windowed := metrics.(plugin.WindowedMetricsPlugin); err != nil || !windowed {
+		out = append(out, BlockerMetrics)
+	}
+	jobs, err := c.st.ListJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
+		if job.Resource.ID == res.ID && (!store.Terminal(job.State) || job.State == "manual_intervention") {
+			out = append(out, BlockerResourceBusy)
+			break
+		}
+	}
+	return out, nil
 }
 
 // ConfigurePreflight sets how long a passed preflight report stays valid.
