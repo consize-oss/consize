@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "policies": [
+    {
+      "id": "baseline-allow",
+      "version": "1.0.0",
+      "enabled": true,
+      "description": "Permit changes to known environments; other rules narrow this.",
+      "selectors": {"environments": ["production", "staging", "development"]},
+      "effect": "allow"
+    },
+    {
+      "id": "production-limits",
+      "version": "1.0.0",
+      "enabled": true,
+      "description": "Production changes are small, well evidenced and explicitly approved.",
+      "selectors": {"environments": ["production"]},
+      "effect": "constrain",
+      "constraints": {"max_reduction_ratio": 0.3, "min_confidence": "high", "allowed_action_modes": ["dry_run", "approved"]}
+    },
+    {
+      "id": "production-verification",
+      "version": "1.0.0",
+      "enabled": true,
+      "selectors": {"environments": ["production"]},
+      "effect": "require_verification"
+    },
+    {
+      "id": "non-production-limits",
+      "version": "1.0.0",
+      "enabled": true,
+      "selectors": {"environments": ["staging", "development"]},
+      "effect": "constrain",
+      "constraints": {"max_reduction_ratio": 0.5, "min_confidence": "medium"}
+    },
+    {
+      "id": "frozen-workloads",
+      "version": "1.0.0",
+      "enabled": true,
+      "description": "Workloads labelled change-freeze=true are never changed.",
+      "selectors": {"labels": {"change-freeze": "true"}},
+      "effect": "deny"
+    }
+  ]
+}

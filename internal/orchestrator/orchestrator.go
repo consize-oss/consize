@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/consize-oss/consize/internal/policy"
@@ -98,8 +99,9 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
+	var rec store.Recommendation
 	if req.RecommendationID > 0 {
-		rec, err := s.st.GetRecommendation(ctx, req.RecommendationID)
+		rec, err = s.st.GetRecommendation(ctx, req.RecommendationID)
 		if err != nil {
 			return out, err
 		}
@@ -111,7 +113,12 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
-	decision := s.policies.Evaluate(ctx, res, actionPlugin.Manifest(), req.Mode, req.Actor)
+	decision := s.policies.EvaluateRequest(ctx, policy.Request{Resource: res, Manifest: actionPlugin.Manifest(), Mode: req.Mode, Actor: req.Actor, RecommendationID: rec.ID, RecommendationType: rec.RecommendationType, ActionType: req.ActionType, Risk: rec.Risk, Confidence: rec.Confidence, Parameters: req.Parameters})
+	if decision.Decision == policy.DecisionBlocked {
+		// Keep the refusal under its own key so a retry after the cause is
+		// fixed does not resume this failed action.
+		req.IdempotencyKey += ":blocked:" + decision.ConfigDigest + ":" + decision.InputDigest
+	}
 	action, err := s.st.CreateAction(ctx, store.Action{
 		RecommendationID: req.RecommendationID,
 		ResourceID:       req.ResourceID,
@@ -151,7 +158,7 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 			a.FailureMessage = "policy blocked action"
 			return nil
 		})
-		return out, errors.New("policy blocked action")
+		return out, fmt.Errorf("policy blocked action: %s", strings.Join(decision.Reasons, "; "))
 	}
 	plan, err := actionPlugin.Plan(ctx, plugin.ActionInput{
 		Resource:   res,

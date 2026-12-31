@@ -30,7 +30,13 @@ type Config struct {
 	Verification    VerificationConfig           `json:"verification"`
 	Audit           AuditConfig                  `json:"audit"`
 	Auth            auth.Config                  `json:"auth"`
+	Policy          PolicyConfig                 `json:"policy,omitempty"`
 	Pricing         PricingConfig                `json:"pricing"`
+}
+
+// PolicyConfig selects a local policy file. Empty uses the built-in policy.
+type PolicyConfig struct {
+	Path string `json:"path,omitempty"`
 }
 
 // WorkerConfig bounds orchestration work; verification policy remains independent.

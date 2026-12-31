@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,9 +128,9 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if !ok {
 		return store.Job{}, errors.New("action plugin must implement inspection, readiness and rollback")
 	}
-	decision := c.policies.Evaluate(ctx, res, action.Manifest(), "approved", actor)
+	decision := c.policies.EvaluateRequest(ctx, policyRequest(rec, res, action.Manifest(), actor))
 	if decision.Decision == policy.DecisionBlocked || decision.Decision == policy.DecisionRecommendOnly {
-		return store.Job{}, errors.New("policy blocked execution")
+		return store.Job{}, fmt.Errorf("policy blocked execution: %s", strings.Join(decision.Reasons, "; "))
 	}
 	plan, err := action.Plan(ctx, plugin.ActionInput{Resource: res, ActionType: rec.ActionType, Mode: "approved", Actor: actor, Parameters: rec.Parameters})
 	if err != nil {
@@ -319,9 +320,13 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 		if state != plugin.StateOriginal && state != plugin.StateApplied {
 			return store.Job{}, errors.New("external drift must be reconciled by the operator before retrying recovery")
 		}
-		decision := c.policies.Evaluate(ctx, job.Resource, action.Manifest(), "approved", actor)
+		request, err := c.recoveryRequest(ctx, job, action.Manifest(), actor)
+		if err != nil {
+			return store.Job{}, err
+		}
+		decision := c.policies.EvaluateRequest(ctx, request)
 		if decision.Decision == policy.DecisionBlocked || decision.Decision == policy.DecisionRecommendOnly {
-			return store.Job{}, errors.New("policy blocked recovery")
+			return store.Job{}, fmt.Errorf("policy blocked recovery: %s", strings.Join(decision.Reasons, "; "))
 		}
 		job.Policy = decision
 		job.Actor = actor
@@ -465,6 +470,9 @@ func (c *Controller) save(ctx context.Context, job store.Job, state, message str
 		job.LastError = message
 		job.FailureCode = "manual_intervention"
 	}
+	if state == "cancelled" {
+		job.LastError = message
+	}
 	job.Attempts = 0
 	job.NextRun = c.now().Add(5 * time.Second)
 	return c.st.SaveJob(ctx, job, message)
@@ -572,7 +580,13 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
 			}
 			if err := c.revalidateDispatch(ctx, job, action); err != nil {
-				return c.save(ctx, job, "cancelled", "Dispatch prerequisites changed; refresh and approve a new recommendation")
+				message := "Dispatch prerequisites changed; refresh and approve a new recommendation"
+				var refused *policyRefusal
+				if errors.As(err, &refused) {
+					job.Policy = refused.decision
+					message = refused.Error() + "; refresh and approve a new recommendation"
+				}
+				return c.save(ctx, job, "cancelled", message)
 			}
 			if err := c.st.RenewJobLease(ctx, job, c.leaseDuration); err != nil {
 				return err

@@ -856,6 +856,25 @@ export interface components {
             policy_id: string;
             decision: string;
             reasons: string[];
+            /** @enum {string} */
+            outcome?: "allowed" | "allowed_with_constraints" | "review_required" | "denied";
+            reason_codes?: string[];
+            matched_policies?: components["schemas"]["PolicyRuleResult"][];
+            skipped_policies?: components["schemas"]["PolicyRuleResult"][];
+            effective_constraints?: components["schemas"]["JsonObject"];
+            verification_required?: boolean;
+            config_digest?: string;
+            evaluator_version?: string;
+            input_digest?: string;
+            input?: components["schemas"]["JsonObject"];
+            /** Format: date-time */
+            evaluated_at?: string;
+        };
+        PolicyRuleResult: {
+            id: string;
+            version: string;
+            effect: string;
+            reason: string;
         };
         PreflightCheck: {
             id: string;
