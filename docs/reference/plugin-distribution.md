@@ -90,6 +90,12 @@ pluginctl install --catalog-file catalog.signed.json --artifact ./acme_1.1.0_lin
 
 The same signature, expiry, size and digest checks apply.
 
+### First-party releases
+
+The Kubernetes and Prometheus releases use the same IDs as the built-in
+plugins. To run a release, leave the matching built-in disabled in the runtime
+configuration.
+
 ## Review permissions
 
 The first activation, and any activation whose capabilities, permissions or

@@ -51,9 +51,16 @@ func record(root string, o Operation) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(operationsPath(root), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	f, err := os.OpenFile(operationsPath(root), os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
 	if err != nil {
 		return err
+	}
+	// End a line that a crash left unfinished, so it cannot swallow this one.
+	if info, statErr := f.Stat(); statErr == nil && info.Size() > 0 {
+		last := make([]byte, 1)
+		if _, readErr := f.ReadAt(last, info.Size()-1); readErr == nil && last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
 	}
 	// One write call keeps concurrent writers from interleaving a line.
 	_, err = f.Write(append(b, '\n'))

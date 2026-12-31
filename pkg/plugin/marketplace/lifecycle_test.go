@@ -505,3 +505,16 @@ func TestUpdatesShowPermissionChanges(t *testing.T) {
 		t.Fatalf("updates: %+v %v", got, err)
 	}
 }
+
+func TestTornHistoryLineDoesNotSwallowTheNextRecord(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(operationsPath(root), []byte(`{"id":"fix`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := record(root, Operation{Action: "disable", ID: "fixture", Outcome: OutcomeSucceeded}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := History(root, "fixture"); err != nil || len(got) != 1 {
+		t.Fatalf("history: %+v %v", got, err)
+	}
+}
