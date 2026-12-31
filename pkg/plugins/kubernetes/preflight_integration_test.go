@@ -148,7 +148,8 @@ func TestIsolatedKubernetesPreflight(t *testing.T) {
 		token, err := admin.CoreV1().ServiceAccounts(ns.Name).CreateToken(ctx, "reader", &authenticationv1.TokenRequest{}, metav1.CreateOptions{})
 		must(err)
 		restricted := rest.AnonymousClientConfig(cfg)
-		restricted.BearerToken = token.Status.Token
+		issued := token.Status.Token
+		restricted.BearerToken = issued
 		client := NewK8sPatcherFromClient(kubernetes.NewForConfigOrDie(restricted))
 		client.recentChange = time.Nanosecond
 		checks := run(NewWithPatcher(client), plan)

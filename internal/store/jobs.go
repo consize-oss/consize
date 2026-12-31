@@ -25,6 +25,7 @@ type Job struct {
 	DispatchID  string       `json:"dispatch_id,omitempty"`
 
 	Result           *verification.Result         `json:"verification_result,omitempty"`
+	VerificationPlan *verification.Plan           `json:"verification_plan,omitempty"`
 	PluginResult     *plugin.ActionResult         `json:"plugin_result,omitempty"`
 	ID               int64                        `json:"id"`
 	ActionID         int64                        `json:"action_id"`

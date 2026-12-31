@@ -76,6 +76,19 @@ func (c *Controller) runPreflight(ctx context.Context, action plugin.PreflightAc
 	return report, binding, err
 }
 
+// validateSubmission applies the full rule-set validation and refuses settings
+// the worker does not yet apply. It runs when work is submitted, never for jobs
+// already in flight: those keep the validation they started under.
+func validateSubmission(cfg bootstrap.VerificationConfig) error {
+	if err := verification.ValidateConfig(cfg); err != nil {
+		return err
+	}
+	if cfg.WarmUp != "" || cfg.QueryStep != "" || cfg.ConsecutivePass > 1 || cfg.ConsecutiveFail > 1 {
+		return errors.New("verification warm_up, query_step, consecutive_pass and consecutive_fail are not applied by the execution worker yet (CON-35); remove them to submit")
+	}
+	return nil
+}
+
 func durations(cfg bootstrap.VerificationConfig) (time.Duration, time.Duration, time.Duration, error) {
 	if err := verification.ValidateChecks(cfg); err != nil {
 		return 0, 0, 0, err
@@ -132,6 +145,9 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 		return store.Job{}, errors.New("metrics verification must be enabled")
 	}
 	if _, _, _, err := durations(c.cfg); err != nil {
+		return store.Job{}, err
+	}
+	if err := validateSubmission(c.cfg); err != nil {
 		return store.Job{}, err
 	}
 	rec, err := c.st.GetRecommendation(ctx, id)
@@ -231,6 +247,33 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if len(idempotencyKey) > 0 {
 		key = idempotencyKey[0]
 	}
+	rules, err := verification.RuleSetFromConfig(c.cfg)
+	if err != nil {
+		return store.Job{}, err
+	}
+	// The worker gates on provider readiness (Ready) throughout the window, so
+	// the availability rule needs no separate workload observation here.
+	rules.Availability.Enabled = false
+	// Read the resource again now that the baseline is in hand: a change since
+	// the recommendation was loaded means the baseline may not describe it.
+	current, err := c.st.GetResource(ctx, rec.ResourceID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	version, _ := res.Metadata["resource_version"].(string)
+	currentVersion, _ := current.Metadata["resource_version"].(string)
+	replicas, err := replicaCount(res.Metadata["replicas"])
+	if err != nil {
+		return store.Job{}, err
+	}
+	qualified, rejections := verification.New(c.cfg).QualifyBaseline(verification.BaselineInput{
+		Snapshot: baseline, ResourceID: res.ID, PluginID: baseline.PluginID,
+		ResourceVersion: version, CurrentResourceVersion: currentVersion,
+		Replicas: replicas, Now: c.now(),
+	}, rules)
+	if len(rejections) > 0 {
+		return store.Job{}, fmt.Errorf("baseline rejected for verification: %s: %s", rejections[0].Code, rejections[0].Message)
+	}
 	if key == "" {
 		key = fmt.Sprintf("execute-recommendation-%d", id)
 	}
@@ -261,7 +304,17 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 			return store.Job{}, err
 		}
 	}
-	return c.st.CreateJob(ctx, store.Job{PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, PreflightReport: &report, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
+	verificationPlan, err := verification.BuildPlan(verification.PlanInput{
+		ActionID: actionRecord.ID, RecommendationID: id, ResourceID: res.ID,
+		BeforeState: plan.OriginalState, AfterState: plan.AppliedState,
+		MetricsPluginID: baseline.PluginID, QuerySnapshot: baseline,
+		PolicyID: decision.PolicyID, PolicyDecision: decision.Decision,
+		Rules: rules, Baseline: qualified, Now: c.now(),
+	})
+	if err != nil {
+		return store.Job{}, fmt.Errorf("verification plan rejected: %w", err)
+	}
+	return c.st.CreateJob(ctx, store.Job{VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, PreflightReport: &report, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
 }
 
 func (c *Controller) Run(ctx context.Context) error {
@@ -732,7 +785,17 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.retry(ctx, job, errors.New("verification evidence lacks isolated timestamped coverage"))
 			}
 		}
-		result := verification.New(job.Verification).Verify(job.Baseline, after)
+		var result verification.Result
+		if job.VerificationPlan != nil {
+			plan := *job.VerificationPlan
+			if err := plan.Verify(); err != nil || plan.ResourceID != job.Resource.ID || plan.ActionID != job.ActionID {
+				return c.save(ctx, job, "manual_intervention", "Verification plan failed its integrity check; the result cannot be trusted")
+			}
+			result = verification.New(job.Verification).VerifyPlan(plan, job.Baseline, after, job.WindowStart, c.now())
+		} else {
+			// Jobs created before verification plans existed keep the original path.
+			result = verification.New(job.Verification).Verify(job.Baseline, after)
+		}
 		job.Result = &result
 		if result.Status == verification.StatusInconclusive {
 			return c.retry(ctx, job, errors.New("verification evidence incomplete"))
@@ -742,6 +805,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.save(ctx, job, "manual_intervention", fmt.Sprintf("Rollback state restored but health checks failed: %v", result.Reasons))
 			}
 			return c.fail(ctx, job, fmt.Sprintf("Health checks failed: %v", result.Reasons), job.Verification.RollbackOnFailure)
+		}
+		if result.RequiresReview {
+			return c.save(ctx, job, "manual_intervention", fmt.Sprintf("Mandatory checks passed but advisory checks did not, and the warning policy requires review: %v", result.Reasons))
 		}
 		job.LastError = ""
 		terminal := "verified"
@@ -779,4 +845,33 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	default:
 		return c.save(ctx, job, "manual_intervention", "Unknown action state; execution stopped")
 	}
+}
+
+// maxReplicas bounds a recorded replica count so a malformed value cannot
+// overflow the baseline.
+const maxReplicas = 1_000_000
+
+// replicaCount reads the replica count recorded in resource metadata, which
+// may be any integer or JSON number type. An absent value is unknown (0); a
+// present value that is not a whole number in range is an error.
+func replicaCount(v any) (int32, error) {
+	var n float64
+	switch x := v.(type) {
+	case nil:
+		return 0, nil
+	case int:
+		n = float64(x)
+	case int32:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	case float64:
+		n = x
+	default:
+		return 0, fmt.Errorf("resource replica count has unsupported type %T", v)
+	}
+	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < 0 || n > maxReplicas {
+		return 0, errors.New("resource replica count is not a whole number between 0 and 1000000")
+	}
+	return int32(n), nil
 }

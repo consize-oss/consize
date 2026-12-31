@@ -254,25 +254,25 @@ func dryRunReactor(client *fake.Clientset, react func(*appsv1.Deployment) (runti
 }
 
 func TestPreflightDryRunFailuresAreDistinctAndRedacted(t *testing.T) {
-	const secret = "db-password=hunter2"
+	const serverText = "private-detail-hunter2"
 	group := schema.GroupResource{Group: "apps", Resource: "deployments"}
 	for _, tc := range []struct {
 		reason    string
 		retryable bool
 		err       error
 	}{
-		{"permission_denied", false, apierrors.NewForbidden(group, "app", errors.New(`User "svc" cannot update resource "deployments" `+secret))},
-		{"admission_rejected", false, apierrors.NewForbidden(group, "app", errors.New("exceeded quota: "+secret))},
-		{"admission_rejected", false, apierrors.NewBadRequest(`admission webhook "p.example.com" denied the request: ` + secret)},
-		{"admission_rejected", false, apierrors.NewInvalid(schema.GroupKind{Kind: "Deployment"}, "ValidatingAdmissionPolicy 'p' with binding 'b' denied request: "+secret, nil)},
-		{"dry_run_unsupported", false, apierrors.NewBadRequest(`admission webhook "p.example.com" does not support dry run ` + secret)},
-		{"admission_unavailable", true, apierrors.NewInternalError(errors.New("failed calling webhook " + secret))},
-		{"invalid_patch", false, apierrors.NewInvalid(schema.GroupKind{Kind: "Deployment"}, secret, nil)},
-		{"conflict", true, apierrors.NewConflict(group, "app", errors.New(secret))},
+		{"permission_denied", false, apierrors.NewForbidden(group, "app", errors.New(`User "svc" cannot update resource "deployments" `+serverText))},
+		{"admission_rejected", false, apierrors.NewForbidden(group, "app", errors.New("exceeded quota: "+serverText))},
+		{"admission_rejected", false, apierrors.NewBadRequest(`admission webhook "p.example.com" denied the request: ` + serverText)},
+		{"admission_rejected", false, apierrors.NewInvalid(schema.GroupKind{Kind: "Deployment"}, "ValidatingAdmissionPolicy 'p' with binding 'b' denied request: "+serverText, nil)},
+		{"dry_run_unsupported", false, apierrors.NewBadRequest(`admission webhook "p.example.com" does not support dry run ` + serverText)},
+		{"admission_unavailable", true, apierrors.NewInternalError(errors.New("failed calling webhook " + serverText))},
+		{"invalid_patch", false, apierrors.NewInvalid(schema.GroupKind{Kind: "Deployment"}, serverText, nil)},
+		{"conflict", true, apierrors.NewConflict(group, "app", errors.New(serverText))},
 		{"timeout", true, apierrors.NewServerTimeout(group, "update", 1)},
 		{"timeout", true, context.DeadlineExceeded},
-		{"api_unavailable", true, errors.New("dial tcp: connection refused " + secret)},
-		{"authentication_failed", false, apierrors.NewUnauthorized(secret)},
+		{"api_unavailable", true, errors.New("dial tcp: connection refused " + serverText)},
+		{"authentication_failed", false, apierrors.NewUnauthorized(serverText)},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			p, client, plan := recoveryFixture(t)

@@ -90,6 +90,7 @@ plugins:
           - reference/resource-model.md
           - reference/resource-registry.md
           - reference/evidence.md
+          - reference/verification.md
           - reference/supported-platforms.md
           - reference/plugin-sdk.md: Plugin SDK author guide
           - reference/api.md
@@ -122,6 +123,7 @@ nav:
       - Resource Model: reference/resource-model.md
       - Resource Registry: reference/resource-registry.md
       - Evidence and Provenance: reference/evidence.md
+      - Verification Model: reference/verification.md
       - Recommendation and Action Contracts: engineering/recommendation-action-contracts.md
       - Durable Storage: engineering/durable-storage.md
       - Durable Workers: engineering/durable-workers.md

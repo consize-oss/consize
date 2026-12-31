@@ -45,6 +45,8 @@ The `worker` object in local JSON configuration controls polling, claim leases, 
 | `CONSIZE_SLI_ERROR_EXPR` | unset (off) | Optional PromQL expression for an app-level error-rate signal. Off by default until you provide app-level labels. |
 | `CONSIZE_SLI_P99_EXPR` | unset (off) | Optional PromQL expression for an app-level p99 latency signal |
 
+The `verification` object in local JSON configuration also accepts optional rule settings: `max_memory_p95_increase_bytes`, `max_cpu_p95_increase_cores`, `min_available_ratio`, `warning_policy` (`complete` or `review`) and `advisory_checks`. Omitted values use conservative defaults and unsafe or contradictory values are rejected. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are accepted by the rule engine but refused at submission until the worker applies them (CON-35). See [Verification model](verification.md).
+
 Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttling), verification still runs, see [The Safety Net](../concepts/safety-net.md) for the default signal set and verdict logic.
 
 ## Cloud database metrics
