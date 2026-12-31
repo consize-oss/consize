@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/evidence"
@@ -77,6 +80,26 @@ func TestHeadroomAPIDecisionsIdempotenceAndSupersession(t *testing.T) {
 	first, decisions := request()
 	if len(first) != 1 || len(decisions) != 1 || decisions[0].Status != "actionable" || first[0].Parameters["headroom"] == nil {
 		t.Fatal(first, decisions)
+	}
+	// A generated proposal is stored with its lifetime, impact, risk and an
+	// explicit unknown price, and its creation is audited.
+	stored := first[0]
+	if stored.ExpiresAt.IsZero() || stored.ExpiresAt.After(time.Now().Add(s.recommendationTTL)) || stored.Impact == nil || stored.Impact.Unit != "bytes" ||
+		stored.RiskAssessment == nil || stored.RiskAssessment.Level != stored.Risk || stored.SavingsEstimate.Status != store.EstimateUnavailable || stored.SavingsEstimate.AmountMonthlyMicros != nil {
+		t.Fatalf("proposal was not prepared: %+v", stored)
+	}
+	generated, err := st.QueryAuditEvents(ctx, audit.Query{Family: string(audit.FamilyRecommendation), Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, event := range generated.Events {
+		if event.Type == "recommendation.generated" && event.Workflow.RecommendationID == strconv.FormatInt(stored.ID, 10) {
+			found = event.Actor.Type == "user" && event.Details["version"] == recommendation.RiskVersion
+		}
+	}
+	if !found {
+		t.Fatalf("generation was not attributed: %#v", generated.Events)
 	}
 	second, _ := request()
 	if len(second) != 1 || second[0].ID != first[0].ID {

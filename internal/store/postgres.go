@@ -186,38 +186,16 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 	if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
 		return Recommendation{}, errors.New("recommendation expiry must be in the future")
 	}
-	rec.SchemaVersion, rec.Status, rec.CreatedAt, rec.UpdatedAt = ContractVersion, RecommendationPending, now, now
-	if rec.AlgorithmVersion == "" {
-		rec.AlgorithmVersion = "1"
-	}
-	if rec.RecommendationType == "" {
-		rec.RecommendationType = rec.ActionType
-	}
-	if rec.Current == nil {
-		rec.Current = map[string]any{}
-	}
-	if rec.Proposed == nil {
-		rec.Proposed = map[string]any{}
-	}
-	if rec.Parameters == nil {
-		rec.Parameters = map[string]any{}
-	}
-	if rec.SavingsEstimate.Classification == "" {
-		rec.SavingsEstimate = SavingsEstimate{Classification: SavingsEstimated, AmountMonthly: rec.EstimatedSavingsMonthly, CalculatedAt: now}
-	}
+	rec = withRecommendationDefaults(rec, now)
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return Recommendation{}, err
 	}
 	defer tx.Rollback(ctx)
-	// Serialize bound proposal creation against resource updates and other
-	// evaluations, without imposing new semantics on legacy producers.
-	binding, err := bindingOf(rec)
-	if err != nil {
-		return Recommendation{}, err
-	}
+	// Serialize proposal creation against resource updates and other
+	// evaluations of the same resource.
 	replacements := []Recommendation{}
-	if binding != nil {
+	{
 		var payload []byte
 		if err := tx.QueryRow(ctx, `SELECT payload FROM resources WHERE id=$1 FOR UPDATE`, rec.ResourceID).Scan(&payload); err != nil {
 			return Recommendation{}, notFound(err)
@@ -244,7 +222,7 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 				err = e
 				break
 			}
-			same, replace, e := boundRecommendationMatch(rec, prior, now)
+			same, replace, e := matchRecommendation(rec, prior, now)
 			if e != nil {
 				err = e
 				break
@@ -279,9 +257,10 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 		return Recommendation{}, err
 	}
 	for _, prior := range replacements {
+		previous := prior.Status
 		prior.Status = RecommendationSuperseded
 		prior.SupersededBy = rec.ID
-		prior.StatusReason = "new headroom inputs"
+		prior.StatusReason = ReasonSupersededInputs
 		prior.UpdatedAt = now
 		payload, err := marshal(prior)
 		if err != nil {
@@ -290,6 +269,12 @@ func (p *Postgres) CreateRecommendation(ctx context.Context, rec Recommendation)
 		if _, err = tx.Exec(ctx, `UPDATE recommendations SET status=$2,payload=$3,updated_at=$4 WHERE id=$1`, prior.ID, prior.Status, payload, now); err != nil {
 			return Recommendation{}, err
 		}
+		if err = insertAuditEvent(ctx, tx, recommendationAudit(ctx, prior, previous, ReasonSupersededInputs, now)); err != nil {
+			return Recommendation{}, err
+		}
+	}
+	if err := insertAuditEvent(ctx, tx, recommendationAudit(ctx, rec, "", "", now)); err != nil {
+		return Recommendation{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Recommendation{}, err
@@ -334,9 +319,13 @@ func (p *Postgres) SupersedeRecommendation(ctx context.Context, id, replacementI
 	if !ValidRecommendationTransition(rec.Status, RecommendationSuperseded) {
 		return fmt.Errorf("%w: recommendation %s -> %s", ErrInvalidTransition, rec.Status, RecommendationSuperseded)
 	}
+	previous := rec.Status
 	rec.Status, rec.SupersededBy, rec.StatusReason, rec.UpdatedAt = RecommendationSuperseded, replacementID, reason, p.now().UTC()
 	payload, _ := marshal(rec)
 	if _, err := tx.Exec(ctx, `UPDATE recommendations SET status=$2,payload=$3,updated_at=$4 WHERE id=$1`, id, rec.Status, payload, rec.UpdatedAt); err != nil {
+		return err
+	}
+	if err := insertAuditEvent(ctx, tx, recommendationAudit(ctx, rec, previous, "", rec.UpdatedAt)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -352,8 +341,14 @@ func (p *Postgres) updateRecommendation(ctx context.Context, id int64, mutate fu
 	if err != nil {
 		return err
 	}
+	previous := rec.Status
 	if err := mutate(&rec); err != nil {
 		return err
+	}
+	if rec.Status != previous {
+		if err := insertAuditEvent(ctx, tx, recommendationAudit(ctx, rec, previous, "", rec.UpdatedAt)); err != nil {
+			return err
+		}
 	}
 	payload, _ := marshal(rec)
 	if _, err := tx.Exec(ctx, `UPDATE recommendations SET status=$2, expires_at=NULLIF($3,'0001-01-01T00:00:00Z')::timestamptz, payload=$4, updated_at=$5 WHERE id=$1`, id, rec.Status, rec.ExpiresAt.Format(time.RFC3339Nano), payload, rec.UpdatedAt); err != nil {
@@ -511,7 +506,7 @@ func (p *Postgres) CreateActionEvent(ctx context.Context, event ActionEvent) (Ac
 	if correlationID == "" {
 		correlationID = fmt.Sprintf("action-%d", event.ActionID)
 	}
-	if err := tx.QueryRow(ctx, `SELECT id FROM audit_events WHERE correlation_id=$1 ORDER BY recorded_at DESC,id DESC LIMIT 1`, correlationID).Scan(&previousID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, latestActionEventSQL, correlationID).Scan(&previousID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return ActionEvent{}, err
 	}
 	auditEvent := canonicalActionAudit(event, correlationID, previousID)

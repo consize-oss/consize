@@ -22,6 +22,7 @@ import (
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
@@ -261,6 +262,9 @@ func run(ctx context.Context, args []string) (resultErr error) {
 			return err
 		}
 		rec.ResourceID = res.ID
+		if rec, err = prepareRecommendation(rec, res, cfg); err != nil {
+			return err
+		}
 		rec, err = st.CreateRecommendation(ctx, rec)
 		if err != nil {
 			return err
@@ -538,6 +542,9 @@ func runEndToEnd(ctx context.Context, configPath, resourcePath, recommendationPa
 			return err
 		}
 	}
+	if rec, err = prepareRecommendation(rec, res, cfg); err != nil {
+		return err
+	}
 	rec, err = st.CreateRecommendation(ctx, rec)
 	if err != nil {
 		return err
@@ -562,6 +569,14 @@ func runEndToEnd(ctx context.Context, configPath, resourcePath, recommendationPa
 		"action":         action,
 		"verification":   nil,
 	})
+}
+
+func prepareRecommendation(rec store.Recommendation, res resource.Resource, cfg bootstrap.Config) (store.Recommendation, error) {
+	ttl, err := cfg.Recommender.TTL()
+	if err != nil {
+		return rec, err
+	}
+	return recommendation.Prepare(rec, res, ttl, time.Now()), nil
 }
 
 func writeAudit(cfg bootstrap.Config, recordType string, payload any) error {
@@ -603,6 +618,13 @@ func initializeHTTPServer(ctx context.Context, st store.RuntimeStore, plugins *p
 		}
 		if rec.ResourceID == "" {
 			return nil, fmt.Errorf("recommendation resource_id is required when no resource seed is provided")
+		}
+		res, err := st.GetResource(ctx, rec.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		if rec, err = prepareRecommendation(rec, res, cfg); err != nil {
+			return nil, err
 		}
 		if _, err := st.CreateRecommendation(ctx, rec); err != nil {
 			return nil, err

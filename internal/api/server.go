@@ -24,6 +24,7 @@ import (
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
@@ -46,6 +47,7 @@ type Server struct {
 	plugins            *plugin.Manager
 	policies           *policy.Engine
 	cfg                bootstrap.Config
+	recommendationTTL  time.Duration
 }
 
 var requestSequence atomic.Uint64
@@ -95,6 +97,10 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err := bootstrap.ValidateCapabilities(plugins, cfg); err != nil {
 		return nil, err
 	}
+	recommendationTTL, err := cfg.Recommender.TTL()
+	if err != nil {
+		return nil, err
+	}
 	if err := recommender.Register(plugins, cfg.Recommender); err != nil {
 		return nil, err
 	}
@@ -106,7 +112,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer}
+	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, recommendationTTL: recommendationTTL}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
@@ -156,7 +162,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	if s.controller == nil {
 		return fmt.Errorf("durable worker store unavailable")
 	}
-	workers := []func(context.Context) error{s.controller.Run}
+	workers := []func(context.Context) error{s.controller.Run, s.runRecommendationMaintenance}
 	if s.collector != nil {
 		workers = append(workers, s.collector.Run)
 	}
@@ -190,6 +196,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/evidence/collections", s.protect(auth.RoleOperator, s.handleCollections))
 	mux.HandleFunc("/api/evidence/quality", s.protect(auth.RoleOperator, s.handleEvidenceQuality))
 	mux.HandleFunc("/api/plugins", s.protect(auth.RoleViewer, s.handlePlugins))
+	mux.HandleFunc("/api/recommendations", s.protect(auth.RoleViewer, s.handleRecommendationList))
 	mux.HandleFunc("/api/recommendations/generate", s.protect(auth.RoleOperator, s.handleGenerateRecommendation))
 	mux.HandleFunc("/api/recommendations/", s.protect(s.recommendationRole, s.handleRecommendationAction))
 	mux.HandleFunc("/api/actions", s.protect(auth.RoleViewer, s.handleActions))
@@ -419,6 +426,10 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := s.auditBlocked(r.Context(), res.ID, evaluations); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "recommendation audit could not be persisted")
+		return
+	}
 	recs := recommender.FromEvaluation(evaluations)
 	if len(recs) == 0 {
 		for _, v := range evaluations {
@@ -441,7 +452,8 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusBadGateway, err.Error())
 			return
 		}
-		out, err := s.st.CreateRecommendation(r.Context(), rec)
+		rec = recommendation.Prepare(rec, res, s.recommendationTTL, time.Now())
+		out, err := s.st.CreateRecommendation(audit.WithCorrelation(r.Context(), correlationFromContext(r.Context())), rec)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -690,13 +702,16 @@ func parseRecommendationPath(path string) (int64, string, error) {
 	return id, parts[3], nil
 }
 
+func requestActor(ctx context.Context) audit.Actor {
+	if identity, ok := auth.FromContext(ctx); ok {
+		return audit.Actor{Type: "user", ID: identity.Subject}
+	}
+	return audit.Actor{Type: "service", ID: "consize-api"}
+}
+
 func (s *Server) writeAudit(ctx context.Context, recordType string, payload any) error {
 	correlationID := correlationFromContext(ctx)
-	identity, ok := auth.FromContext(ctx)
-	actor := audit.Actor{Type: "service", ID: "consize-api"}
-	if ok {
-		actor = audit.Actor{Type: "user", ID: identity.Subject}
-	}
+	actor := requestActor(ctx)
 	if s.audit == nil {
 		return fmt.Errorf("required audit writer unavailable")
 	}
@@ -948,7 +963,8 @@ func (s *Server) protect(requiredRole any, next http.HandlerFunc) http.HandlerFu
 		}
 		identity, _ := auth.FromContext(authorized.Context())
 		invocation := plugin.InvocationIdentity{CorrelationID: correlationFromContext(authorized.Context()), Actor: identity.Subject}
-		next(w, authorized.WithContext(plugin.WithInvocation(authorized.Context(), invocation)))
+		ctx := plugin.WithInvocation(authorized.Context(), invocation)
+		next(w, authorized.WithContext(audit.WithActor(ctx, requestActor(ctx))))
 	})
 }
 

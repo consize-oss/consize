@@ -60,6 +60,12 @@ Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttlin
 
 For the exact IAM permissions these require, see [Production Installation](../getting-started/installation.md#cloud-provider-credentials). For which providers and services are supported at all, see [Supported Platforms](supported-platforms.md).
 
+## Recommendation lifetime
+
+Set `recommender.recommendation_ttl` in the configuration file to a duration from
+`1m` to `720h`. The default is `24h`. An invalid value stops startup. See
+[Recommendation lifecycle](recommendation-lifecycle.md#expiry).
+
 ## Recommendation retention
 
 | Variable | Default | Description |
