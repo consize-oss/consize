@@ -1,0 +1,40 @@
+# Permissions for preflight and direct apply in one namespace.
+# See docs/reference/preflight.md. Replace the namespace before applying.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consize-writer
+  namespace: consize-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consize-apply
+  namespace: example-app
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources: ["verticalpodautoscalers"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consize-apply
+  namespace: example-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consize-apply
+subjects:
+  - kind: ServiceAccount
+    name: consize-writer
+    namespace: consize-system

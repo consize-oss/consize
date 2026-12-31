@@ -385,6 +385,13 @@ func normalizeValue(value any) (any, error) {
 	return normalized, nil
 }
 
+// Redact removes token-like strings and values under sensitive keys, as audit
+// details are redacted.
+func Redact(value any) any {
+	out, _ := sanitizeValue(value)
+	return out
+}
+
 func sanitizeURL(value any) (any, bool) {
 	raw, ok := value.(string)
 	if !ok {

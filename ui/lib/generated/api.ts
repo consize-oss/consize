@@ -983,9 +983,43 @@ export interface components {
         };
         PreflightCheck: {
             id: string;
+            /** @description passed, failed, blocked or unknown */
             status: string;
+            /**
+             * @description Absent means mandatory
+             * @enum {string}
+             */
+            severity?: "mandatory" | "advisory";
+            reason_code?: string;
             message: string;
+            observed?: components["schemas"]["JsonObject"];
+            expected?: components["schemas"]["JsonObject"];
+            remediation?: string;
+            retryable?: boolean;
             details?: components["schemas"]["JsonObject"];
+        };
+        PreflightReport: {
+            schema_version: number;
+            id: string;
+            recommendation_id?: number;
+            resource_id: string;
+            mode: string;
+            actor?: string;
+            stage?: string;
+            /** @enum {string} */
+            status: "passed" | "blocked";
+            reason_codes?: string[];
+            checks: components["schemas"]["PreflightCheck"][];
+            policy?: components["schemas"]["JsonObject"];
+            plugin_id?: string;
+            plugin_version?: string;
+            plugin_artifact_digest?: string;
+            plan_digest?: string;
+            target?: components["schemas"]["JsonObject"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         ActionPlan: {
             resource_scope?: components["schemas"]["PluginResourceScope"];
@@ -1252,6 +1286,7 @@ export interface components {
             failure_code?: string;
             plan_digest?: string;
             dispatch_id?: string;
+            preflight_report?: components["schemas"]["PreflightReport"];
             /** Format: int64 */
             id: number;
             /** Format: int64 */

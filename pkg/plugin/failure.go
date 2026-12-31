@@ -62,7 +62,13 @@ func invocationFailure(err error) error {
 			if !runtimeID.MatchString(id) {
 				id = "plugin_preflight"
 			}
-			checks[i] = PreflightCheck{ID: id, Status: status, Message: "Plugin preflight check: " + status}
+			checks[i] = PreflightCheck{ID: id, Status: status, Message: "Plugin preflight check: " + status, Retryable: c.Retryable}
+			if c.Severity == SeverityAdvisory {
+				checks[i].Severity = SeverityAdvisory
+			}
+			if runtimeID.MatchString(c.ReasonCode) {
+				checks[i].ReasonCode = c.ReasonCode
+			}
 		}
 		return &PreflightError{Checks: checks}
 	}

@@ -30,8 +30,7 @@ func TestFieldsBoundsDepthStringsCollectionsAndFieldCount(t *testing.T) {
 	for i := 0; i < maxDepth+1; i++ {
 		deep = map[string]any{"child": deep}
 	}
-	long := strings.Repeat("x", maxString+10)
-	fields := map[string]any{"deep": deep, "long": long, "many": make([]any, maxFields+1)}
+	fields := map[string]any{"deep": deep, "long": strings.Repeat("x", maxString+10), "many": make([]any, maxFields+1)}
 	for i := 0; i < maxFields+1; i++ {
 		fields["field"+string(rune('a'+i))] = i
 	}
@@ -42,10 +41,11 @@ func TestFieldsBoundsDepthStringsCollectionsAndFieldCount(t *testing.T) {
 	if !reflect.DeepEqual(out["_truncated"], true) {
 		t.Fatal("expected field truncation marker")
 	}
-	// Map order decides which fields survive the count limit, so the string
-	// bound is checked on an input the limit cannot drop.
-	if got := Fields(map[string]any{"long": long})["long"].(string); len(got) > maxString+3 {
-		t.Fatalf("string was not bounded: %d", len(got))
+	// Which keys survive truncation depends on map order, so bound the long
+	// string in a call that is not truncated.
+	got, ok := Fields(map[string]any{"long": strings.Repeat("x", maxString+10)})["long"].(string)
+	if !ok || len(got) > maxString+3 {
+		t.Fatalf("string was not bounded: %q", got)
 	}
 }
 

@@ -42,6 +42,7 @@ type Server struct {
 	auth               *auth.Authorizer
 	audit              *audit.Writer
 	actionMu           sync.Mutex
+	preflightTTL       time.Duration
 	st                 store.Store
 	plugins            *plugin.Manager
 	policies           *policy.Engine
@@ -105,7 +106,11 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, recommendationTTL: recommendationTTL}
+	preflightTTL, err := cfg.Preflight.Duration()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, recommendationTTL: recommendationTTL}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
@@ -116,6 +121,9 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if durable, ok := st.(store.JobStore); ok {
 		s.controller = safety.New(durable, plugins, policies, cfg.Verification, cfg.Recommender)
 		if err := s.controller.ConfigureWorker(cfg.Worker); err != nil {
+			return nil, err
+		}
+		if err := s.controller.ConfigurePreflight(cfg.Preflight); err != nil {
 			return nil, err
 		}
 	}
@@ -573,7 +581,7 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusAccepted, map[string]any{"job": job})
 		return
 	}
-	out, err := orchestrator.New(s.st, s.plugins, s.policies).ExecuteRecommendation(r.Context(), id, mode, actor, r.Header.Get("Idempotency-Key"))
+	out, err := orchestrator.New(s.st, s.plugins, s.policies).WithPreflightTTL(s.preflightTTL).ExecuteRecommendation(r.Context(), id, mode, actor, r.Header.Get("Idempotency-Key"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
