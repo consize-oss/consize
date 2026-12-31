@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/consize-oss/consize/internal/config"
 	"github.com/consize-oss/consize/pkg/plugin"
@@ -28,7 +29,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pluginctl catalog|install|activate|rollback|disable|remove|status|artifact|sign|init")
+		return errors.New("usage: pluginctl catalog|install|updates|activate|rollback|disable|remove|status|history|artifact|sign|init")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -41,7 +42,7 @@ func run(args []string) error {
 			return err
 		}
 		return scaffold(*dir, *module, *id, *name)
-	case "catalog", "install":
+	case "catalog", "install", "updates":
 		url := fs.String("catalog", "", "HTTPS signed catalog URL")
 		keyPath := fs.String("public-key", "", "Trusted publisher public key file (base64 Ed25519)")
 		id := fs.String("id", "", "Plugin ID")
@@ -63,6 +64,20 @@ func run(args []string) error {
 		if args[0] == "catalog" {
 			return json.NewEncoder(os.Stdout).Encode(c)
 		}
+		if args[0] == "updates" {
+			if *id == "" {
+				return errors.New("updates requires id")
+			}
+			revoked, err := marketplace.ApplyRevocations(*root, *id, c)
+			if err != nil {
+				return err
+			}
+			updates, err := marketplace.Updates(c, marketplace.Fingerprint(key), *root, *id, runtime.GOOS, runtime.GOARCH)
+			if err != nil && !errors.Is(err, marketplace.ErrNoState) {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(map[string]any{"new_revocations": revoked, "updates": updates})
+		}
 		if *id == "" || *version == "" {
 			return errors.New("install requires id and exact version")
 		}
@@ -76,6 +91,17 @@ func run(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"installed_directory": path, "status": "installed_not_enabled"})
+	case "history":
+		root := fs.String("dir", ".consize/plugins", "Install root")
+		id := fs.String("id", "", "Plugin ID; all plugins when empty")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		operations, err := marketplace.History(*root, *id)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(operations)
 	case "activate", "rollback", "disable", "remove", "status":
 		activating := args[0] == "activate" || args[0] == "rollback"
 		var root *string
@@ -83,7 +109,7 @@ func run(args []string) error {
 			root = fs.String("dir", ".consize/plugins", "Install root")
 		}
 		id := fs.String("id", "", "Plugin ID")
-		var version, runtimeConfig *string
+		var version, runtimeConfig, approve *string
 		var downgrade, blockAll, purge *bool
 		if args[0] == "activate" || args[0] == "remove" {
 			version = fs.String("version", "", "Exact installed version")
@@ -93,6 +119,7 @@ func run(args []string) error {
 		}
 		if args[0] == "activate" {
 			downgrade = fs.Bool("allow-downgrade", false, "Permit activating an older or unordered version")
+			approve = fs.String("approve", "", "Digest of the permissions reviewed for this version")
 		}
 		if args[0] == "disable" {
 			blockAll = fs.Bool("all", false, "Also stop inspection and rollback, for a compromised plugin")
@@ -118,7 +145,7 @@ func run(args []string) error {
 		var err error
 		switch args[0] {
 		case "activate":
-			opts.AllowDowngrade = *downgrade
+			opts.AllowDowngrade, opts.Approve = *downgrade, *approve
 			state, err = marketplace.Activate(context.Background(), *root, *id, *version, opts)
 		case "rollback":
 			state, err = marketplace.Rollback(context.Background(), *root, *id, opts)

@@ -74,20 +74,20 @@ func TestUpdateFailureKeepsActiveVersionAndRollbackRestores(t *testing.T) {
 	installScript(t, root, key, "1.1.0", "healthy")
 	installScript(t, root, key, "1.2.0", "unhealthy")
 	ctx := context.Background()
-	if _, err := Activate(ctx, root, "fixture", "1.0.0", opts); err != nil {
+	if _, err := approve(ctx, root, "fixture", "1.0.0", opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Activate(ctx, root, "fixture", "1.1.0", opts); err != nil {
+	if _, err := approve(ctx, root, "fixture", "1.1.0", opts); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Activate(ctx, root, "fixture", "1.2.0", opts); err == nil {
+	if _, err := approve(ctx, root, "fixture", "1.2.0", opts); err == nil {
 		t.Fatal("unhealthy version activated")
 	}
 	s, err := ReadState(root, "fixture")
 	if err != nil || s.Active.Version != "1.1.0" || s.Previous.Version != "1.0.0" || s.Active.Signer == "" || s.Active.SourceURL == "" {
 		t.Fatalf("state after failed update: %+v %v", s, err)
 	}
-	if _, err = Activate(ctx, root, "fixture", "1.0.0", opts); err == nil {
+	if _, err = approve(ctx, root, "fixture", "1.0.0", opts); err == nil {
 		t.Fatal("silent downgrade accepted")
 	}
 	if s, err = Rollback(ctx, root, "fixture", opts); err != nil || s.Active.Version != "1.0.0" || s.Previous.Version != "1.1.0" {
@@ -105,7 +105,7 @@ func TestDisableStopsInvocationAndRemoveProtectsActiveVersions(t *testing.T) {
 	installScript(t, root, key, "1.1.0", "healthy")
 	ctx := context.Background()
 	for _, version := range []string{"1.0.0", "1.1.0"} {
-		if _, err := Activate(ctx, root, "fixture", version, opts); err != nil {
+		if _, err := approve(ctx, root, "fixture", version, opts); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -147,7 +147,7 @@ func TestDisableStopsInvocationAndRemoveProtectsActiveVersions(t *testing.T) {
 	if _, err = Rollback(ctx, root, "fixture", opts); err == nil {
 		t.Fatal("rolled back a disabled plugin")
 	}
-	s, err := Activate(ctx, root, "fixture", "1.1.0", opts)
+	s, err := approve(ctx, root, "fixture", "1.1.0", opts)
 	if err != nil || s.Disabled || s.Previous != nil {
 		t.Fatalf("enable: %+v %v", s, err)
 	}
@@ -233,7 +233,7 @@ func TestDisableDoesNotWaitAndIsNotOverwritten(t *testing.T) {
 	installScript(t, root, key, "1.0.0", "healthy")
 	installScript(t, root, key, "1.1.0", "healthy")
 	ctx := context.Background()
-	if _, err := Activate(ctx, root, "fixture", "1.0.0", opts); err != nil {
+	if _, err := approve(ctx, root, "fixture", "1.0.0", opts); err != nil {
 		t.Fatal(err)
 	}
 	directory := versionDirectory(root, "fixture", "1.1.0")
@@ -243,7 +243,7 @@ func TestDisableDoesNotWaitAndIsNotOverwritten(t *testing.T) {
 	}
 	activation := make(chan error, 1)
 	go func() {
-		_, err := Activate(ctx, root, "fixture", "1.1.0", opts)
+		_, err := approve(ctx, root, "fixture", "1.1.0", opts)
 		activation <- err
 	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -276,11 +276,11 @@ func TestEarlierKeyOnlyRecoversTheCapturedRelease(t *testing.T) {
 	_, newKey, newOpts := lifecycleFixture(t)
 	installScript(t, root, newKey, "1.1.0", "healthy")
 	ctx := context.Background()
-	first, err := Activate(ctx, root, "fixture", "1.0.0", oldOpts)
+	first, err := approve(ctx, root, "fixture", "1.0.0", oldOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Activate(ctx, root, "fixture", "1.1.0", newOpts); err != nil {
+	if _, err = approve(ctx, root, "fixture", "1.1.0", newOpts); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = Rollback(ctx, root, "fixture", newOpts); err == nil || !strings.Contains(err.Error(), "different publisher key") {
@@ -323,11 +323,11 @@ func TestRetainedSeparatesMissingReleasesFromTransientFailures(t *testing.T) {
 	installScript(t, root, key, "1.0.0", "healthy")
 	installScript(t, root, key, "1.1.0", "healthy")
 	ctx := context.Background()
-	first, err := Activate(ctx, root, "fixture", "1.0.0", opts)
+	first, err := approve(ctx, root, "fixture", "1.0.0", opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Activate(ctx, root, "fixture", "1.1.0", opts); err != nil {
+	if _, err = approve(ctx, root, "fixture", "1.1.0", opts); err != nil {
 		t.Fatal(err)
 	}
 	p, err := Load(ExternalConfig{Root: root, PluginID: "fixture", PublicKeyPath: opts.PublicKeyPath})
@@ -360,5 +360,148 @@ func TestCompareVersions(t *testing.T) {
 	}
 	if _, ok := compareVersions("latest", "1.0.0"); ok {
 		t.Fatal("unordered version compared")
+	}
+}
+
+// approve activates as an operator who accepts whatever the review shows.
+func approve(ctx context.Context, root, id, version string, opts ActivateOptions) (State, error) {
+	s, err := Activate(ctx, root, id, version, opts)
+	var review *ApprovalError
+	if errors.As(err, &review) {
+		opts.Approve = review.Grant.Digest()
+		return Activate(ctx, root, id, version, opts)
+	}
+	return s, err
+}
+
+func digestOf(t *testing.T, root, version string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(versionDirectory(root, "fixture", version), "plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestActivationNeedsReviewOfNewPermissions(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "healthy")
+	ctx := context.Background()
+	_, err := Activate(ctx, root, "fixture", "1.0.0", opts)
+	var review *ApprovalError
+	if !errors.As(err, &review) || len(review.Added) == 0 {
+		t.Fatalf("first activation skipped review: %v", err)
+	}
+	if _, err = ReadState(root, "fixture"); !errors.Is(err, ErrNoState) {
+		t.Fatalf("unapproved activation wrote state: %v", err)
+	}
+	opts.Approve = "0000"
+	if _, err = Activate(ctx, root, "fixture", "1.0.0", opts); !errors.As(err, &review) {
+		t.Fatalf("wrong approval accepted: %v", err)
+	}
+	opts.Approve = review.Grant.Digest()
+	if _, err = Activate(ctx, root, "fixture", "1.0.0", opts); err != nil {
+		t.Fatal(err)
+	}
+	// The same permissions under the same publisher need no second review.
+	installScript(t, root, key, "1.1.0", "healthy")
+	opts.Approve = ""
+	if _, err = Activate(ctx, root, "fixture", "1.1.0", opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRevokedReleaseIsStoppedAndCannotBeUndone(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "healthy")
+	installScript(t, root, key, "1.1.0", "healthy")
+	ctx := context.Background()
+	if _, err := approve(ctx, root, "fixture", "1.0.0", opts); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ExternalConfig{Root: root, PluginID: "fixture", PublicKeyPath: opts.PublicKeyPath}
+	running, err := Load(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revoke := Revocation{ID: "fixture", SHA256: digestOf(t, root, "1.0.0"), Reason: "credential leak"}
+	if n, err := ApplyRevocations(root, "fixture", Catalog{Revoked: []Revocation{revoke}}); n != 1 || err != nil {
+		t.Fatalf("apply: %d %v", n, err)
+	}
+	if err = running.NewChangesBlocked(); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("running plugin not blocked: %v", err)
+	}
+	if err = running.AllCallsBlocked(); err != nil {
+		t.Fatalf("recovery blocked without block_all: %v", err)
+	}
+	revoke.BlockAll = true
+	if _, err = ApplyRevocations(root, "fixture", Catalog{Revoked: []Revocation{revoke}}); err != nil {
+		t.Fatal(err)
+	}
+	// An older catalog must not soften or remove the record.
+	revoke.BlockAll = false
+	for _, older := range []Catalog{{}, {Revoked: []Revocation{revoke}}} {
+		if n, err := ApplyRevocations(root, "fixture", older); n != 0 || err != nil {
+			t.Fatalf("older catalog changed the record: %d %v", n, err)
+		}
+	}
+	if h := running.Health(ctx); h.Status != "unhealthy" {
+		t.Fatalf("blocked release still ran: %+v", h)
+	}
+	if _, err = Load(cfg); err != nil {
+		t.Fatalf("one revoked plugin stopped startup: %v", err)
+	}
+	if _, err = approve(ctx, root, "fixture", "1.0.0", opts); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("revoked release activated: %v", err)
+	}
+	if err = os.WriteFile(revokedPath(root, "fixture"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if running.NewChangesBlocked() == nil {
+		t.Fatal("unreadable revocation record allowed changes")
+	}
+}
+
+func TestHistoryRecordsOutcomes(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "unhealthy")
+	if _, err := approve(context.Background(), root, "fixture", "1.0.0", opts); err == nil {
+		t.Fatal("unhealthy version activated")
+	}
+	if _, err := Disable(root, "fixture", false); err != nil {
+		t.Fatal(err)
+	}
+	history, err := History(root, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range history {
+		got = append(got, o.Action+" "+o.Outcome)
+	}
+	// The first attempt stops at review, the second at the health check.
+	want := "activate started,activate failed,activate started,activate failed,disable succeeded"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("history: %v", got)
+	}
+}
+
+func TestUpdatesShowPermissionChanges(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "healthy")
+	if _, err := approve(context.Background(), root, "fixture", "1.0.0", opts); err != nil {
+		t.Fatal(err)
+	}
+	public, err := PublicKey(opts.PublicKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := func(version string) Release {
+		return Release{Manifest: plugin.Manifest{ID: "fixture", Version: version, SupportedResourceTypes: []string{"deployment"}, Capabilities: []string{plugin.CapabilityMetricsRead}, Runtime: &plugin.RuntimeManifest{SDKRange: ">=1.0.0", CoreRange: ">=0.3.0-alpha", Permissions: &plugin.Permissions{Network: []string{"prometheus:9090"}}}}, OS: "linux", Arch: "amd64"}
+	}
+	got, err := Updates(Catalog{Releases: []Release{offer("0.9.0"), offer("2.0.0")}}, Fingerprint(public), root, "fixture", "linux", "amd64")
+	if err != nil || len(got) != 1 || got[0].Version != "2.0.0" || got[0].Unavailable != "" || got[0].SignerChanged || strings.Join(got[0].Added, ",") != "network:prometheus:9090" {
+		t.Fatalf("updates: %+v %v", got, err)
 	}
 }

@@ -24,7 +24,9 @@ const StateVersion = 1
 
 // VersionRecord is what was trusted when a version was activated.
 type VersionRecord struct {
-	Version     string    `json:"version"`
+	Version string `json:"version"`
+	// Grant is what the operator approved for this version.
+	Grant       *Grant    `json:"grant,omitempty"`
 	SHA256      string    `json:"sha256"`
 	SourceURL   string    `json:"source_url"`
 	Signer      string    `json:"signer_sha256"`
@@ -50,6 +52,8 @@ type ActivateOptions struct {
 	// Config is handed to the candidate for its handshake and health check.
 	Config         json.RawMessage
 	AllowDowngrade bool
+	// Approve is the digest of a grant the operator reviewed.
+	Approve string
 }
 
 // ErrNoState means the plugin has never been activated under this root.
@@ -198,6 +202,11 @@ func writeState(root string, s State) error {
 	if err != nil {
 		return err
 	}
+	return writeFile(root, statePath(root, s.ID), b)
+}
+
+// writeFile replaces path, inside root, atomically and durably.
+func writeFile(root, path string, b []byte) error {
 	temp, err := os.CreateTemp(root, ".state-")
 	if err != nil {
 		return err
@@ -207,7 +216,7 @@ func writeState(root string, s State) error {
 	if err = errors.Join(err, temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
-	if err = os.Rename(temp.Name(), statePath(root, s.ID)); err != nil {
+	if err = os.Rename(temp.Name(), path); err != nil {
 		return err
 	}
 	return syncDirectory(root)
@@ -222,14 +231,37 @@ func syncDirectory(path string) error {
 }
 
 // verifyCandidate checks trust, then runs the handshake and health check.
-func verifyCandidate(ctx context.Context, root, id, version string, opts ActivateOptions) (*VersionRecord, error) {
+func verifyCandidate(ctx context.Context, root, id, version string, active *VersionRecord, opts ActivateOptions) (*VersionRecord, error) {
 	directory := versionDirectory(root, id, version)
-	p, err := load(ExternalConfig{Directory: directory, PublicKeyPath: opts.PublicKeyPath, Config: opts.Config}, true)
+	// Everything up to load reads the signed release without running it.
+	key, err := PublicKey(opts.PublicKeyPath)
 	if err != nil {
 		return nil, err
 	}
-	if p.manifest.ID != id || p.manifest.Version != version {
+	signed, _, err := Installed(directory, key)
+	if err != nil {
+		return nil, err
+	}
+	if signed.Manifest.ID != id || signed.Manifest.Version != version {
 		return nil, errors.New("installed manifest does not match requested plugin version")
+	}
+	if err = compatible(signed.Manifest); err != nil {
+		return nil, err
+	}
+	revoked, err := revocations(root, id)
+	if err != nil {
+		return nil, err
+	}
+	if v, ok := revoked[signed.SHA256]; ok {
+		return nil, revocationError(v)
+	}
+	grant := grantOf(signed.Manifest, Fingerprint(key))
+	if err = review(active, grant, opts.Approve); err != nil {
+		return nil, err
+	}
+	p, err := load(ExternalConfig{Directory: directory, PublicKeyPath: opts.PublicKeyPath, Config: opts.Config}, true)
+	if err != nil {
+		return nil, err
 	}
 	// A degraded plugin runs in the core too, unless it says it is not ready.
 	if h := p.Health(ctx); h.Status != "healthy" && (h.Status != "degraded" || (h.Ready != nil && !*h.Ready)) {
@@ -239,18 +271,23 @@ func verifyCandidate(ctx context.Context, root, id, version string, opts Activat
 	if err != nil {
 		return nil, err
 	}
-	return &VersionRecord{Version: version, SHA256: r.SHA256, SourceURL: r.URL, Signer: fingerprint(p.key), OS: r.OS, Arch: r.Arch, ActivatedAt: time.Now().UTC()}, nil
+	return &VersionRecord{Version: version, Grant: &grant, SHA256: r.SHA256, SourceURL: r.URL, Signer: Fingerprint(p.key), OS: r.OS, Arch: r.Arch, ActivatedAt: time.Now().UTC()}, nil
 }
 
-func fingerprint(key ed25519.PublicKey) string {
+// Fingerprint identifies a publisher key.
+func Fingerprint(key ed25519.PublicKey) string {
 	sum := sha256.Sum256(key)
 	return hex.EncodeToString(sum[:])
+}
+
+func recorded(action, id string, r *VersionRecord) *Operation {
+	return &Operation{Action: action, ID: id, Version: r.Version, SHA256: r.SHA256, Source: redact(r.SourceURL), Signer: r.Signer}
 }
 
 // Activate switches to an installed version only after it passes verification
 // and health. On any failure the current state is left untouched. It also
 // re-enables a disabled plugin.
-func Activate(ctx context.Context, root, id, version string, opts ActivateOptions) (State, error) {
+func Activate(ctx context.Context, root, id, version string, opts ActivateOptions) (_ State, failure error) {
 	if !identifier.MatchString(id) || !identifier.MatchString(version) {
 		return State{}, errors.New("invalid plugin ID or version")
 	}
@@ -269,10 +306,17 @@ func Activate(ctx context.Context, root, id, version string, opts ActivateOption
 			return current, fmt.Errorf("moving from %s to %s is a downgrade or cannot be ordered; allow it explicitly", current.Active.Version, version)
 		}
 	}
-	record, err := verifyCandidate(ctx, root, id, version, opts)
+	finish, err := track(root, Operation{Action: "activate", ID: id, Version: version})
 	if err != nil {
 		return current, err
 	}
+	var done *Operation
+	defer func() { failure = finish(done, failure) }()
+	record, err := verifyCandidate(ctx, root, id, version, current.Active, opts)
+	if err != nil {
+		return current, err
+	}
+	done = recorded("activate", id, record)
 	next := State{ID: id, Active: record, Previous: current.Previous}
 	if current.Active != nil && current.Active.Version != version {
 		next.Previous = current.Active
@@ -284,7 +328,7 @@ func Activate(ctx context.Context, root, id, version string, opts ActivateOption
 }
 
 // Rollback swaps back to the previous known-good version.
-func Rollback(ctx context.Context, root, id string, opts ActivateOptions) (State, error) {
+func Rollback(ctx context.Context, root, id string, opts ActivateOptions) (_ State, failure error) {
 	root, unlock, err := lockRoot(root)
 	if err != nil {
 		return State{}, err
@@ -304,16 +348,27 @@ func Rollback(ctx context.Context, root, id string, opts ActivateOptions) (State
 	if err != nil {
 		return current, err
 	}
-	if current.Previous.Signer != fingerprint(key) {
+	if current.Previous.Signer != Fingerprint(key) {
 		return current, errors.New("previous version was signed with a different publisher key; an earlier key cannot start new changes, so set public_key_path to that key to roll back to it")
 	}
-	record, err := verifyCandidate(ctx, root, id, current.Previous.Version, opts)
+	finish, err := track(root, Operation{Action: "rollback", ID: id, Version: current.Previous.Version})
+	if err != nil {
+		return current, err
+	}
+	var done *Operation
+	defer func() { failure = finish(done, failure) }()
+	// The previous version was approved when it was activated.
+	if current.Previous.Grant != nil {
+		opts.Approve = current.Previous.Grant.Digest()
+	}
+	record, err := verifyCandidate(ctx, root, id, current.Previous.Version, current.Active, opts)
 	if err != nil {
 		return current, err
 	}
 	if record.SHA256 != current.Previous.SHA256 {
 		return current, errors.New("previous version no longer matches its recorded digest")
 	}
+	done = recorded("rollback", id, record)
 	if err = commitState(root, current, State{ID: id, Active: record, Previous: current.Active}); err != nil {
 		return current, err
 	}
@@ -346,6 +401,14 @@ func Disable(root, id string, blockAll bool) (State, error) {
 	if err = writeState(root, s); err != nil {
 		return State{}, err
 	}
+	// Disabling comes first: a full disk must not keep a bad plugin running.
+	detail := "new changes"
+	if s.BlockAll {
+		detail = "all calls"
+	}
+	if err = record(root, Operation{Action: "disable", ID: id, Outcome: OutcomeSucceeded, Detail: detail}); err != nil {
+		return s, fmt.Errorf("plugin is disabled, but the operation was not recorded: %w", err)
+	}
 	return ReadState(root, id)
 }
 
@@ -353,7 +416,7 @@ func Disable(root, id string, blockAll bool) (State, error) {
 // rollback target are kept unless the plugin is disabled first. The files are
 // retired, not deleted, so that changes made by this release can still be rolled
 // back. Purge deletes them.
-func Remove(root, id, version string, purge bool) error {
+func Remove(root, id, version string, purge bool) (failure error) {
 	if !identifier.MatchString(id) || !identifier.MatchString(version) {
 		return errors.New("invalid plugin ID or version")
 	}
@@ -362,6 +425,15 @@ func Remove(root, id, version string, purge bool) error {
 		return err
 	}
 	defer unlock()
+	action := "remove"
+	if purge {
+		action = "purge"
+	}
+	finish, err := track(root, Operation{Action: action, ID: id, Version: version})
+	if err != nil {
+		return err
+	}
+	defer func() { failure = finish(nil, failure) }()
 	s, err := ReadState(root, id)
 	if err != nil && !errors.Is(err, ErrNoState) {
 		return err

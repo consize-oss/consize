@@ -35,6 +35,8 @@ type Catalog struct {
 	Protocol  int       `json:"protocol"`
 	ExpiresAt time.Time `json:"expires_at"`
 	Releases  []Release `json:"releases"`
+	// Revoked lists binaries the publisher has withdrawn.
+	Revoked []Revocation `json:"revoked,omitempty"`
 }
 type Release struct {
 	Manifest plugin.Manifest `json:"manifest"`
@@ -43,6 +45,7 @@ type Release struct {
 	URL      string          `json:"url"`
 	SHA256   string          `json:"sha256"`
 	Size     int64           `json:"size"`
+	Notes    string          `json:"notes,omitempty"`
 }
 type Receipt struct {
 	Envelope Envelope `json:"envelope"`
@@ -86,6 +89,11 @@ func Verify(envelope Envelope, key ed25519.PublicKey, checkExpiry bool) (Catalog
 	if catalog.Protocol != Protocol || catalog.ExpiresAt.IsZero() || (checkExpiry && !time.Now().Before(catalog.ExpiresAt)) {
 		return catalog, errors.New("catalog protocol incompatible or expired")
 	}
+	for _, r := range catalog.Revoked {
+		if !validRevocation(r) {
+			return catalog, errors.New("invalid revocation")
+		}
+	}
 	seen := map[string]bool{}
 	for _, r := range catalog.Releases {
 		digest, err := hex.DecodeString(r.SHA256)
@@ -101,6 +109,20 @@ func Verify(envelope Envelope, key ed25519.PublicKey, checkExpiry bool) (Catalog
 		}
 		if r.Manifest.Category == plugin.CategoryMetrics && r.Manifest.CanMutateInfrastructure {
 			return catalog, errors.New("metrics release cannot declare mutation")
+		}
+		// Printed to the operator during review, so bounded and printable.
+		if r.Manifest.Runtime != nil {
+			if err := r.Manifest.Runtime.Permissions.Validate(); err != nil {
+				return catalog, err
+			}
+		}
+		for _, list := range [][]string{r.Manifest.Capabilities, r.Manifest.SupportedResourceTypes, r.Manifest.SupportedActionTypes} {
+			if err := (&plugin.Permissions{Operations: list}).Validate(); err != nil {
+				return catalog, err
+			}
+		}
+		if len(r.Notes) > 4000 {
+			return catalog, errors.New("release notes too long")
 		}
 		if err := secureURL(r.URL); err != nil {
 			return catalog, err
@@ -128,6 +150,7 @@ func client() *http.Client {
 		return allowedRedirect(via[0].URL, req.URL)
 	}}
 }
+
 // allowedRedirect keeps a download on the host the signed catalog or operator
 // named. GitHub serves release assets from its own content hosts.
 func allowedRedirect(from, to *url.URL) error {
@@ -135,6 +158,16 @@ func allowedRedirect(from, to *url.URL) error {
 		return nil
 	}
 	return fmt.Errorf("redirect from %s to %s is not allowed", from.Host, to.Host)
+}
+
+// redact drops the parts of a URL that may hold a credential.
+func redact(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable URL)"
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 func get(ctx context.Context, raw string) (*http.Response, error) {
 	if err := secureURL(raw); err != nil {
@@ -146,10 +179,18 @@ func get(ctx context.Context, raw string) (*http.Response, error) {
 	}
 	resp, err := client().Do(req)
 	if err != nil {
+		// Signed download URLs carry credentials in their query.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			failed.URL = redact(failed.URL)
+		}
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusTooManyRequests || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, fmt.Errorf("download was rate limited (HTTP %d); retry later or install from files", resp.StatusCode)
+		}
 		return nil, fmt.Errorf("download returned HTTP %d", resp.StatusCode)
 	}
 	return resp, nil
@@ -215,7 +256,7 @@ func InstallFile(root string, e Envelope, key ed25519.PublicKey, id, version, ar
 	return install(root, e, key, id, version, func(Release) (io.ReadCloser, error) { return os.Open(artifact) })
 }
 
-func install(root string, e Envelope, key ed25519.PublicKey, id, version string, open func(Release) (io.ReadCloser, error)) (string, error) {
+func install(root string, e Envelope, key ed25519.PublicKey, id, version string, open func(Release) (io.ReadCloser, error)) (_ string, failure error) {
 	c, err := Verify(e, key, true)
 	if err != nil {
 		return "", err
@@ -232,6 +273,33 @@ func install(root string, e Envelope, key ed25519.PublicKey, id, version string,
 		return "", err
 	}
 	defer unlock()
+	finish, err := track(root, Operation{Action: "install", ID: id, Version: version, SHA256: r.SHA256, Source: redact(r.URL), Signer: Fingerprint(key)})
+	if err != nil {
+		return "", err
+	}
+	defer func() { failure = finish(nil, failure) }()
+	revoked, err := revocations(root, id)
+	if err != nil {
+		return "", err
+	}
+	if v, ok := revoked[r.SHA256]; ok {
+		return "", revocationError(v)
+	}
+	for _, v := range c.Revoked {
+		if v.ID == id && v.SHA256 == r.SHA256 {
+			return "", revocationError(v)
+		}
+	}
+	// The install lock is held, so any staging directory is from a crashed run.
+	stale, err := filepath.Glob(filepath.Join(root, ".download-*"))
+	if err != nil {
+		return "", err
+	}
+	for _, path := range stale {
+		if err = os.RemoveAll(path); err != nil {
+			return "", err
+		}
+	}
 	destination := versionDirectory(root, id, version)
 	if _, err = os.Lstat(destination); err == nil {
 		return "", errors.New("version already installed; refusing overwrite")
