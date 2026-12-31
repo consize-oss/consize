@@ -41,8 +41,11 @@ func TestFieldsBoundsDepthStringsCollectionsAndFieldCount(t *testing.T) {
 	if !reflect.DeepEqual(out["_truncated"], true) {
 		t.Fatal("expected field truncation marker")
 	}
-	if got := out["long"].(string); len(got) > maxString+3 {
-		t.Fatalf("string was not bounded: %d", len(got))
+	// Which keys survive truncation depends on map order, so bound the long
+	// string in a call that is not truncated.
+	got, ok := Fields(map[string]any{"long": strings.Repeat("x", maxString+10)})["long"].(string)
+	if !ok || len(got) > maxString+3 {
+		t.Fatalf("string was not bounded: %q", got)
 	}
 }
 
