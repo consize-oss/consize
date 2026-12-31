@@ -93,6 +93,10 @@ go run ./cmd/pluginctl activate --runtime-config /etc/consize/consize.json \
   --id acme.metrics --version 1.1.0
 ```
 
+The first activation, and one that changes permissions or publisher key, asks
+for review; repeat it with the printed `--approve` digest. See
+[plugin distribution](plugin-distribution.md).
+
 Activation verifies the signature and digest, then runs the plugin's handshake
 and health check. If any step fails, the current version stays active. `rollback`
 takes the same `--runtime-config`. `disable` works while another command is
