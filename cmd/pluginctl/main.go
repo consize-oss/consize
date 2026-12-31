@@ -77,6 +77,11 @@ func run(args []string) error {
 			if err != nil && !errors.Is(err, marketplace.ErrNoState) {
 				return err
 			}
+			if err == nil {
+				if err = marketplace.SaveUpdateCheck(*root, *id, updates); err != nil {
+					return err
+				}
+			}
 			return json.NewEncoder(os.Stdout).Encode(map[string]any{"new_revocations": revoked, "updates": updates})
 		}
 		if *id == "" || *version == "" {

@@ -118,3 +118,28 @@ func TestPublishInstallInvokeUpdateRollbackRemove(t *testing.T) {
 		}
 	}
 }
+
+func TestDistributionReportsStateAndUpdates(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "healthy")
+	if _, err := approve(context.Background(), root, "fixture", "1.0.0", opts); err != nil {
+		t.Fatal(err)
+	}
+	running, err := Load(ExternalConfig{Root: root, PluginID: "fixture", PublicKeyPath: opts.PublicKeyPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = SaveUpdateCheck(root, "fixture", []Update{{Version: "1.1.0"}, {Version: "2.0.0", Unavailable: "incompatible"}}); err != nil {
+		t.Fatal(err)
+	}
+	d := running.Distribution()
+	if d.State != "enabled" || d.Source != "https://example.test/1.0.0" || d.ActiveVersion != "1.0.0" || d.RollbackBlocked || len(d.Updates) != 1 || d.Updates[0] != "1.1.0" {
+		t.Fatalf("distribution: %+v", d)
+	}
+	if _, err = Disable(root, "fixture", true); err != nil {
+		t.Fatal(err)
+	}
+	if d = running.Distribution(); d.State != "disabled" || !d.RollbackBlocked {
+		t.Fatalf("disabled distribution: %+v", d)
+	}
+}

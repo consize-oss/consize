@@ -842,6 +842,26 @@ export interface components {
             runtime?: components["schemas"]["PluginInstanceStatus"];
             manifest: components["schemas"]["Manifest"];
             health: components["schemas"]["PluginHealth"];
+            distribution?: components["schemas"]["PluginDistribution"];
+        };
+        /** @description Trust and lifecycle state of a plugin installed from a signed package. */
+        PluginDistribution: {
+            /** @enum {string} */
+            state: "enabled" | "disabled" | "revoked" | "verification_failed";
+            reason?: string;
+            running_version: string;
+            artifact_digest: string;
+            signer_sha256: string;
+            source_url: string;
+            /** @description Inspection and rollback are stopped too. */
+            all_calls_blocked?: boolean;
+            /** @description Differs from running_version until the process restarts. */
+            active_version?: string;
+            previous_version?: string;
+            permissions: string[];
+            available_updates?: string[];
+            /** Format: date-time */
+            updates_checked_at?: string;
         };
         PluginHealth: {
             /** @description Explicit startup readiness; a provider may be ready while awaiting its first complete scan. */
