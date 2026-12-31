@@ -318,6 +318,39 @@ func TestEarlierKeyOnlyRecoversTheCapturedRelease(t *testing.T) {
 	}
 }
 
+func TestRetainedSeparatesMissingReleasesFromTransientFailures(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	installScript(t, root, key, "1.0.0", "healthy")
+	installScript(t, root, key, "1.1.0", "healthy")
+	ctx := context.Background()
+	first, err := Activate(ctx, root, "fixture", "1.0.0", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Activate(ctx, root, "fixture", "1.1.0", opts); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(ExternalConfig{Root: root, PluginID: "fixture", PublicKeyPath: opts.PublicKeyPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := &Action{p}
+	// The files verify but the executable cannot start.
+	binary := filepath.Join(versionDirectory(root, "fixture", "1.0.0"), "plugin")
+	if err = os.Chmod(binary, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = action.Retained("1.0.0", first.Active.SHA256); err == nil || errors.Is(err, plugin.ErrReleaseUnavailable) {
+		t.Fatal("a release that failed to start must be retried", err)
+	}
+	if err = os.RemoveAll(filepath.Dir(binary)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = action.Retained("1.0.0", first.Active.SHA256); !errors.Is(err, plugin.ErrReleaseUnavailable) {
+		t.Fatal("a missing release cannot be retried", err)
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	ordered := []string{"0.9.0", "1.0.0-alpha", "1.0.0-alpha.2", "1.0.0-alpha.10", "1.0.0-beta", "1.0.0", "1.0.1", "1.10.0"}
 	for i := 1; i < len(ordered); i++ {

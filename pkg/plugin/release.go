@@ -2,8 +2,13 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
+
+// ErrReleaseUnavailable means an earlier release cannot be recovered by trying
+// again: its files are gone, or they are not the captured release.
+var ErrReleaseUnavailable = errors.New("captured plugin release is unavailable")
 
 // ChangeGate is implemented by plugins an operator can disable.
 type ChangeGate interface {
@@ -63,8 +68,12 @@ func (m *Manager) ActionRelease(id, resourceType, actionType, version, digest st
 		return current, nil
 	}
 	old, err := retainer.Retained(version, strings.TrimPrefix(digest, "sha256:"))
-	if err != nil {
+	// The configured release then fails the caller's match, which says what to restore.
+	if errors.Is(err, ErrReleaseUnavailable) {
 		return current, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	// No journal: a retained release must not overwrite the instance status.
 	retained := newEntry(old, old.Manifest(), e.config, nil)

@@ -107,6 +107,9 @@ running, and an activation that was in progress is then refused.
 | `pluginctl remove` | Retire one installed version. The active and previous versions require `disable` first. |
 | `pluginctl remove --purge` | Delete its files. Changes made by that release can no longer be rolled back. |
 
+After purging the active version, remove its `external_plugins` entry or activate
+another version before restarting.
+
 Activation accepts a `healthy` plugin, or a `degraded` one that does not report
 itself as not ready.
 

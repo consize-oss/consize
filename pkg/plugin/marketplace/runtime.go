@@ -211,22 +211,40 @@ func (p *Action) Retained(version, digest string) (plugin.ActionPlugin, error) {
 		return nil, errors.New("invalid plugin version")
 	}
 	directory := locate(p.root, p.manifest.ID, version)
-	var old *remote
-	var err error
-	// The digest check below limits an earlier key to the exact captured binary.
-	for _, keyPath := range append([]string{p.keyPath}, p.previousKeyPaths...) {
-		if old, err = load(ExternalConfig{Directory: directory, PublicKeyPath: keyPath, Config: p.config}, false); err == nil {
-			break
-		}
+	key, err := p.signingKey(directory, version, digest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", plugin.ErrReleaseUnavailable, err)
 	}
+	// A failure from here on, such as a slow handshake, can be retried.
+	old, err := load(ExternalConfig{Directory: directory, PublicKeyPath: key, Config: p.config}, false)
 	if err != nil {
 		return nil, err
 	}
-	if old.manifest.ID != p.manifest.ID || old.manifest.Version != version || old.digest != digest {
-		return nil, errors.New("retained release does not match the captured release")
-	}
 	old.retained = true
 	return &Action{old}, nil
+}
+
+// signingKey returns the trusted key that verifies the captured release in
+// directory. The digest limits an earlier key to the exact captured binary.
+func (p *remote) signingKey(directory, version, digest string) (string, error) {
+	var failure error
+	for _, path := range append([]string{p.keyPath}, p.previousKeyPaths...) {
+		key, err := PublicKey(path)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		r, _, err := Installed(directory, key)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		if r.Manifest.ID != p.manifest.ID || r.Manifest.Version != version || r.SHA256 != digest {
+			return "", errors.New("installed release does not match the captured release")
+		}
+		return path, nil
+	}
+	return "", failure
 }
 
 func Register(manager *plugin.Manager, cfg ExternalConfig) error {
