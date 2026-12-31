@@ -137,9 +137,10 @@ func TestIsolatedDiscoveryRegistryQualification(t *testing.T) {
 	}
 	first := createWorkload(alpha, "app")
 	createWorkload(beta, "app")
-	excluded := createWorkload(alpha, "excluded")
-	excluded.Labels["consize.io/qualification"] = "excluded"
-	if _, err = admin.AppsV1().Deployments(alpha).Update(ctx, excluded, metav1.UpdateOptions{}); err != nil {
+	createWorkload(alpha, "excluded")
+	// Patch rather than update: the Deployment controller writes to the object
+	// right after creation, which makes a read-modify-write update conflict.
+	if _, err = admin.AppsV1().Deployments(alpha).Patch(ctx, "excluded", types.MergePatchType, []byte(`{"metadata":{"labels":{"consize.io/qualification":"excluded"}}}`), metav1.PatchOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	sa, err := admin.CoreV1().ServiceAccounts(alpha).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "qualification-reader"}}, metav1.CreateOptions{})
@@ -228,12 +229,25 @@ func TestIsolatedDiscoveryRegistryQualification(t *testing.T) {
 	}
 	t.Cleanup(func() { stop(); st.Close() })
 	start()
+	waitStart := time.Now()
+	lastDiag := time.Now()
 	wait := func(label string, predicate func() bool) {
 		t.Helper()
 		for {
 			if predicate() {
+				t.Logf("TIMING %6.1fs %s", time.Since(waitStart).Seconds(), label)
 				report.Steps = append(report.Steps, label)
 				return
+			}
+			if time.Since(lastDiag) > 4*time.Second {
+				lastDiag = time.Now()
+				runs, _ := st.ListDiscoveryRuns(ctx, store.DiscoveryRunQuery{Limit: 3})
+				for _, r := range runs {
+					t.Logf("DIAG %5.1fs waiting %q run=%.8s state=%s err=%q attempts=%d/%d trig=%s next=%s", time.Since(waitStart).Seconds(), label, r.ID, r.State, r.ErrorCode, r.Attempts, r.MaxAttempts, r.Trigger, time.Until(r.NextRun).Round(time.Second))
+				}
+				if h, e := manager.Health(ctx, k8splugin.ID); e == nil {
+					t.Logf("DIAG   plugin health=%s msg=%q", h.Status, h.Message)
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -299,13 +313,8 @@ func TestIsolatedDiscoveryRegistryQualification(t *testing.T) {
 		code, _ = request("GET", "/api/discovery/runs?id="+run.ID, "")
 		return code == 200
 	})
-	item, err := admin.AppsV1().Deployments(alpha).Get(ctx, "app", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	item.Labels["qualification-change"] = "updated"
-	item.Spec.Template.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = quantity.MustParse("256Mi")
-	if _, err = admin.AppsV1().Deployments(alpha).Update(ctx, item, metav1.UpdateOptions{}); err != nil {
+	change := `{"metadata":{"labels":{"qualification-change":"updated"}},"spec":{"template":{"spec":{"containers":[{"name":"app","resources":{"requests":{"memory":"256Mi"}}}]}}}}`
+	if _, err = admin.AppsV1().Deployments(alpha).Patch(ctx, "app", types.StrategicMergePatchType, []byte(change), metav1.PatchOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	wait("metadata and sizing refresh preserve registry identity", func() bool {
@@ -332,9 +341,35 @@ func TestIsolatedDiscoveryRegistryQualification(t *testing.T) {
 	if _, err = admin.RbacV1().RoleBindings(alpha).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: binding.Name}, RoleRef: binding.RoleRef, Subjects: binding.Subjects}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	restoredAt := time.Now()
 	wait("restored access requires a complete healthy recovery scan", func() bool {
-		health, e := manager.Health(ctx, k8splugin.ID)
-		return e == nil && health.Status == "healthy"
+		// Recovery must be proven by a complete scan that began after access
+		// was restored; the registry and run history are the durable record.
+		runs, e := st.ListDiscoveryRuns(ctx, store.DiscoveryRunQuery{Limit: 20})
+		if e != nil {
+			return false
+		}
+		recovered := false
+		for _, r := range runs {
+			if r.State == "succeeded" && r.ErrorCode == "" && r.FinishedAt.After(restoredAt) && len(r.History) > 0 && r.History[len(r.History)-1].StartedAt.After(restoredAt) {
+				recovered = true
+				break
+			}
+		}
+		if !recovered {
+			return false
+		}
+		// The plugin reports "degraded" for as long as a scan is running, and
+		// this scheduler rescans every second, so a slow runner can keep a scan
+		// in flight at most probes. Sample quickly to catch the gap between scans.
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if health, e := manager.Health(ctx, k8splugin.ID); e == nil && health.Status == "healthy" {
+				return true
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return false
 	})
 	stop()
 	existing, err := st.ListDiscoveryRuns(ctx, store.DiscoveryRunQuery{Limit: 100})
