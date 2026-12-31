@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
+	"github.com/google/uuid"
 )
 
 type Request struct {
@@ -22,6 +24,9 @@ type Request struct {
 	Actor            string         `json:"actor"`
 	Parameters       map[string]any `json:"parameters"`
 	IdempotencyKey   string         `json:"idempotency_key"`
+	// recheck repeats live checks when a plan is replayed under a key the
+	// caller did not choose.
+	recheck bool
 }
 
 type Response struct {
@@ -34,6 +39,14 @@ type Service struct {
 	st       store.Store
 	plugins  *plugin.Manager
 	policies *policy.Engine
+
+	preflightTTL time.Duration
+}
+
+// WithPreflightTTL sets how long a passed preflight report stays valid.
+func (s *Service) WithPreflightTTL(ttl time.Duration) *Service {
+	s.preflightTTL = ttl
+	return s
 }
 
 func New(st store.Store, plugins *plugin.Manager, policies *policy.Engine) *Service {
@@ -55,6 +68,7 @@ func (s *Service) ExecuteRecommendation(ctx context.Context, recID int64, mode, 
 	if len(idempotencyKey) > 0 {
 		key = idempotencyKey[0]
 	}
+	recheck := key == ""
 	if key == "" {
 		key = fmt.Sprintf("plan-%x", sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%s", rec.ID, mode, actor))))
 	}
@@ -74,6 +88,7 @@ func (s *Service) ExecuteRecommendation(ctx context.Context, recID int64, mode, 
 		Actor:            actor,
 		Parameters:       params,
 		IdempotencyKey:   key,
+		recheck:          recheck,
 	})
 	if err != nil {
 		return out, err
@@ -136,7 +151,23 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 		return out, err
 	}
 	if action.Status == store.ActionPlanned {
-		return s.replay(ctx, action)
+		replayed, err := s.replay(ctx, action)
+		if err != nil || !req.recheck || replayed.Planned.Plan == nil {
+			return replayed, err
+		}
+		plan := *replayed.Planned.Plan
+		if err := s.checkPlan(ctx, actionPlugin, req, decision, &plan); err != nil {
+			if ctx.Err() != nil {
+				return out, err
+			}
+			// An upgraded or reconfigured plugin rejects the plan it made
+			// before, so plan again rather than fail on every repeat.
+			req.IdempotencyKey += ":replan:" + uuid.NewString()
+			req.recheck = false
+			return s.Execute(ctx, req)
+		}
+		replayed.Planned.Plan = &plan
+		return replayed, nil
 	}
 	requested, err := s.st.CreateActionEvent(ctx, store.ActionEvent{
 		ActionID:         action.ID,
@@ -173,6 +204,9 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
+	if err := s.checkPlan(ctx, actionPlugin, req, decision, &plan); err != nil {
+		return out, err
+	}
 	planned, err := s.st.CreateActionEvent(ctx, store.ActionEvent{
 		ActionID:         action.ID,
 		RecommendationID: req.RecommendationID,
@@ -198,6 +232,27 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	}
 	out.Planned = planned
 	return out, nil
+}
+
+// checkPlan runs the plugin's live checks and records the report. A dry run
+// records a blocked report instead of failing, so the reviewer sees every check.
+func (s *Service) checkPlan(ctx context.Context, action plugin.ActionPlugin, req Request, decision policy.Decision, plan *plugin.ActionPlan) error {
+	checker, ok := action.(plugin.PreflightActionPlugin)
+	if !ok || !plan.RollbackAvailable && len(plan.Preflight) == 0 {
+		return nil
+	}
+	binding := preflight.Binding{RecommendationID: req.RecommendationID, ResourceID: req.ResourceID, Mode: req.Mode, Actor: req.Actor, Stage: preflight.StageDryRun, PluginID: action.ID(), PluginVersion: action.Manifest().Version, PlanDigest: preflight.PlanDigest(*plan), Policy: decision}
+	if artifact, ok := action.(plugin.ArtifactIdentity); ok {
+		binding.PluginArtifactDigest = artifact.ArtifactDigest()
+	}
+	report, err := preflight.NewRecorder(s.st).Run(ctx, binding, s.preflightTTL, time.Now, func(ctx context.Context) ([]plugin.PreflightCheck, error) {
+		return checker.Preflight(ctx, *plan)
+	})
+	if err != nil {
+		return err
+	}
+	plan.Preflight = report.Checks
+	return nil
 }
 
 // replay returns the events of an action already planned under the same
