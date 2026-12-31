@@ -119,23 +119,24 @@ func TestRecommendationListRequiresViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.auth = authorizer
-	for token, want := range map[string]int{"": http.StatusUnauthorized, "viewer-token-at-least-24-characters": http.StatusOK} {
-		r := httptest.NewRequest(http.MethodGet, "/api/recommendations", nil)
-		if token != "" {
-			r.Header.Set("Authorization", "Bearer "+token)
+	send := func(method, header string) int {
+		r := httptest.NewRequest(method, "/api/recommendations", nil)
+		if header != "" {
+			r.Header.Set("Authorization", header)
 		}
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, r)
-		if w.Code != want {
-			t.Errorf("token %q: %d, want %d", token, w.Code, want)
-		}
+		return w.Code
 	}
-	r := httptest.NewRequest(http.MethodPost, "/api/recommendations", nil)
-	r.Header.Set("Authorization", "Bearer viewer-token-at-least-24-characters")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatal(w.Code)
+	viewer := "Bearer viewer-token-at-least-24-characters"
+	if got := send(http.MethodGet, ""); got != http.StatusUnauthorized {
+		t.Fatal("anonymous list", got)
+	}
+	if got := send(http.MethodGet, viewer); got != http.StatusOK {
+		t.Fatal("viewer list", got)
+	}
+	if got := send(http.MethodPost, viewer); got != http.StatusMethodNotAllowed {
+		t.Fatal("viewer post", got)
 	}
 }
 
