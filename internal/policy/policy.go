@@ -109,8 +109,8 @@ func (e *Engine) EvaluateRequest(ctx context.Context, req Request) Decision {
 	return d
 }
 
-// Preview returns the decision a request would get without reporting it. Reads
-// use it: nothing is being authorized, so no evaluation is recorded.
+// Preview evaluates without recording an evaluation. It is for read-only views;
+// anything that leads to an action must use EvaluateRequest.
 func (e *Engine) Preview(req Request) Decision {
 	s := e.active.Load()
 	d := e.evaluate(s, req)

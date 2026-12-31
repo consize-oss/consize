@@ -11,8 +11,8 @@ import (
 	"github.com/consize-oss/consize/pkg/resource"
 )
 
-// PolicyRequest is shared by submission, dispatch and list previews so a recorded decision can
-// be compared with a fresh one.
+// PolicyRequest is shared by submission, dispatch, list previews and the safety view so a
+// recorded decision can be compared with a fresh one.
 func PolicyRequest(rec store.Recommendation, res resource.Resource, manifest plugin.Manifest, actor string) policy.Request {
 	return policy.Request{Resource: res, Manifest: manifest, Mode: policy.ModeApproved, Actor: actor, RecommendationID: rec.ID, RecommendationType: rec.RecommendationType, ActionType: rec.ActionType, Risk: rec.Risk, Confidence: rec.Confidence, Parameters: rec.Parameters}
 }

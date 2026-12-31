@@ -49,7 +49,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 	}
 	s, err := load(e.path)
 	if err != nil {
-		e.notify(ctx, Event{Type: EventReloadFailed, Digest: e.Digest(), Error: err.Error()})
+		e.notify(ctx, Event{Type: EventReloadFailed, Digest: e.Digest(), Error: PublicError(err)})
 		return err
 	}
 	e.active.Store(s)

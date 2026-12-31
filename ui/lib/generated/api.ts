@@ -396,6 +396,206 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the active policy set
+         * @description Returns what evaluation currently enforces and which capabilities can enforce it.
+         */
+        get: operations["listPolicies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/{policy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an active policy set
+         * @description Returns the active set with the given identifier.
+         */
+        get: operations["getPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate a proposed policy document
+         * @description Parses the document without activating it. An invalid document is a successful response with valid false.
+         */
+        post: operations["validatePolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policies/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reload the configured policy file
+         * @description Re-reads the server-side file in this process only; a separate worker reloads on SIGHUP. A rejected file leaves the previous set active.
+         */
+        post: operations["reloadPolicy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/safety": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the safety state of a recommendation
+         * @description Returns policy and preflight state for each action mode. Clients offer only modes reported available. Reading records nothing.
+         */
+        get: operations["getRecommendationSafety"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/evaluate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Evaluate policy for a recommendation
+         * @description Same view as the safety read, with the evaluations recorded in the audit history.
+         */
+        post: operations["evaluateRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a preflight
+         * @description Plans and runs live checks asynchronously without applying anything. The report is evidence only; execution runs its own checks.
+         */
+        post: operations["startPreflight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/preflights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List preflights of a recommendation
+         * @description Newest first, including dry-run, submission and dispatch reports.
+         */
+        get: operations["listPreflights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preflights/{preflight_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a preflight operation
+         * @description Returns the state and, when completed, the report.
+         */
+        get: operations["getPreflight"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/preflights/{preflight_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a running preflight
+         * @description Stops the checks. Only the process running the operation can cancel it.
+         */
+        post: operations["cancelPreflight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -976,6 +1176,98 @@ export interface components {
             message: string;
             /** Format: date-time */
             checked_at: string;
+        };
+        PolicySetSummary: {
+            /** @enum {string} */
+            source: "builtin" | "file";
+            policy_id: string;
+            config_digest: string;
+            evaluator_version: string;
+            rules: components["schemas"]["JsonObject"][];
+        };
+        PolicyList: {
+            policies: components["schemas"]["PolicySetSummary"][];
+            health: components["schemas"]["SafetyHealth"];
+        };
+        SafetyHealth: {
+            reload_supported: boolean;
+            preflight_history: boolean;
+            durable_worker: boolean;
+            verification_enabled: boolean;
+            action_plugins: {
+                plugin_id: string;
+                preflight: boolean;
+            }[];
+        };
+        PolicyValidation: {
+            valid: boolean;
+            config_digest?: string;
+            rules: number;
+            warnings: string[];
+            error?: string;
+        };
+        SafetyConflict: {
+            error: string;
+            /** @enum {string} */
+            code: "revision_conflict" | "unsupported_mode" | "policy_denied" | "policy_recommend_only" | "policy_not_file" | "policy_invalid" | "recommendation_not_actionable" | "recommendation_expired" | "execution_in_progress" | "stale_resource" | "action_plugin_unavailable" | "preflight_unsupported" | "rollback_unsupported" | "low_confidence" | "verification_disabled" | "worker_unavailable" | "verification_unsupported" | "metrics_unavailable" | "resource_busy" | "plugin_blocked" | "preflight_busy" | "preflight_not_running";
+            revision?: string;
+            next_steps?: string[];
+            decision?: components["schemas"]["PolicyDecision"];
+        };
+        SafetyView: {
+            /** Format: int64 */
+            recommendation_id: number;
+            recommendation_status: string;
+            resource_id: string;
+            /** @description Send as expected_revision to refuse a preflight after anything changed. */
+            revision: string;
+            /** Format: date-time */
+            evaluated_at: string;
+            modes: components["schemas"]["SafetyMode"][];
+        };
+        SafetyMode: {
+            /** @enum {string} */
+            mode: "dry_run" | "approved";
+            available: boolean;
+            reason_codes: string[];
+            next_steps: string[];
+            policy: {
+                /** @enum {string} */
+                state: "allowed" | "constrained" | "review_required" | "denied";
+                decision: components["schemas"]["PolicyDecision"];
+            };
+            preflight: {
+                /** @enum {string} */
+                state: "not_run" | "running" | "passed" | "warning" | "blocked" | "expired" | "stale" | "failed" | "unavailable";
+                stale_reasons: ("policy_changed" | "inputs_changed" | "plugin_changed" | "resource_changed")[];
+                operation?: components["schemas"]["PreflightOperation"];
+            };
+        };
+        PreflightRequest: {
+            /** @enum {string} */
+            mode: "dry_run" | "approved";
+            expected_revision?: string;
+        };
+        PreflightOperation: {
+            id: string;
+            /** Format: int64 */
+            recommendation_id?: number;
+            resource_id: string;
+            mode?: string;
+            actor?: string;
+            /** @description dry_run, on_demand, submission or dispatch */
+            stage?: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
+            reason_code?: string;
+            /** Format: date-time */
+            requested_at: string;
+            report?: components["schemas"]["PreflightReport"];
+        };
+        PreflightList: {
+            /** @description Older operations were too many to read. */
+            truncated: boolean;
+            operations: components["schemas"]["PreflightOperation"][];
         };
         PolicyDecision: {
             policy_id: string;
@@ -2343,6 +2635,325 @@ export interface operations {
             403: components["responses"]["ErrorResponse"];
             404: components["responses"]["ErrorResponse"];
             409: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active policy set. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyList"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+        };
+    };
+    getPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Policy set. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySetSummary"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+        };
+    };
+    validatePolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A complete policy document, at most 1 MiB. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JsonObject"];
+            };
+        };
+        responses: {
+            /** @description Validation result. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyValidation"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            413: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    reloadPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newly active set. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySetSummary"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            /** @description The request was refused. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
+            /** @description The request was refused. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getRecommendationSafety: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Safety view. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyView"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    evaluateRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Safety view. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyView"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    startPreflight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreflightRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted or already running operation. */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOperation"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description The request was refused. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
+            /** @description The request was refused. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listPreflights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preflight history. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightList"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getPreflight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preflight_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operation. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOperation"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    cancelPreflight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                preflight_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancellation requested; read the operation for its final state. */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightOperation"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description The request was refused. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
             503: components["responses"]["ErrorResponse"];
         };
     };

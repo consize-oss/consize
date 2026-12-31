@@ -86,6 +86,7 @@ plugins:
           - reference/configuration.md
           - reference/policy.md
           - reference/preflight.md
+          - reference/safety-api.md
           - reference/core-model.md
           - reference/resource-model.md
           - reference/resource-registry.md
@@ -119,6 +120,7 @@ nav:
       - Configuration: reference/configuration.md
       - Policy: reference/policy.md
       - Kubernetes Preflight: reference/preflight.md
+      - Policy and Preflight API: reference/safety-api.md
       - Policy Evaluation Decision: engineering/adr-0004-local-policy-evaluation.md
       - Core Model Contracts: reference/core-model.md
       - Resource Model: reference/resource-model.md

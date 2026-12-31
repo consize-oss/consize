@@ -109,7 +109,8 @@ allowed to every authenticated identity by default.
 ## Report lifecycle
 
 Each run at one of those three stages produces one report, as does a block from
-the plugin's recheck during apply. Planning the same recommendation again runs
+the plugin's recheck during apply. An operator can also
+[ask for a report](safety-api.md#preflight); it is evidence only. Planning the same recommendation again runs
 the checks again, unless you supply your own `Idempotency-Key`, which returns
 the recorded result. A repeat returns the originally recorded plan with the new
 checks; the stored action keeps the first result, and the audit history has both.
@@ -126,7 +127,7 @@ if its own report expires first.
 
 Reports are stored on the job (`preflight_report`) and in the audit history
 under the `preflight` family, with events `preflight.started`, `passed`,
-`blocked`, `failed` and `expired`. Query them with
+`blocked`, `failed` and `expired`, plus the operation events of the API. Query them with
 `GET /api/audit?family=preflight`. Blocked submissions create no job, so the
 audit event is their record. A very large report drops evidence fields, then
 messages, to fit the audit limit; check IDs, statuses and reason codes remain.
