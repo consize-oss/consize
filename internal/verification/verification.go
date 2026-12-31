@@ -17,13 +17,20 @@ const (
 )
 
 type Result struct {
-	Status     string                 `json:"status"`
-	Reasons    []string               `json:"reasons"`
-	Before     plugin.MetricsSnapshot `json:"before"`
-	After      plugin.MetricsSnapshot `json:"after"`
-	CheckedAt  time.Time              `json:"checked_at"`
-	Quality    []quality.Assessment   `json:"quality,omitempty"`
-	Thresholds map[string]any         `json:"thresholds"`
+	Status  string   `json:"status"`
+	Reasons []string `json:"reasons"`
+	// Outcome and the fields below carry the per-check detail behind Status.
+	Outcome        Outcome                `json:"outcome,omitempty"`
+	Checks         []CheckResult          `json:"checks,omitempty"`
+	Statement      string                 `json:"statement,omitempty"`
+	Rollback       *RollbackAssessment    `json:"rollback,omitempty"`
+	RuleSetVersion string                 `json:"rule_set_version,omitempty"`
+	RequiresReview bool                   `json:"requires_review,omitempty"`
+	Before         plugin.MetricsSnapshot `json:"before"`
+	After          plugin.MetricsSnapshot `json:"after"`
+	CheckedAt      time.Time              `json:"checked_at"`
+	Quality        []quality.Assessment   `json:"quality,omitempty"`
+	Thresholds     map[string]any         `json:"thresholds"`
 }
 
 type Service struct {
@@ -64,62 +71,114 @@ func (s *Service) Verify(before, after plugin.MetricsSnapshot) (result Result) {
 	defer func() {
 		result.Quality = []quality.Assessment{s.AssessQuality(before, before.CollectedAt), s.AssessQuality(after, after.CollectedAt)}
 	}()
-	reasons := []string{}
+	inconclusive := func(reason string) Result {
+		return Result{Status: StatusInconclusive, Outcome: OutcomeInconclusive, Reasons: []string{reason}, Before: before, After: after, CheckedAt: time.Now().UTC()}
+	}
 	if before.ResourceID != after.ResourceID || before.PluginID != after.PluginID || after.CollectedAt.Before(before.CollectedAt) {
-		return Result{Status: StatusInconclusive, Reasons: []string{"baseline and after evidence identities or chronology differ"}, Before: before, After: after, CheckedAt: time.Now().UTC()}
+		return inconclusive("baseline and after evidence identities or chronology differ")
 	}
 	if err := ValidateChecks(s.cfg); err != nil {
-		return Result{Status: StatusInconclusive, Reasons: []string{err.Error()}, Before: before, After: after, CheckedAt: time.Now().UTC()}
+		return inconclusive(err.Error())
 	}
-	for _, snapshot := range []plugin.MetricsSnapshot{before, after} {
-		assessment := s.AssessQuality(snapshot, snapshot.CollectedAt)
-		for _, dimension := range assessment.Dimensions {
-			if dimension.Mandatory && dimension.Status != "pass" {
-				reasons = append(reasons, dimension.Signal+": "+dimension.Code+": "+dimension.Message)
-			}
+	rules, err := RuleSetFromConfig(s.cfg)
+	if err != nil {
+		return inconclusive(err.Error())
+	}
+	// The snapshot comparison path receives an unqualified baseline, so its
+	// evidence quality is gated here. Plans built with BuildPlan qualify the
+	// baseline when they are created.
+	var blocked []string
+	for _, dimension := range s.AssessQuality(before, before.CollectedAt).Dimensions {
+		if dimension.Mandatory && dimension.Status != "pass" {
+			blocked = append(blocked, "baseline "+dimension.Signal+": "+dimension.Code+": "+dimension.Message)
 		}
 	}
+	if len(blocked) > 0 {
+		r := inconclusive(blocked[0])
+		r.Reasons = blocked
+		return r
+	}
+	// Workload readiness is gated separately by the execution worker, so the
+	// availability rule is not evaluated on this path.
+	rules.Availability.Enabled = false
+	plan := adHocPlan(before, rules)
+	ev := s.Evaluate(plan, Observation{After: after, WindowStart: before.CollectedAt, WindowEnd: after.CollectedAt, Now: after.CollectedAt})
+	return s.resultFrom(ev, rules, before, after)
+}
 
-	if len(reasons) > 0 {
-		return Result{Status: StatusInconclusive, Reasons: reasons, Before: before, After: after, CheckedAt: time.Now().UTC()}
-	}
-	for _, check := range s.cfg.Checks {
-		key := check.Signal + "_" + check.Statistic
-		failed := signal(after, key) > check.Threshold
-		if check.Mode == "ratio" {
-			failed = exceededRatio(before, after, key, check.Threshold)
-		}
-		if failed {
-			reasons = append(reasons, fmt.Sprintf("%s %s exceeded %s threshold %.4g", check.Signal, check.Statistic, check.Mode, check.Threshold))
-		}
-	}
-	if exceededRatio(before, after, "memory_working_set_bytes_p95", s.cfg.MaxMemoryP95IncreaseRatio) {
-		reasons = append(reasons, fmt.Sprintf("memory p95 increased above %.2fx threshold", s.cfg.MaxMemoryP95IncreaseRatio))
-	}
-	if exceededRatio(before, after, "cpu_cores_p95", s.cfg.MaxCPUP95IncreaseRatio) {
-		reasons = append(reasons, fmt.Sprintf("cpu p95 increased above %.2fx threshold", s.cfg.MaxCPUP95IncreaseRatio))
-	}
-	restartIncrease := signal(after, "restarts_30m_max")
-	if restartIncrease > s.cfg.MaxRestartIncrease {
-		reasons = append(reasons, fmt.Sprintf("restart increase %.2f exceeded %.2f", restartIncrease, s.cfg.MaxRestartIncrease))
-	}
-	status := StatusPassed
-	if len(reasons) > 0 {
-		status = StatusFailed
-	}
+// VerifyPlan evaluates post-action evidence against a sealed plan, using the
+// rules and baseline the plan was created with. The window starts at
+// windowStart and the evidence must have been collected by now.
+func (s *Service) VerifyPlan(plan Plan, before, after plugin.MetricsSnapshot, windowStart, now time.Time) Result {
+	ev := s.Evaluate(plan, Observation{After: after, WindowStart: windowStart, WindowEnd: now, Now: now})
+	r := s.resultFrom(ev, plan.RuleSet, before, after)
+	r.Quality = []quality.Assessment{s.AssessQuality(before, before.CollectedAt), s.AssessQuality(after, now)}
+	return r
+}
+
+func (s *Service) resultFrom(ev Evaluation, rules RuleSet, before, after plugin.MetricsSnapshot) Result {
 	return Result{
-		Status:    status,
-		Reasons:   reasons,
-		Before:    before,
-		After:     after,
-		CheckedAt: time.Now().UTC(),
+		Status:         legacyStatus(ev.Outcome),
+		Outcome:        ev.Outcome,
+		Reasons:        ev.Reasons,
+		Before:         before,
+		After:          after,
+		CheckedAt:      time.Now().UTC(),
+		Checks:         ev.Checks,
+		Statement:      ev.Statement,
+		Rollback:       &ev.Rollback,
+		RuleSetVersion: ev.RuleSetVersion,
+		RequiresReview: ev.RequiresReview,
 		Thresholds: map[string]any{
 			"checks":                        s.cfg.Checks,
-			"max_memory_p95_increase_ratio": s.cfg.MaxMemoryP95IncreaseRatio,
-			"max_cpu_p95_increase_ratio":    s.cfg.MaxCPUP95IncreaseRatio,
-			"max_restart_increase":          s.cfg.MaxRestartIncrease,
+			"max_memory_p95_increase_ratio": rules.Memory.MaxRatio,
+			"max_cpu_p95_increase_ratio":    rules.CPU.MaxRatio,
+			"max_restart_increase":          rules.Restarts.MaxDelta,
 		},
 	}
+}
+
+// legacyStatus maps the richer outcome onto the three statuses the execution
+// worker already understands. Warnings complete verification; every outcome
+// that lacks a trustworthy comparison stays inconclusive so the worker retries.
+func legacyStatus(o Outcome) string {
+	switch o {
+	case OutcomePassed, OutcomeWarning:
+		return StatusPassed
+	case OutcomeFailed:
+		return StatusFailed
+	}
+	return StatusInconclusive
+}
+
+// adHocPlan wraps an unqualified baseline for the snapshot-comparison path.
+// The baseline was qualified when the action was submitted.
+func adHocPlan(before plugin.MetricsSnapshot, rules RuleSet) Plan {
+	values := map[string]float64{}
+	units := map[string]string{}
+	for _, key := range requiredKeys(rules) {
+		if v, ok := numericSignal(before, key); ok {
+			values[key] = v
+		}
+	}
+	for _, record := range before.Records {
+		if record.Unit != "" {
+			units[record.Signal] = record.Unit
+		}
+	}
+	p := Plan{
+		ModelVersion:    ModelVersion,
+		State:           PlanActive,
+		ResourceID:      before.ResourceID,
+		MetricsPluginID: before.PluginID,
+		QueryVersions:   QueryVersions(before),
+		RuleSet:         rules,
+		RuleSetDigest:   rules.Digest(),
+		Baseline:        Baseline{ResourceID: before.ResourceID, PluginID: before.PluginID, CollectedAt: before.CollectedAt, Window: before.Window, Values: values, Units: units},
+		CreatedAt:       before.CollectedAt,
+	}
+	p.Digest = p.computeDigest()
+	return p
 }
 
 func withDefaults(cfg bootstrap.VerificationConfig) bootstrap.VerificationConfig {
@@ -133,20 +192,6 @@ func withDefaults(cfg bootstrap.VerificationConfig) bootstrap.VerificationConfig
 		cfg.MaxRestartIncrease = 0
 	}
 	return cfg
-}
-
-func exceededRatio(before, after plugin.MetricsSnapshot, key string, maxRatio float64) bool {
-	b := signal(before, key)
-	a := signal(after, key)
-	if b <= 0 {
-		return a > 0
-	}
-	return a/b > maxRatio
-}
-
-func signal(snapshot plugin.MetricsSnapshot, key string) float64 {
-	n, _ := numericSignal(snapshot, key)
-	return n
 }
 
 func numericSignal(snapshot plugin.MetricsSnapshot, key string) (float64, bool) {
