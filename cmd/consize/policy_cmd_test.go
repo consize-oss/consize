@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,5 +107,39 @@ func TestOversizedDecisionKeepsItsIdentityInAudit(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("refusal lost %s: %s", want, raw)
 		}
+	}
+}
+
+func TestLargeRuleSetIsPreservedAcrossAuditEvents(t *testing.T) {
+	ctx := context.Background()
+	st := store.NewMemory()
+	var rules []string
+	for i := range 200 {
+		rules = append(rules, fmt.Sprintf(`{"id":"r%03d","version":"1.0.0","enabled":true,"effect":"allow","description":"%s"}`, i, strings.Repeat("d", 400)))
+	}
+	path := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(path, []byte(`{"schema_version":1,"policies":[`+strings.Join(rules, ",")+`]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	engine, err := openPolicies(ctx, st, bootstrap.PolicyConfig{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.QueryAuditEvents(ctx, audit.Query{Family: "policy", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved := 0
+	for _, event := range page.Events {
+		part, ok := event.Details["policy_rule"].([]any)
+		if !ok || event.Details["digest"] != engine.Digest() {
+			t.Fatal(event.Details)
+		}
+		preserved += len(part)
+	}
+	if len(page.Events) < 2 || preserved != 200 {
+		t.Fatalf("events=%d rules=%d", len(page.Events), preserved)
 	}
 }

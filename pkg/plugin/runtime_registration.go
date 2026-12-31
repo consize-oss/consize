@@ -60,7 +60,7 @@ func validateInstance(cfg InstanceConfig, p Plugin) error {
 	for _, capability := range manifest.Capabilities {
 		supported := false
 		switch capability {
-		case CapabilityActionPlan, CapabilityActionExecute:
+		case CapabilityActionPlan, CapabilityActionExecute, CapabilityActionPatch:
 			_, supported = p.(ActionPlugin)
 		case CapabilityActionPreflight:
 			_, supported = p.(PreflightActionPlugin)

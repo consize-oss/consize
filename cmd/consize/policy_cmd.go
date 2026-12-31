@@ -15,13 +15,20 @@ import (
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/pkg/resource"
 )
 
 // openPolicies loads the configured policy file and reloads it on SIGHUP.
 func openPolicies(ctx context.Context, st any, cfg bootstrap.PolicyConfig) (*policy.Engine, error) {
-	var observer func(context.Context, policy.Event)
+	var record func(context.Context, policy.Event)
 	if events, ok := st.(audit.Store); ok {
-		observer = auditPolicy(audit.NewWriter(events))
+		record = auditPolicy(audit.NewWriter(events))
+	}
+	observer := func(ctx context.Context, event policy.Event) {
+		warnUnmatched(ctx, st, event.Rules)
+		if record != nil {
+			record(ctx, event)
+		}
 	}
 	if cfg.Path == "" {
 		engine := policy.NewEngine()
@@ -61,11 +68,6 @@ func auditPolicy(writer *audit.Writer) func(context.Context, policy.Event) {
 			actor = audit.Actor{Type: "system", ID: "policy-engine"}
 		}
 		in := audit.Input{Type: event.Type, Family: audit.FamilyPolicy, Kind: audit.KindObservation, Timestamp: event.At, Actor: actor, Source: "policy-engine", Result: audit.ResultSucceeded, ReasonCode: "policy_configuration", Summary: "Policy configuration changed", Details: map[string]any{"digest": event.Digest}}
-		// Keep the contents behind a digest, unless they would push the event
-		// past the audit size limit and lose the digest with it.
-		if raw, err := json.Marshal(event.Rules); err == nil && len(event.Rules) > 0 && len(raw) < audit.DefaultMaxDetailsBytes-1024 {
-			in.Details["policy_rule"] = event.Rules
-		}
 		if event.Type == policy.EventReloadFailed {
 			in.Result, in.Severity, in.Summary = audit.ResultFailed, audit.SeverityError, "Policy reload rejected"
 			in.Details["error_message"] = event.Error
@@ -90,8 +92,18 @@ func auditPolicy(writer *audit.Writer) func(context.Context, policy.Event) {
 		if in.Resource != nil && in.Resource.ID == "" {
 			in.Resource = nil
 		}
-		if _, err := writer.Append(ctx, in); err != nil {
-			slog.Warn("policy audit event not recorded", "type", event.Type, "error", err)
+		parts := [][]policy.Rule{nil}
+		if len(event.Rules) > 0 {
+			parts = splitRules(event.Rules, audit.DefaultMaxDetailsBytes-2048)
+		}
+		for i, rules := range parts {
+			if rules != nil {
+				in.Details["policy_rule"], in.Details["part"], in.Details["parts"] = rules, i+1, len(parts)
+				in.CorrelationID = event.Digest
+			}
+			if _, err := writer.Append(ctx, in); err != nil {
+				slog.Warn("policy audit event not recorded", "type", event.Type, "error", err)
+			}
 		}
 	}
 }
@@ -138,5 +150,39 @@ func trimForAudit(d *policy.Decision) {
 			return
 		}
 		step()
+	}
+}
+
+// splitRules groups rules so that each group fits in one audit event. Parsing
+// bounds the size of a single rule.
+func splitRules(rules []policy.Rule, limit int) [][]policy.Rule {
+	var parts [][]policy.Rule
+	start, size := 0, 0
+	for i, rule := range rules {
+		raw, _ := json.Marshal(rule)
+		if i > start && size+len(raw)+1 > limit {
+			parts = append(parts, rules[start:i])
+			start, size = i, 0
+		}
+		size += len(raw) + 1
+	}
+	return append(parts, rules[start:])
+}
+
+// warnUnmatched reports selector values that look like mistakes.
+func warnUnmatched(ctx context.Context, st any, rules []policy.Rule) {
+	inventory, ok := st.(interface {
+		ListResources(context.Context) ([]resource.Resource, error)
+	})
+	if !ok || len(rules) == 0 {
+		return
+	}
+	resources, err := inventory.ListResources(ctx)
+	if err != nil {
+		slog.Warn("policy selectors not checked against inventory", "error", err)
+		return
+	}
+	for _, warning := range policy.Unmatched(rules, resources) {
+		slog.Warn("policy selector matches nothing", "detail", warning)
 	}
 }

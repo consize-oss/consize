@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 	"net/http"
 	"time"
 
@@ -210,6 +211,9 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 	stepReq := diff.ProposedReq - diff.CurrentReq
 	stepLim := diff.ProposedLimit - diff.CurrentLimit
 	reqAllocs := distribute(stepReq, targets)
+	if stepReq < 0 && totalReq > 0 {
+		reqAllocs = proportionalCuts(-stepReq, totalReq, targets)
+	}
 	limAllocs := distribute(stepLim, targets)
 	for i, t := range targets {
 		c := &containers[t.idx]
@@ -221,6 +225,18 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 		}
 	}
 	return true
+}
+
+// proportionalCuts rounds every container's cut down, so no container loses a
+// larger share than the workload as a whole. The total cut may therefore fall
+// short of the request by less than one unit per container.
+func proportionalCuts(cut, total int64, targets []containerShare) []int64 {
+	out := make([]int64, len(targets))
+	for i, t := range targets {
+		share := new(big.Int).Mul(big.NewInt(cut), big.NewInt(t.curReq))
+		out[i] = -share.Quo(share, big.NewInt(total)).Int64()
+	}
+	return out
 }
 
 func distribute(step int64, targets []containerShare) []int64 {

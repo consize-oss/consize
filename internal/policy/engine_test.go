@@ -43,7 +43,7 @@ func engine(t testing.TB, body string) (*Engine, string) {
 func request() Request {
 	return Request{
 		Resource: resource.Resource{ID: "r", Type: resource.TypeKubernetesDeployment, Environment: resource.EnvProduction, Owner: "team", Criticality: resource.CriticalityLow},
-		Manifest: plugin.Manifest{ID: "p", SupportedResourceTypes: []string{resource.TypeKubernetesDeployment}},
+		Manifest: plugin.Manifest{ID: "p", SupportedResourceTypes: []string{resource.TypeKubernetesDeployment}, Capabilities: []string{plugin.CapabilityActionPatch}},
 		Mode:     ModeApproved, Actor: "operator", Confidence: "high", Risk: "low",
 		Parameters: map[string]any{"patch": map[string]any{"current_request": 1000, "proposed_request": 800, "current_limit": 2000, "proposed_limit": 2000}},
 	}
@@ -69,6 +69,7 @@ func TestOutcomes(t *testing.T) {
 			r.Parameters["patch"].(map[string]any)["proposed_limit"] = 900
 		}},
 		{name: "unreadable change", body: document(allow, constrain("c", `{"max_reduction_ratio":0.9}`)), outcome: OutcomeDenied, decision: DecisionBlocked, code: "change_unavailable", change: func(r *Request) { r.Parameters = map[string]any{"patch": "80%"} }},
+		{name: "plugin without patch contract", body: document(allow, constrain("c", `{"max_reduction_ratio":0.9}`)), outcome: OutcomeDenied, decision: DecisionBlocked, code: "change_contract_unsupported", change: func(r *Request) { r.Manifest.Capabilities = nil }},
 		{name: "low confidence", body: document(allow, constrain("c", `{"min_confidence":"high"}`)), outcome: OutcomeDenied, decision: DecisionBlocked, code: "confidence_below_minimum", change: func(r *Request) { r.Confidence = "medium" }},
 		{name: "unknown confidence", body: document(allow, constrain("c", `{"min_confidence":"low"}`)), outcome: OutcomeDenied, decision: DecisionBlocked, change: func(r *Request) { r.Confidence = "" }},
 		{name: "disjoint modes", body: document(allow, constrain("a", `{"allowed_action_modes":["dry_run"]}`), constrain("b", `{"allowed_action_modes":["approved"]}`)), outcome: OutcomeDenied, decision: DecisionBlocked, code: "mode_not_allowed"},
@@ -324,5 +325,22 @@ func TestCapitalisationAndRecovery(t *testing.T) {
 	req.Risk = "high"
 	if got := e.EvaluateRequest(context.Background(), req); got.Decision != DecisionBlocked {
 		t.Fatal(got)
+	}
+}
+
+func TestUnmatchedSelectorValuesAreReported(t *testing.T) {
+	rule := `{"id":"d","version":"1.0.0","enabled":true,"effect":"deny","selectors":{"providers":["kubernets"],"resource_types":["kubernetes.deploymnet"],"owners":["payments","paymnets"]}}`
+	s, err := parse([]byte(document(rule)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(Unmatched(s.rules, []resource.Resource{{Provider: "kubernetes", Type: resource.TypeKubernetesDeployment, Owner: "Payments"}}), "\n")
+	for _, want := range []string{"kubernets", "kubernetes.deploymnet", "paymnets"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %q", want, got)
+		}
+	}
+	if strings.Contains(got, `"payments"`) {
+		t.Error(got)
 	}
 }

@@ -135,6 +135,9 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
+	if action.Status == store.ActionPlanned {
+		return s.replay(ctx, action)
+	}
 	requested, err := s.st.CreateActionEvent(ctx, store.ActionEvent{
 		ActionID:         action.ID,
 		RecommendationID: req.RecommendationID,
@@ -194,5 +197,30 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 		return out, err
 	}
 	out.Planned = planned
+	return out, nil
+}
+
+// replay returns the events of an action already planned under the same
+// idempotency key, without planning or recording it again.
+func (s *Service) replay(ctx context.Context, action store.Action) (Response, error) {
+	var out Response
+	events, err := s.st.ListActionEvents(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, event := range events {
+		if event.ActionID != action.ID {
+			continue
+		}
+		switch event.Result {
+		case string(store.ActionRequested):
+			out.Requested = event
+		case string(store.ActionPlanned):
+			out.Planned = event
+		}
+	}
+	if out.Planned.ID == 0 {
+		return out, errors.New("planned action has no recorded plan")
+	}
 	return out, nil
 }

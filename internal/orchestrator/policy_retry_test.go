@@ -51,4 +51,16 @@ func TestBlockedDryRunCanBeRetriedAfterPolicyIsFixed(t *testing.T) {
 	if _, err := service.ExecuteRecommendation(ctx, created.ID, "dry_run", "operator"); err != nil {
 		t.Fatal("retry after policy fix failed:", err)
 	}
+	first, err := st.ListActionEvents(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := service.ExecuteRecommendation(ctx, created.ID, "dry_run", "operator")
+	if err != nil || again.Planned.ID == 0 {
+		t.Fatal("repeated dry run failed:", err)
+	}
+	second, err := st.ListActionEvents(ctx)
+	if err != nil || len(second) != len(first) {
+		t.Fatal("repeated dry run recorded new events", len(first), len(second), err)
+	}
 }

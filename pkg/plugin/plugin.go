@@ -23,6 +23,10 @@ const (
 	CapabilityMetricsRead      = "metrics.read"
 	CapabilityCostRead         = "cost.read"
 	CapabilityResourceDiscover = "resource.discover"
+	// CapabilityActionPatch declares that an action plugin changes resource
+	// quantities exactly as parameters.patch describes and nothing else, so
+	// policy can check the change before it is planned.
+	CapabilityActionPatch = "action.parameter_patch"
 )
 
 type Manifest struct {

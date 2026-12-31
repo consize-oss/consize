@@ -557,6 +557,9 @@ func TestPolicyReloadInvalidatesPendingDispatch(t *testing.T) {
 	if h.action.applies != 0 || h.job(t).State == "verifying" {
 		t.Fatalf("stale policy decision was applied: %s", h.job(t).State)
 	}
+	if _, err := h.c.Submit(h.ctx, h.id, "operator"); !errors.Is(err, ErrCancelled) {
+		t.Fatal("resubmitting a cancelled recommendation succeeded:", err)
+	}
 	if !strings.Contains(h.job(t).LastError, "policy") {
 		t.Fatalf("cancellation does not say why: %q", h.job(t).LastError)
 	}

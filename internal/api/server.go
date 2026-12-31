@@ -550,6 +550,10 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		job, err := s.controller.Submit(r.Context(), id, actor, r.Header.Get("Idempotency-Key"))
+		if errors.Is(err, safety.ErrCancelled) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return

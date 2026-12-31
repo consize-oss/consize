@@ -150,7 +150,7 @@ func ValidateRuntimeManifest(m Manifest) error {
 		}
 		seen[c.Name] = true
 		switch c.Name {
-		case CapabilityResourceDiscover, CapabilityMetricsRead, CapabilityActionPlan, CapabilityActionExecute, CapabilityActionPreflight, CapabilityCostRead, CapabilityRecommend, "notification.send":
+		case CapabilityResourceDiscover, CapabilityMetricsRead, CapabilityActionPlan, CapabilityActionExecute, CapabilityActionPreflight, CapabilityActionPatch, CapabilityCostRead, CapabilityRecommend, "notification.send":
 		default:
 			return errors.New("unsupported capability")
 		}

@@ -24,6 +24,7 @@ const (
 	EvaluatorVersion = "1.0.0"
 	maxFileBytes     = 1 << 20
 	maxPolicies      = 256
+	maxRuleBytes     = 24 << 10
 )
 
 const (
@@ -138,6 +139,10 @@ func parse(data []byte) (*snapshot, error) {
 		}
 		seen[r.ID] = true
 		r.normalize()
+		// Each rule must fit in one audit event so its contents are preserved.
+		if raw, err := json.Marshal(r); err != nil || len(raw) > maxRuleBytes {
+			return nil, fmt.Errorf("policy %q exceeds %d bytes", r.ID, maxRuleBytes)
+		}
 	}
 	sort.Slice(doc.Policies, func(i, j int) bool { return doc.Policies[i].ID < doc.Policies[j].ID })
 	for i, a := range doc.Policies {

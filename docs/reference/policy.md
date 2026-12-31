@@ -32,7 +32,7 @@ The file is one JSON object of at most 1 MiB. Unknown, repeated or differently c
 
 Different selector fields must all match. Values within one field are alternatives.
 
-On effects other than `allow`, text values are compared without regard to case. Label keys and values are always exact. Provider, resource type and owner names are not checked against known values, so a misspelled selector matches nothing; dry run a new rule to confirm it applies.
+On effects other than `allow`, text values are compared without regard to case. Label keys and values are always exact. On load and reload, `serve` and `worker` log a warning for each provider, resource type or owner value that no built-in name or registered resource uses; the file still loads, because a rule may be written before discovery. One policy may be at most 24 KiB.
 
 `resource_types`, `providers`, `environments` (`production`, `staging`, `development`), `owners`, `criticalities` (`low`, `medium`, `high`), `labels` (exact key and value, all required), `risk` and `confidence` (`low`, `medium`, `high`), `recommendation_types`, `action_modes` (`dry_run`, `approved`, `auto`).
 
@@ -44,9 +44,9 @@ On effects other than `allow`, text values are compared without regard to case. 
 | `min_confidence` | Lowest accepted recommendation confidence |
 | `allowed_action_modes` | Modes that may be used |
 
-A constraint that cannot be checked denies the request. The reduction limit reads `parameters.patch` with exact key names and whole numbers, and cannot assess a change that adds or removes a limit.
+A constraint that cannot be checked denies the request. The reduction limit reads `parameters.patch` with exact key names and whole numbers, and cannot assess a change that adds or removes a limit. The action plugin must declare the `action.parameter_patch` capability, promising that it changes quantities exactly as `parameters.patch` describes; a plugin without it is denied under a reduction limit. The built-in Kubernetes plugin declares it.
 
-The limit applies to the totals in the patch. A workload-wide Kubernetes patch is spread across containers, so rounding can reduce one small container by more than the limit. Action plugins that apply anything other than `parameters.patch` are not covered by this constraint; only the built-in Kubernetes patch format is checked.
+A workload-wide Kubernetes patch is spread across containers in proportion, rounding each cut down, so no container loses a larger share than the workload. The total can stay slightly above the requested value, by less than one millicore or byte per container.
 
 ## Precedence
 
@@ -74,7 +74,7 @@ A file in which enabled `allow` and `deny` policies have identical selectors is 
 | review required | `recommend_only` | `approved` | `approval_required` |
 | denied | `blocked` | `blocked` | `blocked` |
 
-Explicit approval satisfies a review requirement. Each decision records the outcome, reason codes and explanations, matched and skipped policies, effective constraints, the input snapshot and its digest, the configuration digest, the evaluator version and the evaluation time. It is stored with the action and job, and in the `policy` audit family. The load and reload audit events hold the rules behind each configuration digest; a rule set too large for one audit event is recorded by digest only, so keep such files under version control.
+Explicit approval satisfies a review requirement. Each decision records the outcome, reason codes and explanations, matched and skipped policies, effective constraints, the input snapshot and its digest, the configuration digest, the evaluator version and the evaluation time. It is stored with the action and job, and in the `policy` audit family. The load and reload audit events hold the rules behind each configuration digest, split into numbered parts when a rule set is large.
 
 Before an approved change is applied, Consize evaluates again. If the policy file, the evaluator or any policy input has changed since approval, the job is cancelled with the reason, and a new recommendation is needed. Recovery of a previously applied change is stopped only by a matching `deny`, evaluated against the resource as it is now; rules selecting on risk, confidence or recommendation type are ignored if the recommendation has no such value. Automatic rollback already authorized at approval is not re-evaluated.
 

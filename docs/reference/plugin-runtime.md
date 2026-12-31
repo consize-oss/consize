@@ -26,8 +26,10 @@ version 1 is implemented. An incompatible optional instance remains visible but
 cannot execute; a required incompatible instance prevents startup.
 
 Supported executable capabilities are `resource.discover`, `metrics.read`,
-`cost.read`, `action.plan`, `action.execute`, `action.preflight` and
-`recommendation.generate`. `notification.send` is a reserved descriptor, not a
+`cost.read`, `action.plan`, `action.execute`, `action.preflight`,
+`action.parameter_patch` and `recommendation.generate`. `action.parameter_patch`
+declares that the plugin changes quantities exactly as `parameters.patch` says;
+[policy](policy.md) reduction limits require it. `notification.send` is a reserved descriptor, not a
 notification implementation. A package declaring an executable capability must
 implement its SDK interface. Metadata alone never creates an executable adapter.
 

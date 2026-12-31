@@ -19,3 +19,25 @@ func TestAggregatePatchMustStartFromLiveTotals(t *testing.T) {
 		t.Fatal("matching totals rejected")
 	}
 }
+
+func TestWorkloadCutNeverExceedsTheProportionForOneContainer(t *testing.T) {
+	var containers []corev1.Container
+	before := []int64{333, 333, 333, 3}
+	for i, millis := range before {
+		containers = append(containers, corev1.Container{Name: string(rune('a' + i)), Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: *k8sresource.NewMilliQuantity(millis, k8sresource.DecimalSI)}}})
+	}
+	if !mutateResources(containers, PatchDiff{Resource: "cpu", CurrentReq: 1002, ProposedReq: 752}) {
+		t.Fatal("patch rejected")
+	}
+	var total int64
+	for i, c := range containers {
+		after := c.Resources.Requests.Cpu().MilliValue()
+		total += after
+		if (before[i]-after)*1002 > 250*before[i] {
+			t.Errorf("container %d cut from %d to %d", i, before[i], after)
+		}
+	}
+	if total < 752 || total >= 752+int64(len(before)) {
+		t.Errorf("total %d", total)
+	}
+}

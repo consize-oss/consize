@@ -205,7 +205,9 @@ func apply(rules []Rule, req Request) ruled {
 			violate("confidence_below_minimum", "confidence is below the required "+limits.MinConfidence)
 		}
 		if limits.MaxReductionRatio != nil {
-			if change := changeFrom(req.Parameters); change == nil {
+			if !plugin.Supports(req.Manifest.Capabilities, plugin.CapabilityActionPatch) {
+				violate("change_contract_unsupported", "action plugin "+req.Manifest.ID+" does not declare "+plugin.CapabilityActionPatch+", so the reduction limit cannot be enforced")
+			} else if change := changeFrom(req.Parameters); change == nil {
 				violate("change_unavailable", "proposed change cannot be checked against the reduction limit")
 			} else if change.reduction() > *limits.MaxReductionRatio+1e-9 {
 				violate("reduction_exceeds_maximum", fmt.Sprintf("reduction %.4f exceeds the maximum %.4f", change.reduction(), *limits.MaxReductionRatio))
