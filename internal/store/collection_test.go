@@ -21,7 +21,8 @@ func collectionFixture(t *testing.T, st Store) Collection {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC().Truncate(time.Millisecond)
+	// Postgres judges "in the future" by its own clock, which may trail this one.
+	now := time.Now().UTC().Add(-time.Second).Truncate(time.Millisecond)
 	return Collection{Resource: r, PluginID: "fixture-metrics", InstanceDigest: strings.Repeat("a", 64), Signals: []string{"cpu_cores_p95"}, WindowStart: now.Add(-time.Hour), WindowEnd: now, Actor: "fixture-operator", Trigger: "manual", MaxAttempts: 3}
 }
 func collectionResult(t *testing.T, c Collection) CollectionResult {
