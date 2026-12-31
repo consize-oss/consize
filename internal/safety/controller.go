@@ -12,6 +12,7 @@ import (
 
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/internal/verification"
@@ -30,6 +31,7 @@ type Controller struct {
 	policies          *policy.Engine
 	cfg               bootstrap.VerificationConfig
 	now               func() time.Time
+	preflightTTL      time.Duration
 }
 
 // ErrCancelled reports a submission for a recommendation whose job was already
@@ -53,6 +55,38 @@ func New(st store.JobStore, plugins *plugin.Manager, policies *policy.Engine, cf
 		rc = recommendationConfig[0]
 	}
 	return &Controller{workerID: randomWorkerID(), pollInterval: 5 * time.Second, leaseDuration: time.Minute, heartbeatInterval: 5 * time.Second, stepTimeout: 20 * time.Second, maxAttempts: 8, maxJobsPerTick: 32, st: st, plugins: plugins, policies: policies, cfg: cfg, now: time.Now, recommendationCfg: rc}
+}
+
+// ConfigurePreflight sets how long a passed preflight report stays valid.
+func (c *Controller) ConfigurePreflight(cfg bootstrap.PreflightConfig) error {
+	ttl, err := cfg.Duration()
+	if err != nil {
+		return err
+	}
+	c.preflightTTL = ttl
+	return nil
+}
+
+// runPreflight runs the plugin's live checks and records the bound report.
+func (c *Controller) runPreflight(ctx context.Context, action plugin.PreflightActionPlugin, plan plugin.ActionPlan, stage string, recommendationID int64, actor string, decision policy.Decision) (preflight.Report, preflight.Binding, error) {
+	binding := preflight.Binding{RecommendationID: recommendationID, ResourceID: plan.ResourceID, Mode: policy.ModeApproved, Actor: actor, Stage: stage, PluginID: action.ID(), PluginVersion: action.Manifest().Version, PluginArtifactDigest: plan.PluginArtifactDigest, PlanDigest: digestPlan(plan), Policy: decision}
+	report, err := preflight.NewRecorder(c.st).Run(ctx, binding, c.preflightTTL, c.now, func(ctx context.Context) ([]plugin.PreflightCheck, error) {
+		return action.Preflight(ctx, plan)
+	})
+	return report, binding, err
+}
+
+// validateSubmission applies the full rule-set validation and refuses settings
+// the worker does not yet apply. It runs when work is submitted, never for jobs
+// already in flight: those keep the validation they started under.
+func validateSubmission(cfg bootstrap.VerificationConfig) error {
+	if err := verification.ValidateConfig(cfg); err != nil {
+		return err
+	}
+	if cfg.WarmUp != "" || cfg.QueryStep != "" || cfg.ConsecutivePass > 1 || cfg.ConsecutiveFail > 1 {
+		return errors.New("verification warm_up, query_step, consecutive_pass and consecutive_fail are not applied by the execution worker yet (CON-35); remove them to submit")
+	}
+	return nil
 }
 
 func durations(cfg bootstrap.VerificationConfig) (time.Duration, time.Duration, time.Duration, error) {
@@ -156,16 +190,17 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if plan.OriginalState == nil || plan.AppliedState == nil {
 		return store.Job{}, errors.New("action plan must provide original and applied registry state")
 	}
-	preflight, ok := action.(plugin.PreflightActionPlugin)
+	checker, ok := action.(plugin.PreflightActionPlugin)
 	if !ok {
 		return store.Job{}, errors.New("action plugin must implement live preflight")
 	}
-	plan.Preflight, err = preflight.Preflight(ctx, plan)
+	report, _, err := c.runPreflight(ctx, checker, plan, preflight.StageSubmission, id, actor, decision)
 	if err != nil {
 		return store.Job{}, err
 	}
-	if err = plugin.RequirePreflight(plan.Preflight); err != nil {
-		return store.Job{}, err
+	plan.Preflight = report.Checks
+	if report.Status != preflight.StatusPassed {
+		return store.Job{}, fmt.Errorf("%w (report %s)", &plugin.PreflightError{Checks: report.Checks}, report.ID)
 	}
 	if _, err := json.Marshal(plan); err != nil {
 		return store.Job{}, fmt.Errorf("invalid action plan: %w", err)
@@ -276,7 +311,7 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if err != nil {
 		return store.Job{}, fmt.Errorf("verification plan rejected: %w", err)
 	}
-	return c.st.CreateJob(ctx, store.Job{VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
+	return c.st.CreateJob(ctx, store.Job{VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, PreflightReport: &report, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
 }
 
 func (c *Controller) Run(ctx context.Context) error {
@@ -506,12 +541,23 @@ func (c *Controller) Tick(ctx context.Context) error {
 	return nil
 }
 
+// persistContext outlives a step's deadline, so an overrun is recorded instead
+// of stopping the worker. The store's lease fence still rejects a stale write.
+func persistContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}
+
 func (c *Controller) save(ctx context.Context, job store.Job, state, message string) error {
 	return c.saveAt(ctx, job, state, message, c.now().Add(5*time.Second))
 }
 
 // saveAt persists a state change and the time the job is next due.
 func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message string, next time.Time) error {
+	ctx, cancel := persistContext(ctx)
+	defer cancel()
 	job.State = state
 	job.LastError = ""
 	job.FailureCode = ""
@@ -548,6 +594,8 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 		}
 		return c.save(ctx, job, "manual_intervention", "Recovery deadline exceeded: "+retryMessage(job.FailureCode))
 	}
+	ctx, cancel := persistContext(ctx)
+	defer cancel()
 	return c.st.SaveJob(ctx, job, "Retry scheduled: "+retryMessage(job.FailureCode))
 }
 
@@ -635,19 +683,31 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		return c.save(ctx, job, "applying", "Apply intent persisted before infrastructure mutation")
 	case "applying":
 		if state == plugin.StateOriginal {
-			preflight, ok := action.(plugin.PreflightActionPlugin)
+			checker, ok := action.(plugin.PreflightActionPlugin)
 			if !ok {
 				return c.save(ctx, job, "cancelled", "Action plugin cannot perform live preflight; no mutation performed")
 			}
-			checks, err := preflight.Preflight(ctx, job.Plan)
+			report, binding, err := c.runPreflight(ctx, checker, job.Plan, preflight.StageDispatch, job.RecommendationID, job.Actor, job.Policy)
 			if err != nil {
 				return c.retry(ctx, job, err)
 			}
-			job.Plan.Preflight = checks
-			if err = plugin.RequirePreflight(checks); err != nil {
-				return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
+			recorder := preflight.NewRecorder(c.st)
+			if approved := job.PreflightReport; approved != nil && approved.Expired(c.now()) {
+				// The checks just repeated replace the lapsed evidence.
+				if err := recorder.Expire(ctx, binding, *approved); err != nil {
+					return c.retry(ctx, job, err)
+				}
+			}
+			job.Plan.Preflight = report.Checks
+			job.PreflightReport = &report
+			if report.Status != preflight.StatusPassed {
+				rejected := &plugin.PreflightError{Checks: report.Checks}
+				return c.save(ctx, job, "cancelled", rejected.Error()+"; no mutation performed")
 			}
 			if err := c.revalidateDispatch(ctx, job, action); err != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return c.retry(ctx, job, ctx.Err())
+				}
 				message := "Dispatch prerequisites changed; refresh and approve a new recommendation"
 				var refused *policyRefusal
 				if errors.As(err, &refused) {
@@ -657,13 +717,27 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.save(ctx, job, "cancelled", message)
 			}
 			if err := c.st.RenewJobLease(ctx, job, c.leaseDuration); err != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return c.retry(ctx, job, ctx.Err())
+				}
 				return err
+			}
+			if report.Expired(c.now()) {
+				if err := recorder.Expire(ctx, binding, report); err != nil {
+					return c.retry(ctx, job, err)
+				}
+				return c.save(ctx, job, "cancelled", "Preflight report expired before dispatch; no mutation performed")
 			}
 			result, err := action.Execute(ctx, job.Plan)
 			if err != nil {
 				var blocked *plugin.PreflightError
 				if errors.As(err, &blocked) {
-					job.Plan.Preflight = blocked.Checks
+					rechecked := preflight.Build(binding, blocked.Checks, c.now(), c.preflightTTL)
+					if err := recorder.Record(ctx, binding, rechecked); err != nil {
+						return c.retry(ctx, job, err)
+					}
+					job.PreflightReport = &rechecked
+					job.Plan.Preflight = rechecked.Checks
 					actual, inspectErr := recovery.Inspect(ctx, job.Plan)
 					if inspectErr == nil && actual == plugin.StateOriginal {
 						return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
@@ -770,6 +844,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	case "rolling_back":
 		if state == plugin.StateApplied {
 			if err := c.st.RenewJobLease(ctx, job, c.leaseDuration); err != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return c.retry(ctx, job, ctx.Err())
+				}
 				return err
 			}
 			result, err := recovery.Rollback(ctx, job.Plan)

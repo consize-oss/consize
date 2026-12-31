@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/consize-oss/consize/pkg/plugin"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -56,6 +58,11 @@ func qosClass(spec corev1.PodSpec) (corev1.PodQOSClass, error) {
 		for _, key := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 			request, requestOK := c.Resources.Requests[key]
 			limit, limitOK := c.Resources.Limits[key]
+			// A pod's omitted request is defaulted from its limit; the
+			// Deployment template does not show that.
+			if !requestOK && limitOK {
+				request, requestOK = limit, true
+			}
 			if request.Sign() > 0 || limit.Sign() > 0 {
 				anyResource = true
 			}
@@ -73,10 +80,6 @@ func qosClass(spec corev1.PodSpec) (corev1.PodQOSClass, error) {
 	return corev1.PodQOSBurstable, nil
 }
 
-func check(id, status, message string, details map[string]any) plugin.PreflightCheck {
-	return plugin.PreflightCheck{ID: id, Status: status, Message: message, Details: details}
-}
-
 func (k *K8sPatcher) PreflightSnapshot(ctx context.Context, ns, name string, original, target snapshot) ([]plugin.PreflightCheck, error) {
 	before, err := podFromSnapshot(original)
 	if err != nil {
@@ -87,26 +90,44 @@ func (k *K8sPatcher) PreflightSnapshot(ctx context.Context, ns, name string, ori
 		return nil, err
 	}
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
-		return []plugin.PreflightCheck{check("workload", "unknown", "Cannot inspect live Deployment: "+err.Error(), nil)}, nil
-	}
-	actual := capture(dep)
-	if !equalSnapshot(actual, original) && !equalSnapshot(actual, target) {
-		return []plugin.PreflightCheck{check("workload", "unknown", "Deployment changed since the captured plan", nil)}, nil
-	}
-	results := []plugin.PreflightCheck{}
-	oldQoS, oldErr := qosClass(before)
-	newQoS, newErr := qosClass(after)
-	details := map[string]any{"before": string(oldQoS), "after": string(newQoS)}
-	if oldErr != nil || newErr != nil {
-		results = append(results, check("qos", "unknown", fmt.Sprintf("Cannot establish QoS classification: %v; %v", oldErr, newErr), details))
-	} else {
-		rank := map[corev1.PodQOSClass]int{corev1.PodQOSBestEffort: 0, corev1.PodQOSBurstable: 1, corev1.PodQOSGuaranteed: 2}
-		if rank[newQoS] < rank[oldQoS] {
-			results = append(results, check("qos", "blocked", "Request reduction would downgrade Pod QoS", details))
-		} else {
-			results = append(results, check("qos", "passed", "No Pod QoS downgrade", details))
+		if apierrors.IsNotFound(err) {
+			return []plugin.PreflightCheck{blocked(checkWorkload, "target_deleted", "The Deployment no longer exists", "Run discovery and generate a new recommendation")}, nil
 		}
+		return []plugin.PreflightCheck{unavailable(checkWorkload, "Cannot inspect the live Deployment", err)}, nil
+	}
+	if found := identityCheck(dep, original, target); found.Status != plugin.CheckPassed {
+		return []plugin.PreflightCheck{found}, nil
+	}
+	window := k.recentChangeWindow()
+	now := time.Now()
+	hpas, hpaErr := k.client.AutoscalingV2().HorizontalPodAutoscalers(ns).List(ctx, metav1.ListOptions{})
+	results := []plugin.PreflightCheck{
+		identityCheck(dep, original, target),
+		resourceCheck(before, after, original, target),
+		replicaCheck(dep),
+		rolloutCheck(dep),
+		recentChangeCheck(dep, hpas, hpaErr, window, now),
+		k.stabilityCheck(ctx, dep, window, now),
+		strategyCheck(dep),
+		qosCheck(before, after),
+		hpaCheck(hpas, hpaErr, name, before, target),
+		k.vpaCheck(ctx, ns, name),
+		k.permissionCheck(ctx, ns, name),
+		k.dryRunCheck(ctx, ns, name, original, target),
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return results, nil
+}
+
+func hpaCheck(hpas *autoscalingv2.HorizontalPodAutoscalerList, listErr error, name string, before corev1.PodSpec, target snapshot) plugin.PreflightCheck {
+	if listErr != nil {
+		return unavailable(checkHPA, "Cannot inspect HPA controllers", listErr)
 	}
 	changed := map[corev1.ResourceName]map[string]bool{}
 	for _, key := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
@@ -119,38 +140,31 @@ func (k *K8sPatcher) PreflightSnapshot(ctx context.Context, ns, name string, ori
 			}
 		}
 	}
-	hpas, err := k.client.AutoscalingV2().HorizontalPodAutoscalers(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		results = append(results, check("hpa", "unknown", "Cannot inspect HPA controllers: "+err.Error(), nil))
-	} else {
-		conflicts, matching := []string{}, []string{}
-		for _, hpa := range hpas.Items {
-			if !deploymentTarget(hpa.Spec.ScaleTargetRef.APIVersion, hpa.Spec.ScaleTargetRef.Kind, hpa.Spec.ScaleTargetRef.Name, name) {
-				continue
+	conflicts, matching := []string{}, []string{}
+	for _, hpa := range hpas.Items {
+		if !deploymentTarget(hpa.Spec.ScaleTargetRef.APIVersion, hpa.Spec.ScaleTargetRef.Kind, hpa.Spec.ScaleTargetRef.Name, name) {
+			continue
+		}
+		matching = append(matching, hpa.Name)
+		metrics := hpa.Spec.Metrics
+		if len(metrics) == 0 {
+			metrics = []autoscalingv2.MetricSpec{{Type: autoscalingv2.ResourceMetricSourceType, Resource: &autoscalingv2.ResourceMetricSource{Name: corev1.ResourceCPU, Target: autoscalingv2.MetricTarget{Type: autoscalingv2.UtilizationMetricType}}}}
+		}
+		for _, metric := range metrics {
+			if metric.Resource != nil && metric.Resource.Target.Type == autoscalingv2.UtilizationMetricType && len(changed[metric.Resource.Name]) > 0 {
+				conflicts = append(conflicts, hpa.Name+": "+string(metric.Resource.Name)+" utilization depends on the changed request")
 			}
-			matching = append(matching, hpa.Name)
-			metrics := hpa.Spec.Metrics
-			if len(metrics) == 0 {
-				metrics = []autoscalingv2.MetricSpec{{Type: autoscalingv2.ResourceMetricSourceType, Resource: &autoscalingv2.ResourceMetricSource{Name: corev1.ResourceCPU, Target: autoscalingv2.MetricTarget{Type: autoscalingv2.UtilizationMetricType}}}}
-			}
-			for _, metric := range metrics {
-				if metric.Resource != nil && metric.Resource.Target.Type == autoscalingv2.UtilizationMetricType && len(changed[metric.Resource.Name]) > 0 {
-					conflicts = append(conflicts, hpa.Name+": "+string(metric.Resource.Name)+" utilization depends on the changed request")
-				}
-				if metric.ContainerResource != nil && metric.ContainerResource.Target.Type == autoscalingv2.UtilizationMetricType && changed[metric.ContainerResource.Name][metric.ContainerResource.Container] {
-					conflicts = append(conflicts, hpa.Name+": container utilization depends on the changed request")
-				}
+			if metric.ContainerResource != nil && metric.ContainerResource.Target.Type == autoscalingv2.UtilizationMetricType && changed[metric.ContainerResource.Name][metric.ContainerResource.Container] {
+				conflicts = append(conflicts, hpa.Name+": container utilization depends on the changed request")
 			}
 		}
-		status, message := "passed", "No request-dependent HPA conflict detected"
-		if len(conflicts) > 0 {
-			status = "blocked"
-			message = strings.Join(conflicts, "; ")
-		}
-		results = append(results, check("hpa", status, message, map[string]any{"controllers": matching}))
 	}
-	results = append(results, k.vpaCheck(ctx, ns, name))
-	return results, nil
+	result := passed(checkHPA, "No request-dependent HPA conflict detected")
+	if len(conflicts) > 0 {
+		result = blocked(checkHPA, "hpa_conflict", strings.Join(conflicts, "; "), "Change the HPA to an absolute-value metric, or handle this workload manually")
+	}
+	result.Details = map[string]any{"controllers": matching}
+	return result
 }
 
 func deploymentTarget(apiVersion, kind, target, name string) bool {
@@ -167,7 +181,7 @@ func deploymentTarget(apiVersion, kind, target, name string) bool {
 func (k *K8sPatcher) vpaCheck(ctx context.Context, ns, name string) plugin.PreflightCheck {
 	groups, err := k.client.Discovery().ServerGroups()
 	if err != nil {
-		return check("vpa", "unknown", "Cannot discover VPA APIs: "+err.Error(), nil)
+		return unavailable(checkVPA, "Cannot discover VPA APIs", err)
 	}
 	var resource *schema.GroupVersionResource
 	for _, group := range groups.Groups {
@@ -177,13 +191,13 @@ func (k *K8sPatcher) vpaCheck(ctx context.Context, ns, name string) plugin.Prefl
 		for _, version := range group.Versions {
 			resources, err := k.client.Discovery().ServerResourcesForGroupVersion(version.GroupVersion)
 			if err != nil {
-				return check("vpa", "unknown", "Cannot inspect advertised VPA API: "+err.Error(), nil)
+				return unavailable(checkVPA, "Cannot inspect the advertised VPA API", err)
 			}
 			for _, r := range resources.APIResources {
 				if r.Name == "verticalpodautoscalers" {
 					gv, err := schema.ParseGroupVersion(version.GroupVersion)
 					if err != nil {
-						return check("vpa", "unknown", "Malformed VPA API version", nil)
+						return unknown(checkVPA, "vpa_unreadable", "Malformed VPA API version")
 					}
 					gvr := gv.WithResource(r.Name)
 					resource = &gvr
@@ -199,26 +213,26 @@ func (k *K8sPatcher) vpaCheck(ctx context.Context, ns, name string) plugin.Prefl
 		}
 	}
 	if resource == nil {
-		return check("vpa", "passed", "API discovery reports no installed VPA resource", nil)
+		return passed(checkVPA, "API discovery reports no installed VPA resource")
 	}
 	if k.dynamic == nil {
-		return check("vpa", "unknown", "VPA API is installed but no dynamic inspection client is available", nil)
+		return unknown(checkVPA, "vpa_unreadable", "VPA API is installed but no dynamic inspection client is available")
 	}
 	list, err := k.dynamic.Resource(*resource).Namespace(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return check("vpa", "unknown", "Cannot list VPA controllers: "+err.Error(), nil)
+		return unavailable(checkVPA, "Cannot list VPA controllers", err)
 	}
 	matching, active := []string{}, []string{}
 	for _, vpa := range list.Items {
 		ref, found, err := unstructured.NestedMap(vpa.Object, "spec", "targetRef")
 		if err != nil || !found {
-			return check("vpa", "unknown", "VPA has an unreadable target reference", nil)
+			return unknown(checkVPA, "vpa_unreadable", "VPA has an unreadable target reference")
 		}
 		kind, _ := ref["kind"].(string)
 		target, _ := ref["name"].(string)
 		version, _ := ref["apiVersion"].(string)
 		if kind == "" || target == "" {
-			return check("vpa", "unknown", "VPA target reference is incomplete", nil)
+			return unknown(checkVPA, "vpa_unreadable", "VPA target reference is incomplete")
 		}
 		if !deploymentTarget(version, kind, target, name) {
 			continue
@@ -226,7 +240,7 @@ func (k *K8sPatcher) vpaCheck(ctx context.Context, ns, name string) plugin.Prefl
 		matching = append(matching, vpa.GetName())
 		mode, found, err := unstructured.NestedString(vpa.Object, "spec", "updatePolicy", "updateMode")
 		if err != nil {
-			return check("vpa", "unknown", "VPA update mode is unreadable", nil)
+			return unknown(checkVPA, "vpa_unreadable", "VPA update mode is unreadable")
 		}
 		if !found {
 			mode = "Auto"
@@ -236,11 +250,15 @@ func (k *K8sPatcher) vpaCheck(ctx context.Context, ns, name string) plugin.Prefl
 		case "Auto", "Initial", "Recreate", "InPlaceOrRecreate", "InPlace":
 			active = append(active, vpa.GetName()+" ("+mode+")")
 		default:
-			return check("vpa", "unknown", "Unsupported VPA update mode: "+mode, nil)
+			return unknown(checkVPA, "vpa_unreadable", "Unsupported VPA update mode: "+mode)
 		}
 	}
 	if len(active) > 0 {
-		return check("vpa", "blocked", "VPA may override requests during rollout: "+strings.Join(active, ", "), map[string]any{"controllers": matching})
+		result := blocked(checkVPA, "vpa_conflict", "VPA may override requests during rollout: "+strings.Join(active, ", "), "Set the VPA updateMode to Off, or let the VPA manage this workload")
+		result.Details = map[string]any{"controllers": matching}
+		return result
 	}
-	return check("vpa", "passed", "No actively managing VPA targets this Deployment", map[string]any{"controllers": matching})
+	result := passed(checkVPA, "No actively managing VPA targets this Deployment")
+	result.Details = map[string]any{"controllers": matching}
+	return result
 }

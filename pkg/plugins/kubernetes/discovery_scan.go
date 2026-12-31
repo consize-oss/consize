@@ -112,7 +112,7 @@ func (p *Plugin) DiscoverSnapshot(ctx context.Context) (batch plugin.DiscoverySn
 	defer cancel()
 	items, err := collectDeployments(ctx, lister, p.discovery, &scan)
 	if err != nil {
-		return batch, err
+		return batch, attributeToContext(ctx, err)
 	}
 	batch.Observations = make([]plugin.ProviderObservation, 0, len(items))
 	observedAt := time.Now().UTC()
@@ -225,4 +225,21 @@ func (p *Plugin) DiscoveryScope() map[string]string {
 		namespaces = "*"
 	}
 	return map[string]string{"cluster_id": p.clusterID, "location": p.location, "namespaces": namespaces, "label_selector": p.discovery.selector.String()}
+}
+
+// attributeToContext reports an expired scan deadline as a timeout. A deadline
+// that fires mid-handshake can surface as a transport error that wraps neither
+// context.DeadlineExceeded nor a timeout net.Error; without this the caller
+// would see a generic provider failure. Specific classifications (for example
+// unauthorized or tls) are left alone.
+func attributeToContext(ctx context.Context, err error) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return err
+	}
+	switch safeScanError(err).Code {
+	case "provider_failure", "network":
+		return ctxErr
+	}
+	return err
 }

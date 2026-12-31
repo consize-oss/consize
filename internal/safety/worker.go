@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
 )
@@ -25,16 +25,7 @@ func randomWorkerID() string {
 	return "worker-" + hex.EncodeToString(id[:])
 }
 
-func digestPlan(plan plugin.ActionPlan) string {
-	plan.Execution = nil
-	plan.Preflight = nil // live checks are refreshed; the approved mutation must remain unchanged
-	data, err := json.Marshal(plan)
-	if err != nil {
-		return ""
-	}
-	digest := sha256.Sum256(data)
-	return hex.EncodeToString(digest[:])
-}
+func digestPlan(plan plugin.ActionPlan) string { return preflight.PlanDigest(plan) }
 
 func (c *Controller) runClaimed(parent context.Context, job store.Job) error {
 	identity := plugin.InvocationFrom(parent)
