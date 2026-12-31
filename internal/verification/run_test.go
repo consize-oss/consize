@@ -225,3 +225,36 @@ func TestRunDoesNotUseFinancialLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestRunSlotsNumberQueryStepIntervals(t *testing.T) {
+	_, plan := newPlan(t, runRules(2, 1, false))
+	run, err := NewRun(plan, 1, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.QueryStep != time.Minute {
+		t.Fatalf("a run must carry its step so a slot never depends on a later rule change: %s", run.QueryStep)
+	}
+	for at, want := range map[time.Duration]int64{0: 0, 59 * time.Second: 0, time.Minute: 1, 3*time.Minute + 20*time.Second: 3, 19 * time.Minute: 19} {
+		if got, ok := run.Slot(t0.Add(at)); !ok || got != want {
+			t.Errorf("%s: slot %d ok=%v, want %d", at, got, ok, want)
+		}
+	}
+	if _, ok := run.Slot(t0.Add(-time.Second)); ok {
+		t.Fatal("a time before the run has no slot")
+	}
+	if _, ok := (Run{}).Slot(t0); ok {
+		t.Fatal("a run without a step has no slots")
+	}
+}
+
+func TestCollectionStatuses(t *testing.T) {
+	for _, s := range []string{CollectionValid, CollectionPluginUnavailable, CollectionQueryFailed, CollectionMissingSeries, CollectionPartial, CollectionStale} {
+		if !ValidCollectionStatus(s) {
+			t.Errorf("%s", s)
+		}
+	}
+	if ValidCollectionStatus("") || ValidCollectionStatus("ok") {
+		t.Fatal("unknown statuses must be invalid")
+	}
+}

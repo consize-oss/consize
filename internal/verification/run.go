@@ -28,6 +28,7 @@ type Run struct {
 	State         RunState           `json:"state"`
 	Outcome       Outcome            `json:"outcome"`
 	StartedAt     time.Time          `json:"started_at"`
+	QueryStep     time.Duration      `json:"query_step"`
 	WarmUpEnds    time.Time          `json:"warm_up_ends"`
 	MinWindowEnds time.Time          `json:"min_window_ends"`
 	Deadline      time.Time          `json:"deadline"`
@@ -64,6 +65,7 @@ func NewRun(plan Plan, attempt int, start time.Time) (Run, error) {
 		State:         RunPending,
 		Outcome:       OutcomePending,
 		StartedAt:     start,
+		QueryStep:     sc.QueryStep,
 		WarmUpEnds:    start.Add(sc.WarmUp),
 		MinWindowEnds: start.Add(sc.WarmUp + sc.MinWindow),
 		Deadline:      start.Add(sc.MaxDeadline),
