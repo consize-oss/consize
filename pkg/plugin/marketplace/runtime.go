@@ -129,14 +129,13 @@ func load(cfg ExternalConfig, candidate bool) (*remote, error) {
 	}
 	p := &remote{keyPath: cfg.PublicKeyPath, previousKeyPaths: cfg.PreviousPublicKeyPaths, candidate: candidate, retained: retired, root: root, directory: directory, key: key, manifest: r.Manifest, config: cfg.Config, digest: r.SHA256}
 	if !candidate {
-		s, err := p.state()
-		if err != nil {
-			return nil, err
-		}
 		// Register from the signed manifest without running a blocked plugin, so
 		// one disabled plugin does not stop the whole process from starting.
-		if s.Disabled && s.BlockAll {
+		switch err := p.AllCallsBlocked(); {
+		case errors.Is(err, ErrDisabled), errors.Is(err, ErrRevoked):
 			return p, nil
+		case err != nil:
+			return nil, err
 		}
 	}
 	if err = p.negotiate(context.Background()); err != nil {
@@ -189,6 +188,13 @@ func (p *remote) NewChangesBlocked() error {
 	if s.Disabled {
 		return ErrDisabled
 	}
+	revoked, err := revocations(p.root, p.manifest.ID)
+	if err != nil {
+		return err
+	}
+	if v, ok := revoked[p.digest]; ok {
+		return revocationError(v)
+	}
 	return nil
 }
 
@@ -200,6 +206,13 @@ func (p *remote) AllCallsBlocked() error {
 	}
 	if s.Disabled && s.BlockAll {
 		return ErrDisabled
+	}
+	revoked, err := revocations(p.root, p.manifest.ID)
+	if err != nil {
+		return err
+	}
+	if v, ok := revoked[p.digest]; ok && v.BlockAll {
+		return revocationError(v)
 	}
 	return nil
 }
@@ -378,8 +391,10 @@ func (p *remote) Health(ctx context.Context) plugin.Health {
 	if err := p.call(ctx, Request{Method: "health"}, &h); err != nil {
 		return plugin.Health{Status: "unhealthy", Message: err.Error(), CheckedAt: time.Now().UTC()}
 	}
-	if !p.candidate && h.Status == "healthy" && p.NewChangesBlocked() != nil {
-		h.Status, h.Message = "degraded", "disabled for new changes"
+	if !p.candidate && h.Status == "healthy" {
+		if err := p.NewChangesBlocked(); err != nil {
+			h.Status, h.Message = "degraded", "blocked for new changes: "+err.Error()
+		}
 	}
 	return h
 }

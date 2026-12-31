@@ -955,6 +955,24 @@ components:
         runtime: {$ref: '#/components/schemas/PluginInstanceStatus'}
         manifest: {$ref: '#/components/schemas/Manifest'}
         health: {$ref: '#/components/schemas/PluginHealth'}
+        distribution: {$ref: '#/components/schemas/PluginDistribution'}
+    PluginDistribution:
+      type: object
+      description: Trust and lifecycle state of a plugin installed from a signed package.
+      required: [state, running_version, artifact_digest, signer_sha256, source_url, permissions]
+      properties:
+        state: {type: string, enum: [enabled, disabled, revoked, verification_failed]}
+        reason: {type: string}
+        running_version: {type: string}
+        artifact_digest: {type: string}
+        signer_sha256: {type: string}
+        source_url: {type: string}
+        all_calls_blocked: {type: boolean, description: "Inspection and rollback are stopped too."}
+        active_version: {type: string, description: "Differs from running_version until the process restarts."}
+        previous_version: {type: string}
+        permissions: {type: array, items: {type: string}}
+        available_updates: {type: array, items: {type: string}}
+        updates_checked_at: {type: string, format: date-time}
     PluginHealth:
       type: object
       required: [status, message, checked_at]

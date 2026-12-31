@@ -117,7 +117,7 @@ func NewWithClient(client Client, cfg Config) *Plugin {
 func (p *Plugin) ID() string { return ID }
 
 func (p *Plugin) Manifest() plugin.Manifest {
-	return plugin.WithBuiltinRuntime(plugin.Manifest{
+	m := plugin.WithBuiltinRuntime(plugin.Manifest{
 		ID:                     ID,
 		DisplayName:            "Prometheus Metrics",
 		Version:                "0.3.0-alpha",
@@ -126,6 +126,8 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		SupportedResourceTypes: []string{resource.TypeKubernetesDeployment},
 		Capabilities:           []string{plugin.CapabilityMetricsRead},
 	}, "kubernetes")
+	m.Runtime.Permissions = &plugin.Permissions{Network: []string{"configured Prometheus base_url"}, Credentials: []string{"configured Prometheus transport credential"}, Operations: []string{"query Prometheus"}}
+	return m
 }
 
 func (p *Plugin) Health(ctx context.Context) plugin.Health {

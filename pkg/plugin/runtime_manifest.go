@@ -25,6 +25,34 @@ type RuntimeManifest struct {
 	Distribution         string                 `json:"distribution"`
 	Integrity            string                 `json:"integrity"`
 	Capabilities         []CapabilityDescriptor `json:"capabilities"`
+	Permissions          *Permissions           `json:"permissions,omitempty"`
+}
+
+// Permissions is what a package says it needs beyond its capabilities. An
+// operator reviews it; the runtime does not enforce it as a sandbox.
+type Permissions struct {
+	Network     []string `json:"network,omitempty"`
+	Filesystem  []string `json:"filesystem,omitempty"`
+	Credentials []string `json:"credentials,omitempty"`
+	Operations  []string `json:"operations,omitempty"`
+}
+
+// Validate bounds the declaration so a review stays readable.
+func (p *Permissions) Validate() error {
+	if p == nil {
+		return nil
+	}
+	for _, values := range [][]string{p.Network, p.Filesystem, p.Credentials, p.Operations} {
+		if len(values) > 32 {
+			return errors.New("permission declaration exceeds limit")
+		}
+		for _, v := range values {
+			if v == "" || len(v) > 200 || strings.IndexFunc(v, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+				return errors.New("permissions must be short printable ASCII")
+			}
+		}
+	}
+	return nil
 }
 
 type CapabilityDescriptor struct {
@@ -118,6 +146,9 @@ func ValidateRuntimeManifest(m Manifest) error {
 	}
 	if !runtimeID.MatchString(r.Provider) || !runtimeID.MatchString(r.ConfigurationVersion) {
 		return errors.New("manifest provider and configuration version are required")
+	}
+	if err := r.Permissions.Validate(); err != nil {
+		return err
 	}
 	switch r.Distribution {
 	case "builtin":
