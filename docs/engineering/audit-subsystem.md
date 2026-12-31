@@ -54,7 +54,7 @@ Use these naming patterns consistently:
 | Discovery | `discovery.requested`, `resource.observed`, `resource.reconciled` | `discovery.completed` or `discovery.failed` |
 | Plugin | `plugin.install_requested`, `plugin.permissions_evaluated`, `plugin.health_observed` | `plugin.installed`, `plugin.revoked`, or `plugin.failed` |
 | Evidence | `evidence.collection_requested`, `evidence.received`, `evidence.rejected` | `evidence.ready` or `evidence.failed` |
-| Recommendation | `recommendation.requested`, `recommendation.generated`, `recommendation.superseded` | `recommendation.ready`, `recommendation.expired`, or `recommendation.failed` |
+| Recommendation | `recommendation.planned`, `recommendation.executing`, `recommendation.blocked` | `recommendation.generated`, `recommendation.accepted`, `recommendation.rejected`, `recommendation.expired`, `recommendation.superseded`, `recommendation.verified`, `recommendation.failed`, `recommendation.rolled_back`, or `recommendation.manual_intervention` |
 | Policy and authorization | `policy.evaluated`, `preflight.completed`, `authorization.requested` | `authorization.allowed` or `authorization.denied` |
 | Action and worker | `action.requested`, `action.planned`, `worker.claimed`, `provider.change_requested`, `provider.change_observed` | `action.succeeded`, `action.failed`, or `action.manual_intervention` |
 | Verification and rollback | `verification.started`, `verification.observed`, `rollback.requested`, `provider.rollback_observed` | `verification.passed`, `verification.failed`, `rollback.succeeded`, or `rollback.failed` |

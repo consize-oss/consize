@@ -59,6 +59,15 @@ type SavingsEstimate struct {
 	Currency       string                `json:"currency,omitempty"`
 	Source         string                `json:"source,omitempty"`
 	CalculatedAt   time.Time             `json:"calculated_at,omitempty"`
+	// Status is "estimated" or "unavailable". An unavailable amount is unknown,
+	// never zero; AmountMonthlyMicros is then absent.
+	Status string `json:"status,omitempty"`
+	// AmountMonthlyMicros is the exact amount in millionths of Currency.
+	AmountMonthlyMicros *int64     `json:"amount_monthly_micros,omitempty"`
+	RateEffectiveAt     *time.Time `json:"rate_effective_at,omitempty"`
+	Assumptions         []string   `json:"assumptions,omitempty"`
+	Coverage            string     `json:"coverage,omitempty"`
+	UnavailableReason   string     `json:"unavailable_reason,omitempty"`
 }
 
 type PlanResult struct {

@@ -128,8 +128,13 @@ func TestReviewCannotExecuteAndSubmissionIsDurableAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(auditPage.Events) != 3 {
+	if len(auditPage.Events) != 4 {
 		t.Fatalf("plan audit chain has %d events: %#v", len(auditPage.Events), auditPage.Events)
+	}
+	lifecycle := auditPage.Events[2]
+	if lifecycle.Type != "recommendation.planned" || lifecycle.Actor.Type != "user" || lifecycle.Actor.ID != "local-operator" ||
+		lifecycle.Details["previous_status"] != "pending" || lifecycle.Details["status"] != "planned" {
+		t.Fatalf("plan did not record who moved the recommendation: %#v", lifecycle)
 	}
 	if auditPage.Events[1].CausationID != auditPage.Events[0].ID {
 		t.Fatalf("planned event does not link to request: %#v", auditPage.Events)

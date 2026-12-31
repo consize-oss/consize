@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -294,19 +295,33 @@ func (p *managedCost) Estimate(ctx context.Context, res resource.Resource, propo
 	if err != nil {
 		return CostEstimate{}, err
 	}
-	return run(ctx, p.e, modeInvoke, func(ctx context.Context) (CostEstimate, error) {
+	// An unpriceable proposal is an answer, not a provider fault: it must keep
+	// its meaning and must not degrade the plugin.
+	type answer struct {
+		estimate    CostEstimate
+		unavailable bool
+	}
+	out, err := run(ctx, p.e, modeInvoke, func(ctx context.Context) (answer, error) {
 		v, err := p.raw.Estimate(ctx, res, proposed)
+		if errors.Is(err, ErrEstimateUnavailable) {
+			return answer{unavailable: true}, nil
+		}
 		if err != nil {
-			return v, err
+			return answer{}, err
 		}
 		if v.PluginID != p.e.manifest.ID || v.ResourceID != res.ID {
-			return CostEstimate{}, invalidOutput()
+			return answer{}, invalidOutput()
 		}
 		v.PluginID = p.ID()
 		identity := p.e.status.Identity
 		v.Runtime = &identity
-		return freezeOutput(v)
+		v, err = freezeOutput(v)
+		return answer{estimate: v}, err
 	})
+	if err == nil && out.unavailable {
+		return CostEstimate{}, ErrEstimateUnavailable
+	}
+	return out.estimate, err
 }
 
 type managedDiscovery struct {

@@ -32,6 +32,8 @@ type Recommendation struct {
 	CostEstimate            *plugin.CostEstimate `json:"cost_estimate,omitempty"`
 	Confidence              string               `json:"confidence"`
 	Risk                    string               `json:"risk"`
+	RiskAssessment          *RiskAssessment      `json:"risk_assessment,omitempty"`
+	Impact                  *TechnicalImpact     `json:"technical_impact,omitempty"`
 	Evidence                []string             `json:"evidence"`
 	EvidenceRefs            []string             `json:"evidence_refs"`
 	PolicyID                string               `json:"policy_id"`
@@ -70,6 +72,9 @@ type Store interface {
 	ListRecommendations(ctx context.Context) ([]Recommendation, error)
 	TransitionRecommendation(ctx context.Context, id int64, status RecommendationStatus, reason string) error
 	SupersedeRecommendation(ctx context.Context, id, replacementID int64, reason string) error
+	// ExpireStaleRecommendations expires pending and planned proposals that are
+	// past their age limit or no longer match their resource.
+	ExpireStaleRecommendations(ctx context.Context, maxAge time.Duration) (int, error)
 	CreateAction(ctx context.Context, action Action) (Action, error)
 	GetAction(ctx context.Context, id int64) (Action, error)
 	ListActions(ctx context.Context) ([]Action, error)

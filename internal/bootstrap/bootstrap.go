@@ -119,6 +119,23 @@ type RecommenderConfig struct {
 	HeadroomRatio     float64                   `json:"headroom_ratio"`
 	MinReductionRatio float64                   `json:"min_reduction_ratio"`
 	MaxReductionRatio float64                   `json:"max_reduction_ratio"`
+	// RecommendationTTL bounds how long a proposal stays actionable.
+	RecommendationTTL string `json:"recommendation_ttl,omitempty"`
+}
+
+// DefaultRecommendationTTL applies when recommendation_ttl is not set.
+const DefaultRecommendationTTL = 24 * time.Hour
+
+// TTL returns the validated proposal lifetime, between one minute and 30 days.
+func (c RecommenderConfig) TTL() (time.Duration, error) {
+	if c.RecommendationTTL == "" {
+		return DefaultRecommendationTTL, nil
+	}
+	value, err := time.ParseDuration(c.RecommendationTTL)
+	if err != nil || value < time.Minute || value > 30*24*time.Hour {
+		return 0, fmt.Errorf("recommender.recommendation_ttl must be a duration between 1m and 720h")
+	}
+	return value, nil
 }
 
 type VerificationConfig struct {

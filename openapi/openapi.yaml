@@ -313,6 +313,38 @@ paths:
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations:
+    get:
+      tags: [Product]
+      operationId: listRecommendations
+      summary: List recommendations in priority order
+      description: >-
+        Requires viewer authorization. Orders by actionability (actionable, in_progress, blocked, closed), then score,
+        then priced amount in the configured currency, newest first. Actionability and policy are computed for the caller
+        at read time and are not stored. Signed cursors expire after five minutes and are bound to the filters and this
+        server instance. A change to the ordering between pages returns 409; restart without a cursor.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string, maxLength: 2048}, description: "Opaque signed continuation; repeat the original filters."}
+        - {name: status, in: query, schema: {$ref: '#/components/schemas/RecommendationStatus'}}
+        - {name: resource_id, in: query, schema: {type: string, maxLength: 2048}}
+        - {name: environment, in: query, schema: {type: string, enum: [production, staging, development, unknown]}}
+        - {name: confidence, in: query, schema: {type: string, enum: [high, medium, low]}}
+        - {name: risk, in: query, schema: {type: string, enum: [low, medium, high]}}
+        - {name: type, in: query, schema: {type: string, maxLength: 2048}, description: "Exact recommendation_type."}
+      responses:
+        '200':
+          description: One page of ranked recommendations.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationPage'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations/generate:
     post:
       tags: [Product]
@@ -903,6 +935,8 @@ components:
         evidence_snapshot: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/EvidenceRecord'}}
         policy_id: {type: string}
         status: {type: string, description: "Recommendation lifecycle state: pending, planned, approved, executing, verified, rejected, expired, superseded, failed, rolled_back, or manual_intervention."}
+        risk_assessment: {$ref: '#/components/schemas/RiskAssessment'}
+        technical_impact: {$ref: '#/components/schemas/TechnicalImpact'}
         expires_at: {type: string, format: date-time}
         superseded_by: {type: integer, format: int64}
         status_reason: {type: string}
@@ -917,6 +951,89 @@ components:
         currency: {type: string}
         source: {type: string}
         calculated_at: {type: string, format: date-time}
+        status: {type: string, enum: [estimated, unavailable], description: "An unavailable amount is unknown, not zero."}
+        amount_monthly_micros: {type: integer, format: int64, description: "Exact monthly amount in millionths of currency. Absent when unavailable."}
+        rate_effective_at: {type: string, format: date-time}
+        assumptions: {type: array, items: {type: string}}
+        coverage: {type: string}
+        unavailable_reason: {type: string}
+    TechnicalImpact:
+      type: object
+      required: [resource, unit, current_request, proposed_request, reduction_per_replica, reduction_ratio]
+      properties:
+        resource: {type: string, enum: [cpu, memory]}
+        unit: {type: string, enum: [millicores, bytes]}
+        container: {type: string}
+        current_request: {type: integer, format: int64}
+        proposed_request: {type: integer, format: int64}
+        reduction_per_replica: {type: integer, format: int64}
+        reduction_ratio: {type: number}
+        replicas: {type: integer, format: int64}
+        total_reduction: {type: integer, format: int64}
+    RiskAssessment:
+      type: object
+      required: [version, level, factors]
+      properties:
+        version: {type: string}
+        level: {type: string, enum: [low, medium, high]}
+        factors:
+          type: array
+          items:
+            type: object
+            required: [code, level, detail]
+            properties:
+              code: {type: string}
+              level: {type: string, enum: [low, medium, high]}
+              detail: {type: string}
+        not_assessed: {type: array, items: {type: string}}
+    RecommendationStatus:
+      type: string
+      enum: [pending, planned, approved, executing, verified, rejected, expired, superseded, failed, rolled_back, manual_intervention]
+    RankedRecommendation:
+      type: object
+      required: [recommendation, actionability, ranking]
+      properties:
+        recommendation: {$ref: '#/components/schemas/Recommendation'}
+        actionability:
+          type: object
+          required: [state, reasons]
+          properties:
+            state: {type: string, enum: [actionable, in_progress, blocked, closed]}
+            reasons: {type: array, items: {type: string}}
+        policy:
+          type: object
+          required: [policy_id, decision, reasons]
+          properties:
+            policy_id: {type: string}
+            decision: {type: string}
+            reasons: {type: array, items: {type: string}}
+        ranking:
+          type: object
+          required: [position, score, components]
+          properties:
+            position: {type: integer, minimum: 1}
+            score: {type: integer, minimum: 0, maximum: 100}
+            components:
+              type: object
+              required: [confidence, risk, reduction, readiness, freshness]
+              properties:
+                confidence: {type: integer}
+                risk: {type: integer}
+                reduction: {type: integer}
+                readiness: {type: integer}
+                freshness: {type: integer}
+            priced_amount_micros: {type: integer, format: int64}
+    RecommendationPage:
+      type: object
+      required: [recommendations, filtered_total, ranking_version, ranked_at, next_cursor, has_more]
+      properties:
+        recommendations: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/RankedRecommendation'}}
+        filtered_total: {type: integer, minimum: 0}
+        ranking_version: {type: string}
+        currency: {type: string}
+        ranked_at: {type: string, format: date-time}
+        next_cursor: {type: string}
+        has_more: {type: boolean}
     CostEstimate:
       type: object
       required: [plugin_id, resource_id, classification, currency, current_monthly, proposed_monthly, savings_monthly, pricing_source, effective_at, collected_at]

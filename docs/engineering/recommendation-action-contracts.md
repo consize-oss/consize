@@ -54,7 +54,7 @@ pending -> planned -> approved -> executing -> verified
 
 Terminal recommendation states are `verified`, `rejected`, `expired`, `superseded`, `failed`, `rolled_back`, and `manual_intervention`. A superseded record points to its replacement. Expired and superseded recommendations cannot create new actions.
 
-Resource or evidence changes do not mutate the proposal. The analysis path creates a replacement recommendation and explicitly supersedes the earlier one after both records exist. This preserves auditability and prevents an approval for one proposal from silently authorizing a different proposal.
+Resource or evidence changes do not mutate the proposal. The store creates the replacement and supersedes the earlier record in one transaction. See [Recommendation lifecycle, risk and priority](../reference/recommendation-lifecycle.md) for expiry, duplicates and ordering. This preserves auditability and prevents an approval for one proposal from silently authorizing a different proposal.
 
 ## Action Lifecycle
 
@@ -121,8 +121,9 @@ Recommendations:
 
 - `pending` → `planned`, `approved`, `rejected`, `expired`, `superseded`.
 - `planned` → `approved`, `rejected`, `expired`, `superseded`.
-- `approved` → `executing`, `rejected`, `expired`, `superseded`.
+- `approved` → `executing`, `rejected`, `expired`, `superseded`, `manual_intervention`.
 - `executing` → `verified`, `failed`, `rolled_back`, `manual_intervention`.
+- `manual_intervention` → `executing` (authorized recovery).
 
 Actions:
 

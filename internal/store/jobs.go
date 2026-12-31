@@ -140,12 +140,7 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	if action, ok := m.actionRecords[job.ActionID]; ok && action.CorrelationID != "" {
 		correlationID = action.CorrelationID
 	}
-	previousID := ""
-	for id, candidate := range m.auditEvents {
-		if candidate.CorrelationID == correlationID && (previousID == "" || candidate.RecordedAt.After(m.auditEvents[previousID].RecordedAt) || (candidate.RecordedAt.Equal(m.auditEvents[previousID].RecordedAt) && id > previousID)) {
-			previousID = id
-		}
-	}
+	previousID := latestActionEvent(m.auditEvents, correlationID)
 	auditEvent := canonicalActionAudit(event, correlationID, previousID)
 	m.auditEvents[auditEvent.ID] = clone(auditEvent)
 	m.auditIdempotencyIndex[auditEvent.IdempotencyKey] = auditEvent.ID
@@ -155,6 +150,7 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	if job.State == "cancelled" && rec.Status == RecommendationExecuting {
 		nextRecommendation = RecommendationFailed
 	}
+	previous := rec.Status
 	if nextRecommendation != "" && ValidRecommendationTransition(rec.Status, nextRecommendation) {
 		rec.Status = nextRecommendation
 		rec.StatusReason = message
@@ -162,6 +158,9 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	rec.PolicyID = job.Policy.PolicyID
 	rec.UpdatedAt = m.now().UTC()
 	m.recs[job.RecommendationID] = rec
+	if rec.Status != previous {
+		m.recordRecommendationLocked(jobRecommendationAudit(rec, previous, job, correlationID, auditEvent.ID, rec.UpdatedAt))
+	}
 	if action, ok := m.actionRecords[job.ActionID]; ok {
 		if next := actionStatusForJob(job.State); next != "" && ValidActionTransition(action.Status, next) {
 			action.Status = next

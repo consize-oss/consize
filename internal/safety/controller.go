@@ -151,7 +151,7 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if !ok {
 		return store.Job{}, errors.New("action plugin must implement inspection, readiness and rollback")
 	}
-	decision := c.policies.EvaluateRequest(ctx, policyRequest(rec, res, action.Manifest(), actor))
+	decision := c.policies.EvaluateRequest(ctx, PolicyRequest(rec, res, action.Manifest(), actor))
 	if decision.Decision == policy.DecisionBlocked || decision.Decision == policy.DecisionRecommendOnly {
 		return store.Job{}, fmt.Errorf("policy blocked execution: %s", strings.Join(decision.Reasons, "; "))
 	}

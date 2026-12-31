@@ -256,6 +256,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recommendations in priority order
+         * @description Requires viewer authorization. Orders by actionability (actionable, in_progress, blocked, closed), then score, then priced amount in the configured currency, newest first. Actionability and policy are computed for the caller at read time and are not stored. Signed cursors expire after five minutes and are bound to the filters and this server instance. A change to the ordering between pages returns 409; restart without a cursor.
+         */
+        get: operations["listRecommendations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recommendations/generate": {
         parameters: {
             query?: never;
@@ -790,6 +810,8 @@ export interface components {
             policy_id: string;
             /** @description Recommendation lifecycle state: pending, planned, approved, executing, verified, rejected, expired, superseded, failed, rolled_back, or manual_intervention. */
             status: string;
+            risk_assessment?: components["schemas"]["RiskAssessment"];
+            technical_impact?: components["schemas"]["TechnicalImpact"];
             /** Format: date-time */
             expires_at?: string;
             /** Format: int64 */
@@ -808,6 +830,89 @@ export interface components {
             source?: string;
             /** Format: date-time */
             calculated_at?: string;
+            /**
+             * @description An unavailable amount is unknown, not zero.
+             * @enum {string}
+             */
+            status?: "estimated" | "unavailable";
+            /**
+             * Format: int64
+             * @description Exact monthly amount in millionths of currency. Absent when unavailable.
+             */
+            amount_monthly_micros?: number;
+            /** Format: date-time */
+            rate_effective_at?: string;
+            assumptions?: string[];
+            coverage?: string;
+            unavailable_reason?: string;
+        };
+        TechnicalImpact: {
+            /** @enum {string} */
+            resource: "cpu" | "memory";
+            /** @enum {string} */
+            unit: "millicores" | "bytes";
+            container?: string;
+            /** Format: int64 */
+            current_request: number;
+            /** Format: int64 */
+            proposed_request: number;
+            /** Format: int64 */
+            reduction_per_replica: number;
+            reduction_ratio: number;
+            /** Format: int64 */
+            replicas?: number;
+            /** Format: int64 */
+            total_reduction?: number;
+        };
+        RiskAssessment: {
+            version: string;
+            /** @enum {string} */
+            level: "low" | "medium" | "high";
+            factors: {
+                code: string;
+                /** @enum {string} */
+                level: "low" | "medium" | "high";
+                detail: string;
+            }[];
+            not_assessed?: string[];
+        };
+        /** @enum {string} */
+        RecommendationStatus: "pending" | "planned" | "approved" | "executing" | "verified" | "rejected" | "expired" | "superseded" | "failed" | "rolled_back" | "manual_intervention";
+        RankedRecommendation: {
+            recommendation: components["schemas"]["Recommendation"];
+            actionability: {
+                /** @enum {string} */
+                state: "actionable" | "in_progress" | "blocked" | "closed";
+                reasons: string[];
+            };
+            policy?: {
+                policy_id: string;
+                decision: string;
+                reasons: string[];
+            };
+            ranking: {
+                position: number;
+                score: number;
+                components: {
+                    confidence: number;
+                    risk: number;
+                    reduction: number;
+                    readiness: number;
+                    freshness: number;
+                };
+                /** Format: int64 */
+                priced_amount_micros?: number;
+            };
+        };
+        RecommendationPage: {
+            recommendations: components["schemas"]["RankedRecommendation"][];
+            filtered_total: number;
+            ranking_version: string;
+            currency?: string;
+            /** Format: date-time */
+            ranked_at: string;
+            next_cursor: string;
+            has_more: boolean;
         };
         CostEstimate: {
             runtime?: components["schemas"]["PluginProvenance"];
@@ -1966,6 +2071,46 @@ export interface operations {
             200: components["responses"]["JobsResponse"];
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listRecommendations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Opaque signed continuation; repeat the original filters. */
+                cursor?: string;
+                status?: components["schemas"]["RecommendationStatus"];
+                resource_id?: string;
+                environment?: "production" | "staging" | "development" | "unknown";
+                confidence?: "high" | "medium" | "low";
+                risk?: "low" | "medium" | "high";
+                /** @description Exact recommendation_type. */
+                type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of ranked recommendations. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationPage"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
+            409: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };

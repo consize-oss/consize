@@ -102,6 +102,16 @@ func (e *Engine) Evaluate(ctx context.Context, res resource.Resource, manifest p
 }
 
 func (e *Engine) EvaluateRequest(ctx context.Context, req Request) Decision {
+	d := e.Preview(req)
+	if e.observer != nil {
+		e.observer(ctx, Event{Type: EventEvaluated, Actor: req.Actor, ResourceID: req.Resource.ID, Decision: &d, At: *d.EvaluatedAt})
+	}
+	return d
+}
+
+// Preview returns the decision a request would get without reporting it. Reads
+// use it: nothing is being authorized, so no evaluation is recorded.
+func (e *Engine) Preview(req Request) Decision {
 	s := e.active.Load()
 	d := e.evaluate(s, req)
 	d.EvaluatorVersion = EvaluatorVersion
@@ -113,9 +123,6 @@ func (e *Engine) EvaluateRequest(ctx context.Context, req Request) Decision {
 	}
 	at := now().UTC()
 	d.EvaluatedAt = &at
-	if e.observer != nil {
-		e.observer(ctx, Event{Type: EventEvaluated, Actor: req.Actor, ResourceID: req.Resource.ID, Decision: &d, At: at})
-	}
 	return d
 }
 
