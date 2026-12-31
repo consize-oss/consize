@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/consize-oss/consize/pkg/plugin"
@@ -34,13 +36,28 @@ type Response struct {
 	Result    json.RawMessage         `json:"result,omitempty"`
 	Error     string                  `json:"error,omitempty"`
 }
+
+// ExternalConfig selects either one installed Directory, or the active version
+// of PluginID under Root.
 type ExternalConfig struct {
-	Directory     string          `json:"directory"`
-	PublicKeyPath string          `json:"public_key_path"`
-	Config        json.RawMessage `json:"config"`
+	Directory     string `json:"directory,omitempty"`
+	Root          string `json:"root,omitempty"`
+	PluginID      string `json:"plugin_id,omitempty"`
+	PublicKeyPath string `json:"public_key_path"`
+	// PreviousPublicKeyPaths lists a publisher's earlier keys. They only verify a
+	// release that already made a change, so it can be inspected and rolled back.
+	PreviousPublicKeyPaths []string        `json:"previous_public_key_paths,omitempty"`
+	Config                 json.RawMessage `json:"config"`
 }
 
 type remote struct {
+	candidate         bool
+	retained          bool
+	root              string
+	keyPath           string
+	previousKeyPaths  []string
+	negotiation       sync.Mutex
+	negotiated        bool
 	runtimeMetadata   bool
 	executionEnvelope bool
 	digest            string
@@ -51,15 +68,88 @@ type remote struct {
 }
 
 func Load(cfg ExternalConfig) (*remote, error) {
+	digest := ""
+	if cfg.Root != "" || cfg.PluginID != "" {
+		if cfg.Directory != "" || cfg.Root == "" || cfg.PluginID == "" {
+			return nil, errors.New("external plugin needs either directory, or root with plugin_id")
+		}
+		root, err := filepath.Abs(cfg.Root)
+		if err != nil {
+			return nil, err
+		}
+		state, err := ReadState(root, cfg.PluginID)
+		if err != nil {
+			return nil, err
+		}
+		if state.Active == nil {
+			return nil, errors.New("plugin has no activated version")
+		}
+		// A disabled plugin still loads, even if its active version was removed,
+		// so that changes it already made can be recovered.
+		directory := versionDirectory(root, cfg.PluginID, state.Active.Version)
+		if state.Disabled {
+			directory = locate(root, cfg.PluginID, state.Active.Version)
+		}
+		cfg.Directory, digest = directory, state.Active.SHA256
+	}
+	p, err := load(cfg, false)
+	if err != nil {
+		return nil, err
+	}
+	if digest != "" && (p.digest != digest || p.manifest.ID != cfg.PluginID) {
+		return nil, errors.New("active version does not match its recorded digest")
+	}
+	return p, nil
+}
+
+// load verifies the signed release and handshakes with it. A candidate is being
+// checked for activation and may run while the plugin is disabled.
+func load(cfg ExternalConfig, candidate bool) (*remote, error) {
 	key, err := PublicKey(cfg.PublicKeyPath)
 	if err != nil {
 		return nil, err
 	}
-	r, _, err := Installed(cfg.Directory, key)
+	// Resolve "dir/", "dir/." and links so the state file is looked up beside
+	// the real install directory.
+	directory, err := filepath.Abs(cfg.Directory)
 	if err != nil {
 		return nil, err
 	}
-	p := &remote{directory: cfg.Directory, key: key, manifest: r.Manifest, config: cfg.Config, digest: r.SHA256}
+	if directory, err = filepath.EvalSymlinks(directory); err != nil {
+		return nil, err
+	}
+	root := filepath.Dir(directory)
+	retired := filepath.Base(root) == retiredDirectory
+	if retired {
+		root = filepath.Dir(root)
+	}
+	r, _, err := Installed(directory, key)
+	if err != nil {
+		return nil, err
+	}
+	p := &remote{keyPath: cfg.PublicKeyPath, previousKeyPaths: cfg.PreviousPublicKeyPaths, candidate: candidate, retained: retired, root: root, directory: directory, key: key, manifest: r.Manifest, config: cfg.Config, digest: r.SHA256}
+	if !candidate {
+		// Register from the signed manifest without running a blocked plugin, so
+		// one disabled plugin does not stop the whole process from starting.
+		switch err := p.AllCallsBlocked(); {
+		case errors.Is(err, ErrDisabled), errors.Is(err, ErrRevoked):
+			return p, nil
+		case err != nil:
+			return nil, err
+		}
+	}
+	if err = p.negotiate(context.Background()); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *remote) negotiate(ctx context.Context) error {
+	p.negotiation.Lock()
+	defer p.negotiation.Unlock()
+	if p.negotiated {
+		return nil
+	}
 	var handshake struct {
 		RuntimeMetadata   bool            `json:"runtime_metadata"`
 		ExecutionEnvelope bool            `json:"execution_envelope"`
@@ -68,16 +158,108 @@ func Load(cfg ExternalConfig) (*remote, error) {
 		Recovery          bool            `json:"recovery"`
 		Windowed          bool            `json:"windowed"`
 	}
-	if err = p.call(context.Background(), Request{Method: "handshake"}, &handshake); err != nil {
-		return nil, err
+	if err := p.call(ctx, Request{Method: "handshake"}, &handshake); err != nil {
+		return err
 	}
 	if !reflect.DeepEqual(handshake.Manifest, p.manifest) || (p.manifest.Category == plugin.CategoryAction && (!handshake.Recovery || !handshake.Preflight)) || (p.manifest.Category == plugin.CategoryMetrics && !handshake.Windowed) {
-		return nil, errors.New("plugin handshake does not match signed contract")
+		return errors.New("plugin handshake does not match signed contract")
 	}
 	p.executionEnvelope = handshake.ExecutionEnvelope
 	p.runtimeMetadata = handshake.RuntimeMetadata
-	return p, nil
+	p.negotiated = true
+	return nil
 }
+
+// state returns the zero value for a plugin that has no state file.
+func (p *remote) state() (State, error) {
+	s, err := ReadState(p.root, p.manifest.ID)
+	if errors.Is(err, ErrNoState) {
+		return State{}, nil
+	}
+	return s, err
+}
+
+// NewChangesBlocked reports why this plugin may not start new work.
+func (p *remote) NewChangesBlocked() error {
+	s, err := p.state()
+	if err != nil {
+		return err
+	}
+	if s.Disabled {
+		return ErrDisabled
+	}
+	revoked, err := revocations(p.root, p.manifest.ID)
+	if err != nil {
+		return err
+	}
+	if v, ok := revoked[p.digest]; ok {
+		return revocationError(v)
+	}
+	return nil
+}
+
+// AllCallsBlocked reports why this plugin may not even inspect or roll back.
+func (p *remote) AllCallsBlocked() error {
+	s, err := p.state()
+	if err != nil {
+		return err
+	}
+	if s.Disabled && s.BlockAll {
+		return ErrDisabled
+	}
+	revoked, err := revocations(p.root, p.manifest.ID)
+	if err != nil {
+		return err
+	}
+	if v, ok := revoked[p.digest]; ok && v.BlockAll {
+		return revocationError(v)
+	}
+	return nil
+}
+
+// Retained loads an earlier release, installed or removed, so that a change it
+// made can still be inspected and rolled back.
+func (p *Action) Retained(version, digest string) (plugin.ActionPlugin, error) {
+	if !identifier.MatchString(version) {
+		return nil, errors.New("invalid plugin version")
+	}
+	directory := locate(p.root, p.manifest.ID, version)
+	key, err := p.signingKey(directory, version, digest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", plugin.ErrReleaseUnavailable, err)
+	}
+	// A failure from here on, such as a slow handshake, can be retried.
+	old, err := load(ExternalConfig{Directory: directory, PublicKeyPath: key, Config: p.config}, false)
+	if err != nil {
+		return nil, err
+	}
+	old.retained = true
+	return &Action{old}, nil
+}
+
+// signingKey returns the trusted key that verifies the captured release in
+// directory. The digest limits an earlier key to the exact captured binary.
+func (p *remote) signingKey(directory, version, digest string) (string, error) {
+	var failure error
+	for _, path := range append([]string{p.keyPath}, p.previousKeyPaths...) {
+		key, err := PublicKey(path)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		r, _, err := Installed(directory, key)
+		if err != nil {
+			failure = errors.Join(failure, err)
+			continue
+		}
+		if r.Manifest.ID != p.manifest.ID || r.Manifest.Version != version || r.SHA256 != digest {
+			return "", errors.New("installed release does not match the captured release")
+		}
+		return path, nil
+	}
+	return "", failure
+}
+
 func Register(manager *plugin.Manager, cfg ExternalConfig) error {
 	p, err := Load(cfg)
 	if err != nil {
@@ -119,12 +301,36 @@ func (p *remote) prepareRequest(req Request) Request {
 }
 
 func (p *remote) call(ctx context.Context, req Request, out any) error {
+	retained := p.retained
 	r, path, err := Installed(p.directory, p.key)
+	// A running process may still hold a release that has since been removed.
+	if errors.Is(err, os.ErrNotExist) {
+		r, path, err = Installed(retiredPath(p.directory), p.key)
+		retained = true
+	}
 	if err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(r.Manifest, p.manifest) || r.SHA256 != p.digest {
 		return errors.New("installed release changed; restart with explicit configuration")
+	}
+	if !p.candidate {
+		if err := p.AllCallsBlocked(); err != nil {
+			return err
+		}
+		if req.Method == "plan" || req.Method == "execute" || req.Method == "metrics" {
+			if err := p.NewChangesBlocked(); err != nil {
+				return err
+			}
+			if retained {
+				return ErrRetained
+			}
+		}
+	}
+	if req.Method != "handshake" {
+		if err := p.negotiate(ctx); err != nil {
+			return err
+		}
 	}
 	if p.runtimeMetadata {
 		identity := plugin.InvocationFrom(ctx)
@@ -184,6 +390,11 @@ func (p *remote) Health(ctx context.Context) plugin.Health {
 	var h plugin.Health
 	if err := p.call(ctx, Request{Method: "health"}, &h); err != nil {
 		return plugin.Health{Status: "unhealthy", Message: err.Error(), CheckedAt: time.Now().UTC()}
+	}
+	if !p.candidate && h.Status == "healthy" {
+		if err := p.NewChangesBlocked(); err != nil {
+			h.Status, h.Message = "degraded", "blocked for new changes: "+err.Error()
+		}
 	}
 	return h
 }

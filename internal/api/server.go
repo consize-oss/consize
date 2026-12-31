@@ -75,6 +75,8 @@ type PluginStatus struct {
 	Runtime  *plugin.InstanceStatus `json:"runtime,omitempty"`
 	Manifest plugin.Manifest        `json:"manifest"`
 	Health   plugin.Health          `json:"health"`
+	// Distribution is set only for plugins installed from a signed package.
+	Distribution *plugin.Distribution `json:"distribution,omitempty"`
 }
 
 type PolicySummary struct {
@@ -639,7 +641,7 @@ func (s *Server) pluginStatuses(ctx context.Context) ([]PluginStatus, error) {
 				break
 			}
 		}
-		out = append(out, PluginStatus{Manifest: manifest, Health: health, Runtime: runtime})
+		out = append(out, PluginStatus{Manifest: manifest, Health: health, Runtime: runtime, Distribution: s.plugins.Distribution(manifest.ID)})
 	}
 	return out, nil
 }

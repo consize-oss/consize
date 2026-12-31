@@ -102,7 +102,7 @@ func NewWithPatcherAndConfig(patcher Patcher, cfg Config) (*Plugin, error) {
 func (p *Plugin) ID() string { return ID }
 
 func (p *Plugin) Manifest() plugin.Manifest {
-	return plugin.WithBuiltinRuntime(plugin.Manifest{
+	m := plugin.WithBuiltinRuntime(plugin.Manifest{
 		ID:                      ID,
 		DisplayName:             "Kubernetes Action",
 		Version:                 "0.3.0-alpha",
@@ -113,6 +113,8 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		CanMutateInfrastructure: true,
 		RequiresApproval:        true,
 	}, "kubernetes")
+	m.Runtime.Permissions = &plugin.Permissions{Network: []string{"Kubernetes API"}, Filesystem: []string{"configured kubeconfig"}, Credentials: []string{"kubeconfig or service account"}, Operations: []string{"read deployments", "patch deployment resources"}}
+	return m
 }
 
 func (p *Plugin) Health(ctx context.Context) plugin.Health {
