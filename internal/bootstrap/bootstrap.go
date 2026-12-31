@@ -128,6 +128,18 @@ type VerificationConfig struct {
 	MaxRestartIncrease        float64             `json:"max_restart_increase"`
 	MaxMemoryP95IncreaseRatio float64             `json:"max_memory_p95_increase_ratio"`
 	MaxCPUP95IncreaseRatio    float64             `json:"max_cpu_p95_increase_ratio"`
+
+	// Optional rule settings. Omitted values use conservative defaults; see
+	// docs/reference/verification.md.
+	MaxMemoryP95IncreaseBytes *float64 `json:"max_memory_p95_increase_bytes,omitempty"`
+	MaxCPUP95IncreaseCores    *float64 `json:"max_cpu_p95_increase_cores,omitempty"`
+	MinAvailableRatio         *float64 `json:"min_available_ratio,omitempty"`
+	WarmUp                    string   `json:"warm_up,omitempty"`
+	QueryStep                 string   `json:"query_step,omitempty"`
+	ConsecutivePass           int      `json:"consecutive_pass,omitempty"`
+	ConsecutiveFail           int      `json:"consecutive_fail,omitempty"`
+	WarningPolicy             string   `json:"warning_policy,omitempty"` // complete or review
+	AdvisoryChecks            []string `json:"advisory_checks,omitempty"`
 }
 
 // VerificationCheck binds a plugin signal to an explicit safety threshold.

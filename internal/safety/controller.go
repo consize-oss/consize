@@ -51,7 +51,7 @@ func New(st store.JobStore, plugins *plugin.Manager, policies *policy.Engine, cf
 }
 
 func durations(cfg bootstrap.VerificationConfig) (time.Duration, time.Duration, time.Duration, error) {
-	if err := verification.ValidateChecks(cfg); err != nil {
+	if err := verification.ValidateConfig(cfg); err != nil {
 		return 0, 0, 0, err
 	}
 	wait, err := time.ParseDuration(cfg.Wait)
@@ -201,6 +201,22 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if len(idempotencyKey) > 0 {
 		key = idempotencyKey[0]
 	}
+	rules, err := verification.RuleSetFromConfig(c.cfg)
+	if err != nil {
+		return store.Job{}, err
+	}
+	// The worker gates on provider readiness (Ready) throughout the window, so
+	// the availability rule needs no separate workload observation here.
+	rules.Availability.Enabled = false
+	version, _ := res.Metadata["resource_version"].(string)
+	qualified, rejections := verification.New(c.cfg).QualifyBaseline(verification.BaselineInput{
+		Snapshot: baseline, ResourceID: res.ID, PluginID: baseline.PluginID,
+		ResourceVersion: version, CurrentResourceVersion: version,
+		Replicas: replicaCount(res.Metadata["replicas"]), Now: c.now(),
+	}, rules)
+	if len(rejections) > 0 {
+		return store.Job{}, fmt.Errorf("baseline rejected for verification: %s: %s", rejections[0].Code, rejections[0].Message)
+	}
 	if key == "" {
 		key = fmt.Sprintf("execute-recommendation-%d", id)
 	}
@@ -231,7 +247,17 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 			return store.Job{}, err
 		}
 	}
-	return c.st.CreateJob(ctx, store.Job{PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
+	verificationPlan, err := verification.BuildPlan(verification.PlanInput{
+		ActionID: actionRecord.ID, RecommendationID: id, ResourceID: res.ID,
+		BeforeState: plan.OriginalState, AfterState: plan.AppliedState,
+		MetricsPluginID: baseline.PluginID, QuerySnapshot: baseline,
+		PolicyID: decision.PolicyID, PolicyDecision: decision.Decision,
+		Rules: rules, Baseline: qualified, Now: c.now(),
+	})
+	if err != nil {
+		return store.Job{}, fmt.Errorf("verification plan rejected: %w", err)
+	}
+	return c.st.CreateJob(ctx, store.Job{VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
 }
 
 func (c *Controller) Run(ctx context.Context) error {
@@ -694,4 +720,20 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	default:
 		return c.save(ctx, job, "manual_intervention", "Unknown action state; execution stopped")
 	}
+}
+
+// replicaCount reads the replica count recorded in resource metadata, which
+// may be any integer or JSON number type.
+func replicaCount(v any) int32 {
+	switch n := v.(type) {
+	case int:
+		return int32(n)
+	case int32:
+		return n
+	case int64:
+		return int32(n)
+	case float64:
+		return int32(n)
+	}
+	return 0
 }
