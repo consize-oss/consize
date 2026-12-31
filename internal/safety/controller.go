@@ -55,19 +55,6 @@ func New(st store.JobStore, plugins *plugin.Manager, policies *policy.Engine, cf
 	return &Controller{workerID: randomWorkerID(), pollInterval: 5 * time.Second, leaseDuration: time.Minute, heartbeatInterval: 5 * time.Second, stepTimeout: 20 * time.Second, maxAttempts: 8, maxJobsPerTick: 32, st: st, plugins: plugins, policies: policies, cfg: cfg, now: time.Now, recommendationCfg: rc}
 }
 
-// validateSubmission applies the full rule-set validation and refuses settings
-// the worker does not yet apply. It runs when work is submitted, never for jobs
-// already in flight: those keep the validation they started under.
-func validateSubmission(cfg bootstrap.VerificationConfig) error {
-	if err := verification.ValidateConfig(cfg); err != nil {
-		return err
-	}
-	if cfg.WarmUp != "" || cfg.QueryStep != "" || cfg.ConsecutivePass > 1 || cfg.ConsecutiveFail > 1 {
-		return errors.New("verification warm_up, query_step, consecutive_pass and consecutive_fail are not applied by the execution worker yet (CON-35); remove them to submit")
-	}
-	return nil
-}
-
 func durations(cfg bootstrap.VerificationConfig) (time.Duration, time.Duration, time.Duration, error) {
 	if err := verification.ValidateChecks(cfg); err != nil {
 		return 0, 0, 0, err
@@ -124,9 +111,6 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 		return store.Job{}, errors.New("metrics verification must be enabled")
 	}
 	if _, _, _, err := durations(c.cfg); err != nil {
-		return store.Job{}, err
-	}
-	if err := validateSubmission(c.cfg); err != nil {
 		return store.Job{}, err
 	}
 	rec, err := c.st.GetRecommendation(ctx, id)
@@ -523,6 +507,11 @@ func (c *Controller) Tick(ctx context.Context) error {
 }
 
 func (c *Controller) save(ctx context.Context, job store.Job, state, message string) error {
+	return c.saveAt(ctx, job, state, message, c.now().Add(5*time.Second))
+}
+
+// saveAt persists a state change and the time the job is next due.
+func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message string, next time.Time) error {
 	job.State = state
 	job.LastError = ""
 	job.FailureCode = ""
@@ -534,7 +523,14 @@ func (c *Controller) save(ctx context.Context, job store.Job, state, message str
 		job.LastError = message
 	}
 	job.Attempts = 0
-	job.NextRun = c.now().Add(5 * time.Second)
+	job.NextRun = next
+	// A run that is still collecting ends with the verification phase, so health
+	// never reports a pending verification for a job that has moved on.
+	if run := job.VerificationRun; run != nil && !run.State.Terminal() && state != "verifying" {
+		if canceled, err := run.Cancel(c.now(), "the job left the verification phase as "+state+" before the run reached a conclusion"); err == nil {
+			job.VerificationRun = &canceled
+		}
+	}
 	return c.st.SaveJob(ctx, job, message)
 }
 
@@ -574,7 +570,17 @@ func (c *Controller) beginWindow(ctx context.Context, job store.Job, rollback bo
 	if rollback {
 		state = "rollback_verifying"
 	}
-	return c.save(ctx, job, state, "Healthy rollout confirmed; isolated metrics verification scheduled")
+	next := c.now().Add(5 * time.Second)
+	if !rollback && job.VerificationPlan != nil {
+		// A sealed plan drives repeated observations. The run's deadline is the
+		// job's deadline from here on and is never moved.
+		run, err := verification.NewRun(*job.VerificationPlan, 1, job.WindowStart)
+		if err != nil {
+			return c.save(ctx, job, "manual_intervention", "Verification run could not start: "+err.Error())
+		}
+		job.VerificationRun, job.Deadline = &run, run.Deadline
+	}
+	return c.saveAt(ctx, job, state, "Healthy rollout confirmed; isolated metrics verification scheduled", next)
 }
 
 func matchingRelease(plan plugin.ActionPlan, action plugin.ActionPlugin) error {
@@ -612,7 +618,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	if state != plugin.StateOriginal && state != plugin.StateApplied {
 		return c.save(ctx, job, "manual_intervention", "Plugin returned an unknown resource state")
 	}
-	if !job.Deadline.IsZero() && !c.now().Before(job.Deadline) {
+	// A verification run owns its own deadline and records how it ended.
+	runOwnsDeadline := job.State == "verifying" && job.VerificationRun != nil
+	if !runOwnsDeadline && !job.Deadline.IsZero() && !c.now().Before(job.Deadline) {
 		if job.State == "prepared" {
 			return c.save(ctx, job, "cancelled", "Prepared action expired before dispatch")
 		}
@@ -695,6 +703,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.fail(ctx, job, "Workload readiness lost: "+err.Error(), job.Verification.RollbackOnFailure)
 			}
 			return c.retry(ctx, job, err)
+		}
+		if !rollback && job.VerificationRun != nil {
+			return c.observe(ctx, job)
 		}
 		wait, _, _, err := durations(job.Verification)
 		if err != nil {

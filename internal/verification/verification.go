@@ -110,10 +110,17 @@ func (s *Service) Verify(before, after plugin.MetricsSnapshot) (result Result) {
 // rules and baseline the plan was created with. The window starts at
 // windowStart and the evidence must have been collected by now.
 func (s *Service) VerifyPlan(plan Plan, before, after plugin.MetricsSnapshot, windowStart, now time.Time) Result {
+	result, _ := s.EvaluatePlan(plan, before, after, windowStart, now)
+	return result
+}
+
+// EvaluatePlan is VerifyPlan that also returns the evaluation behind the
+// result, which a run needs to count the observation.
+func (s *Service) EvaluatePlan(plan Plan, before, after plugin.MetricsSnapshot, windowStart, now time.Time) (Result, Evaluation) {
 	ev := s.Evaluate(plan, Observation{After: after, WindowStart: windowStart, WindowEnd: now, Now: now})
 	r := s.resultFrom(ev, plan.RuleSet, before, after)
 	r.Quality = []quality.Assessment{s.AssessQuality(before, before.CollectedAt), s.AssessQuality(after, now)}
-	return r
+	return r, ev
 }
 
 func (s *Service) resultFrom(ev Evaluation, rules RuleSet, before, after plugin.MetricsSnapshot) Result {

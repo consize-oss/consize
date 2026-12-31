@@ -123,3 +123,14 @@ CI=true go test ./internal/store -run PostgresWorker -v -count=1
 ```
 
 Tests cover competing connections and subprocesses, lease expiry and stale writes, heartbeat loss, cancellation races, interrupted phases, lost apply/rollback acknowledgements, immutable intent, audit transaction failure, schema upgrades, API contracts and bounded contention soak. Live provider qualification remains separate from deterministic store/controller tests and must be recorded against the exact release commit.
+
+## Verification run lifecycle
+
+When the verification window opens the worker creates a run from the sealed plan and fixes its deadline. The job is then claimed every few seconds so drift and readiness checks keep their cadence, but metrics are read at most once per query step after warm-up. Each observation is recorded atomically with the job through the fenced lease, one per `(job, run attempt, slot)`, so a restart, a lease takeover or a duplicate claim cannot count a slot twice.
+
+- A restart resumes the stored run and never restarts its clock.
+- A crash between the run concluding and the job transition is repaired on the next claim.
+- Leaving `verifying` for any other state cancels an open run.
+- A failed run, or an expired run with a rollback policy, requests rollback once.
+- An expired run without a rollback policy, a changed plan, or a full attempt history sends the job to manual intervention.
+- Failed collections store fixed, provider-free reasons. Provider error text is never persisted.

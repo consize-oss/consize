@@ -80,8 +80,23 @@ Configuration is rejected rather than corrected. Examples: a ratio below 1 or ab
 
 ## Current limits
 
-- The worker verifies once per window against the job's sealed plan. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are applied only by `Run`, which is not wired into the worker yet (CON-35). Submission is refused if any of them is set above its default, so no setting silently does nothing.
+- The worker runs the sealed plan as a durable verification run. It applies `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail`: it observes once per query step after warm-up, records each observation, and decides on consecutive results. The run's deadline is fixed when the window opens and retries never move it. Jobs created before plans existed, and rollback verification, still use a single evaluation.
 - The controller creates and stores the plan with each job. Persisting `Run` records is tracked in CON-35.
 - Jobs created before plans existed keep the previous single-evaluation path.
 - The availability rule is implemented and tested, but is disabled in the controller until a provider supplies a workload observation. The worker gates on provider readiness today. Rollback integration is tracked in CON-38.
 - Verification compares p95 and max statistics. It does not evaluate application-level service objectives unless you configure signal checks for them.
+
+## Collection outcomes
+
+Each observation records how the evidence was collected. Anything other than `valid` is never a pass.
+
+| Collection | Meaning | Outcome |
+| --- | --- | --- |
+| `valid` | All required signals present, inside the window | Evaluated by the rules |
+| `plugin_unavailable` | No usable metrics plugin | `unavailable` |
+| `query_failed` | The metrics read failed | `unavailable` |
+| `missing_series` | A required signal is absent | `unavailable` |
+| `partial` | Coverage reaches outside the window | `inconclusive` |
+| `stale` | Evidence was collected too long ago | `inconclusive` |
+
+If the deadline passes without enough consecutive passes, the run expires. With a rollback policy the worker requests rollback once. Without one the job goes to manual intervention.
