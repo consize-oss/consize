@@ -25,6 +25,8 @@ type Config struct {
 	Kubeconfig    string
 	ClusterID     string
 	Location      string
+	// RecentChangeWindow is a Go duration; empty means DefaultRecentChangeWindow.
+	RecentChangeWindow string `json:",omitempty"`
 }
 
 type PatchDiff struct {
@@ -62,6 +64,13 @@ func New(cfg Config) (*Plugin, error) {
 	patcher, err := newK8sPatcher(cfg.Kubeconfig, cfg.Context, cfg.DiscoveryAuth)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.RecentChangeWindow != "" {
+		window, err := time.ParseDuration(cfg.RecentChangeWindow)
+		if err != nil || window < time.Minute {
+			return nil, errors.New("kubernetes recent_change_window must be at least 1m")
+		}
+		patcher.recentChange = window
 	}
 	return NewWithPatcherAndConfig(patcher, cfg)
 }

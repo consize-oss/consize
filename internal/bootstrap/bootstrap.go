@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -32,6 +33,25 @@ type Config struct {
 	Auth            auth.Config                  `json:"auth"`
 	Policy          PolicyConfig                 `json:"policy,omitempty"`
 	Pricing         PricingConfig                `json:"pricing"`
+	Preflight       PreflightConfig              `json:"preflight,omitempty"`
+}
+
+// PreflightConfig bounds how long a passed preflight report stays valid.
+type PreflightConfig struct {
+	TTL string `json:"ttl,omitempty"`
+}
+
+// Duration returns the configured lifetime, or zero for the default. A report
+// must outlast one dispatch and must not outlive the job that carries it.
+func (c PreflightConfig) Duration() (time.Duration, error) {
+	if c.TTL == "" {
+		return 0, nil
+	}
+	ttl, err := time.ParseDuration(c.TTL)
+	if err != nil || ttl < 30*time.Second || ttl > 10*time.Minute {
+		return 0, errors.New("preflight ttl must be between 30s and 10m")
+	}
+	return ttl, nil
 }
 
 // PolicyConfig selects a local policy file. Empty uses the built-in policy.
@@ -73,6 +93,9 @@ type KubernetesConfig struct {
 	Kubeconfig    string                          `json:"kubeconfig"`
 	ClusterID     string                          `json:"cluster_id"`
 	Location      string                          `json:"location"`
+	// RecentChangeWindow keeps a recently rolled or scaled Deployment
+	// ineligible for this long. Empty means 10m.
+	RecentChangeWindow string `json:"recent_change_window,omitempty"`
 }
 
 type PrometheusConfig struct {

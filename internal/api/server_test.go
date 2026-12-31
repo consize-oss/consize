@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/kubetest"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/store"
@@ -82,7 +84,11 @@ func apiFixture(t *testing.T) (*Server, *store.Memory, *fake.Clientset) {
 	}
 	t.Cleanup(func() { st.Close() })
 	replicas := int32(1)
-	client := fake.NewSimpleClientset(&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "test", UID: "test-uid", Generation: 1}, Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("512Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("1Gi")}}}}}}}, Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}})
+	dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "test", UID: "test-uid", Generation: 1}, Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "app", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("512Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("1Gi")}}}}}}}, Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}}
+	client := fake.NewSimpleClientset(dep)
+	if err := kubetest.Prepare(client, dep); err != nil {
+		t.Fatal(err)
+	}
 	plugins := plugin.NewManager()
 	if err := plugins.RegisterAction(k8splugin.NewWithPatcher(k8splugin.NewK8sPatcherFromClient(client))); err != nil {
 		t.Fatal(err)
@@ -124,20 +130,45 @@ func TestReviewCannotExecuteAndSubmissionIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("plan: %d %s", w.Code, w.Body)
 	}
 	correlationID := planResponse.Header().Get("X-Request-ID")
-	auditPage, err := st.QueryAuditEvents(context.Background(), audit.Query{CorrelationID: correlationID, Limit: 10})
+	auditPage, err := st.QueryAuditEvents(context.Background(), audit.Query{CorrelationID: correlationID, Limit: 20})
 	if err != nil {
 		t.Fatal(err)
+	}
+	var preflightEvents []audit.Event
+	auditPage.Events = slices.DeleteFunc(auditPage.Events, func(e audit.Event) bool {
+		if e.Family == audit.FamilyPreflight {
+			preflightEvents = append(preflightEvents, e)
+			return true
+		}
+		return false
+	})
+	if len(preflightEvents) != 2 || preflightEvents[0].Type != "preflight.started" || preflightEvents[1].Type != "preflight.passed" {
+		t.Fatalf("dry run preflight events: %#v", preflightEvents)
 	}
 	if len(auditPage.Events) != 3 {
 		t.Fatalf("plan audit chain has %d events: %#v", len(auditPage.Events), auditPage.Events)
 	}
-	if auditPage.Events[1].CausationID != auditPage.Events[0].ID {
+	// The plan is recorded after its checks, so it chains from their outcome.
+	if auditPage.Events[1].CausationID != preflightEvents[1].ID {
 		t.Fatalf("planned event does not link to request: %#v", auditPage.Events)
 	}
 	for _, action := range client.Actions() {
-		if action.GetVerb() == "update" {
+		if kubetest.Stored(action) {
 			t.Fatal("review mutated infrastructure")
 		}
+	}
+	// Planning again must look at the cluster again, not replay the first result.
+	reviews := func() (n int) {
+		for _, action := range client.Actions() {
+			if action.GetResource().Resource == "selfsubjectaccessreviews" {
+				n++
+			}
+		}
+		return n
+	}
+	before := reviews()
+	if w := request("/api/recommendations/1/plan", `{"mode":"approved"}`); w.Code != http.StatusOK || reviews() <= before {
+		t.Fatalf("replayed plan did not re-check: %d reviews=%d->%d", w.Code, before, reviews())
 	}
 	for i := 0; i < 2; i++ {
 		if w := request("/api/recommendations/1/execute", `{"mode":"approved"}`); w.Code != http.StatusAccepted {
@@ -149,7 +180,7 @@ func TestReviewCannotExecuteAndSubmissionIsDurableAndIdempotent(t *testing.T) {
 		t.Fatalf("jobs=%v err=%v", jobs, err)
 	}
 	for _, action := range client.Actions() {
-		if action.GetVerb() == "update" {
+		if kubetest.Stored(action) {
 			t.Fatal("request executed before durable worker")
 		}
 	}

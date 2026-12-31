@@ -9,6 +9,7 @@ import (
 
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/policy"
+	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
@@ -30,6 +31,7 @@ type Job struct {
 	RecommendationID int64                        `json:"recommendation_id"`
 	Resource         resource.Resource            `json:"resource"`
 	Plan             plugin.ActionPlan            `json:"plan"`
+	PreflightReport  *preflight.Report            `json:"preflight_report,omitempty"`
 	Baseline         plugin.MetricsSnapshot       `json:"baseline"`
 	Verification     bootstrap.VerificationConfig `json:"verification"`
 	Policy           policy.Decision              `json:"policy"`

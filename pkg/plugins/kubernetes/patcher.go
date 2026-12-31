@@ -22,6 +22,7 @@ type K8sPatcher struct {
 	discoveryClient kubernetes.Interface
 	client          kubernetes.Interface
 	dynamic         dynamic.Interface
+	recentChange    time.Duration
 }
 
 func NewK8sPatcher(kubeconfig string) (*K8sPatcher, error) {
@@ -79,7 +80,11 @@ func newK8sPatcher(kubeconfig, contextName string, discoveryAuth *DiscoveryAuthC
 	if err != nil {
 		return nil, err
 	}
-	clientset, err := kubernetes.NewForConfig(cfg)
+	// Preflight makes a burst of reads inside one bounded worker step, which the
+	// client's default limit of 5 per second would stretch out.
+	actionConfig := rest.CopyConfig(cfg)
+	actionConfig.QPS, actionConfig.Burst = 20, 40
+	clientset, err := kubernetes.NewForConfig(actionConfig)
 	if err != nil {
 		return nil, scanFailure("configuration")
 	}

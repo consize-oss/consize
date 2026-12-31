@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/consize-oss/consize/internal/kubetest"
+
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 	appsv1 "k8s.io/api/apps/v1"
@@ -24,6 +26,9 @@ func recoveryFixture(t *testing.T) (*Plugin, *fake.Clientset, plugin.ActionPlan)
 		{Name: "sidecar", Image: "sidecar:v1", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("128Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: quantity.MustParse("256Mi")}}},
 	}}}}, Status: appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}}
 	client := fake.NewSimpleClientset(dep)
+	if err := kubetest.Prepare(client, dep); err != nil {
+		t.Fatal(err)
+	}
 	p := NewWithPatcher(NewK8sPatcherFromClient(client))
 	plan, err := p.Plan(ctx, plugin.ActionInput{Resource: resource.Resource{ID: "app", Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": "test", "name": "app"}, CurrentState: map[string]any{"memory_request_bytes": int64(640 * 1024 * 1024), "memory_limit_bytes": int64(1280 * 1024 * 1024)}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: 640 * 1024 * 1024, ProposedReq: 480 * 1024 * 1024, CurrentLimit: 1280 * 1024 * 1024, ProposedLimit: 1280 * 1024 * 1024}}})
 	if err != nil {
