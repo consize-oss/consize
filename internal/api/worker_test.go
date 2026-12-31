@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/consize-oss/consize/internal/kubetest"
 	"github.com/consize-oss/consize/internal/store"
 )
 
@@ -45,7 +46,7 @@ func TestWorkerCancellationAPIIsAtomicAndHonest(t *testing.T) {
 				t.Fatal("missing cancellation correlation")
 			}
 			for _, a := range client.Actions() {
-				if a.GetVerb() == "update" {
+				if kubetest.Stored(a) {
 					t.Fatal("cancel mutated provider")
 				}
 			}
@@ -107,7 +108,7 @@ func TestTargetedReconciliationAPIIsReadOnlyAndReportsRestoration(t *testing.T) 
 		t.Fatal("missing request correlation")
 	}
 	for _, action := range client.Actions() {
-		if action.GetVerb() == "update" {
+		if kubetest.Stored(action) {
 			t.Fatal("read-only reconciliation mutated infrastructure")
 		}
 	}

@@ -98,25 +98,59 @@ type ActionPlan struct {
 	RequiresApproval     bool             `json:"requires_approval"`
 }
 
+// Preflight check statuses. Anything other than passed is a failure; failed and
+// blocked mean the condition was observed, unknown means it could not be.
+const (
+	CheckPassed  = "passed"
+	CheckFailed  = "failed"
+	CheckBlocked = "blocked"
+	CheckUnknown = "unknown"
+)
+
+// SeverityAdvisory marks a check that informs the operator without blocking. A
+// check with no severity is mandatory.
+const (
+	SeverityMandatory = "mandatory"
+	SeverityAdvisory  = "advisory"
+)
+
 type PreflightCheck struct {
-	ID      string         `json:"id"`
-	Status  string         `json:"status"`
-	Message string         `json:"message"`
-	Details map[string]any `json:"details,omitempty"`
+	ID          string         `json:"id"`
+	Status      string         `json:"status"`
+	Severity    string         `json:"severity,omitempty"`
+	ReasonCode  string         `json:"reason_code,omitempty"`
+	Message     string         `json:"message"`
+	Observed    map[string]any `json:"observed,omitempty"`
+	Expected    map[string]any `json:"expected,omitempty"`
+	Remediation string         `json:"remediation,omitempty"`
+	// Retryable reports that the same request may pass later without a new
+	// recommendation.
+	Retryable bool           `json:"retryable,omitempty"`
+	Details   map[string]any `json:"details,omitempty"`
 }
+
+// Blocks reports whether this check prevents the action.
+func (c PreflightCheck) Blocks() bool {
+	return c.Status != CheckPassed && c.Severity != SeverityAdvisory
+}
+
 type PreflightActionPlugin interface {
 	ActionPlugin
 	Preflight(context.Context, ActionPlan) ([]PreflightCheck, error)
 }
 
+// RequirePreflight passes only when no mandatory check blocks and at least one
+// mandatory check passed.
 func RequirePreflight(checks []PreflightCheck) error {
-	if len(checks) == 0 {
-		return &PreflightError{Checks: []PreflightCheck{{ID: "preflight", Status: "unknown", Message: "preflight evidence is missing"}}}
-	}
+	proven := false
 	for _, check := range checks {
-		if check.Status != "passed" {
+		if check.Blocks() {
 			return &PreflightError{Checks: checks}
 		}
+		proven = proven || check.Severity != SeverityAdvisory
+	}
+	if !proven {
+		return &PreflightError{Checks: []PreflightCheck{{ID: "preflight", Status: CheckUnknown, Message: "preflight evidence is missing"}}}
 	}
 	return nil
 }
@@ -126,7 +160,7 @@ type PreflightError struct{ Checks []PreflightCheck }
 func (e *PreflightError) Error() string {
 	message := "action preflight rejected"
 	for _, c := range e.Checks {
-		if c.Status != "passed" {
+		if c.Blocks() {
 			message += ": " + c.Message
 		}
 	}

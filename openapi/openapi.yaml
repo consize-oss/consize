@@ -1013,9 +1013,37 @@ components:
       required: [id, status, message]
       properties:
         id: {type: string}
-        status: {type: string}
+        status: {type: string, description: "passed, failed, blocked or unknown"}
+        severity: {type: string, enum: [mandatory, advisory], description: "Absent means mandatory"}
+        reason_code: {type: string}
         message: {type: string}
+        observed: {$ref: '#/components/schemas/JsonObject'}
+        expected: {$ref: '#/components/schemas/JsonObject'}
+        remediation: {type: string}
+        retryable: {type: boolean}
         details: {$ref: '#/components/schemas/JsonObject'}
+    PreflightReport:
+      type: object
+      required: [schema_version, id, resource_id, mode, status, checks, created_at, expires_at]
+      properties:
+        schema_version: {type: integer}
+        id: {type: string}
+        recommendation_id: {type: integer}
+        resource_id: {type: string}
+        mode: {type: string}
+        actor: {type: string}
+        stage: {type: string}
+        status: {type: string, enum: [passed, blocked]}
+        reason_codes: {type: array, items: {type: string}}
+        checks: {type: array, items: {$ref: '#/components/schemas/PreflightCheck'}}
+        policy: {$ref: '#/components/schemas/JsonObject'}
+        plugin_id: {type: string}
+        plugin_version: {type: string}
+        plugin_artifact_digest: {type: string}
+        plan_digest: {type: string}
+        target: {$ref: '#/components/schemas/JsonObject'}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
     ActionPlan:
       type: object
       required: [plugin_id, resource_id, action_type, summary, diff, rollback_available, requires_approval]
@@ -1275,6 +1303,7 @@ components:
         failure_code: {type: string}
         plan_digest: {type: string}
         dispatch_id: {type: string}
+        preflight_report: {$ref: '#/components/schemas/PreflightReport'}
         id: {type: integer, format: int64}
         action_id: {type: integer, format: int64}
         recommendation_id: {type: integer, format: int64}
