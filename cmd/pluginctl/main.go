@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -29,7 +30,7 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: pluginctl catalog|install|updates|activate|rollback|disable|remove|status|history|artifact|sign|init")
+		return errors.New("usage: pluginctl catalog|install|updates|activate|rollback|disable|remove|status|history|keygen|artifact|sign|init")
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	switch args[0] {
@@ -163,6 +164,20 @@ func run(args []string) error {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(state)
+	case "keygen":
+		private := fs.String("private-key", "", "New private key file (must not exist)")
+		public := fs.String("public-key", "", "New public key file (must not exist)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		if err = writeNew(*private, base64.StdEncoding.EncodeToString(privateKey)+"\n", 0600); err != nil {
+			return err
+		}
+		return writeNew(*public, base64.StdEncoding.EncodeToString(publicKey)+"\n", 0644)
 	case "artifact":
 		binary := fs.String("binary", "", "Built plugin executable")
 		manifest := fs.String("manifest", "", "Plugin manifest JSON file")
@@ -233,6 +248,15 @@ func run(args []string) error {
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func writeNew(path, content string, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(content)
+	return errors.Join(err, f.Sync(), f.Close())
 }
 
 // loadCatalog reads a signed catalog from exactly one of a URL or a file.

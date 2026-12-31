@@ -1,6 +1,8 @@
 package marketplace
 
 import (
+	"context"
+	"crypto/ed25519"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -56,6 +58,63 @@ func TestRedirectStaysOnTrustedHosts(t *testing.T) {
 		to, _ := url.Parse(c.to)
 		if err := allowedRedirect(from, to); (err == nil) != c.ok {
 			t.Errorf("%s -> %s: %v", c.from, c.to, err)
+		}
+	}
+}
+
+// TestPublishInstallInvokeUpdateRollbackRemove runs the operator's whole path
+// over signed releases.
+func TestPublishInstallInvokeUpdateRollbackRemove(t *testing.T) {
+	root, key, opts := lifecycleFixture(t)
+	publisher := filepath.Join(root, "publisher")
+	if err := os.Mkdir(publisher, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	cfg := ExternalConfig{Root: root, PluginID: "fixture", PublicKeyPath: opts.PublicKeyPath}
+	public := key.Public().(ed25519.PublicKey)
+	for _, version := range []string{"1.0.0", "1.1.0"} {
+		installScript(t, publisher, key, version, "healthy")
+		published := versionDirectory(publisher, "fixture", version)
+		receipt, err := receiptIdentity(published)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = InstallFile(root, receipt.Envelope, public, "fixture", version, filepath.Join(published, "plugin")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = approve(ctx, root, "fixture", version, opts); err != nil {
+			t.Fatal(err)
+		}
+		running, err := Load(cfg)
+		if err != nil || running.ArtifactDigest() != digestOf(t, root, version) || running.Health(ctx).Status != "healthy" {
+			t.Fatalf("invoke %s: %v", version, err)
+		}
+	}
+	if s, err := Rollback(ctx, root, "fixture", opts); err != nil || s.Active.Version != "1.0.0" {
+		t.Fatalf("rollback: %+v %v", s, err)
+	}
+	if _, err := Disable(root, "fixture", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"1.0.0", "1.1.0"} {
+		if err := Remove(root, "fixture", version, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := History(root, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := map[string]int{}
+	for _, o := range history {
+		if o.Outcome == OutcomeSucceeded {
+			finished[o.Action]++
+		}
+	}
+	for action, n := range map[string]int{"install": 2, "activate": 2, "rollback": 1, "disable": 1, "remove": 2} {
+		if finished[action] != n {
+			t.Errorf("%s recorded %d times, want %d", action, finished[action], n)
 		}
 	}
 }
