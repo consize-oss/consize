@@ -373,6 +373,7 @@ paths:
         '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
+        '409': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations/{recommendation_id}/cancel:
     post:
@@ -970,6 +971,25 @@ components:
         policy_id: {type: string}
         decision: {type: string}
         reasons: {type: array, items: {type: string}}
+        outcome: {type: string, enum: [allowed, allowed_with_constraints, review_required, denied]}
+        reason_codes: {type: array, items: {type: string}}
+        matched_policies: {type: array, items: {$ref: '#/components/schemas/PolicyRuleResult'}}
+        skipped_policies: {type: array, items: {$ref: '#/components/schemas/PolicyRuleResult'}}
+        effective_constraints: {$ref: '#/components/schemas/JsonObject'}
+        verification_required: {type: boolean}
+        config_digest: {type: string}
+        evaluator_version: {type: string}
+        input_digest: {type: string}
+        input: {$ref: '#/components/schemas/JsonObject'}
+        evaluated_at: {type: string, format: date-time}
+    PolicyRuleResult:
+      type: object
+      required: [id, version, effect, reason]
+      properties:
+        id: {type: string}
+        version: {type: string}
+        effect: {type: string}
+        reason: {type: string}
     PreflightCheck:
       type: object
       required: [id, status, message]

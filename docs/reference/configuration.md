@@ -8,6 +8,10 @@ This page is the reference list of configuration options. For task-based walkthr
 
 See [Plugin runtime](plugin-runtime.md) for package manifests, scoped instance configuration, secret references, compatibility, health and lifecycle behavior.
 
+## Policy
+
+The `policy.path` setting selects a local policy file. See [Policy](policy.md) for the schema, precedence, built-in default and reload procedure.
+
 ## Durable storage
 
 | Variable | Default | Description |

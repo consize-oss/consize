@@ -43,7 +43,7 @@
       "additionalProperties": false,
       "required": ["name", "version"],
       "properties": {
-        "name": {"enum": ["action.plan", "action.execute", "action.preflight", "metrics.read", "cost.read", "resource.discover", "recommendation.generate", "notification.send"]},
+        "name": {"enum": ["action.plan", "action.execute", "action.preflight", "action.parameter_patch", "metrics.read", "cost.read", "resource.discover", "recommendation.generate", "notification.send"]},
         "version": {"type": "string", "pattern": "^1\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"},
         "resource_types": {"$ref": "#/$defs/selectors"},
         "providers": {"$ref": "#/$defs/selectors"},

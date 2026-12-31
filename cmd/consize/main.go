@@ -339,7 +339,12 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 		closeRuntime(st, plugins)
 		return nil, nil, nil, bootstrap.Config{}, err
 	}
-	return st, plugins, policy.NewEngine(), cfg, nil
+	policies, err := openPolicies(ctx, st, cfg.Policy)
+	if err != nil {
+		closeRuntime(st, plugins)
+		return nil, nil, nil, bootstrap.Config{}, err
+	}
+	return st, plugins, policies, cfg, nil
 }
 
 func usage() error {

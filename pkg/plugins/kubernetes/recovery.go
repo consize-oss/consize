@@ -77,7 +77,13 @@ func (k *K8sPatcher) PrepareSnapshot(ctx context.Context, ns, name string, diff 
 		proposedReq += r
 		proposedLim += l
 	}
-	if proposedReq != diff.ProposedReq || proposedLim != diff.ProposedLimit {
+	// A workload-wide cut rounds in favour of the containers, leaving at most
+	// one unit per container above the requested total.
+	slack := int64(0)
+	if diff.Container == "" && diff.ProposedReq < diff.CurrentReq {
+		slack = int64(len(dep.Spec.Template.Spec.Containers))
+	}
+	if proposedReq < diff.ProposedReq || proposedReq > diff.ProposedReq+slack || proposedLim != diff.ProposedLimit {
 		return snapshot{}, snapshot{}, errors.New("per-container allocation cannot represent requested totals")
 	}
 	return original, capture(dep), nil

@@ -3,7 +3,9 @@ package safety
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -526,5 +528,70 @@ func TestRestartBetweenRollbackAndAcknowledgementReconcilesRestoration(t *testin
 	h.observe(t)
 	if h.action.rollbacks != 1 || h.job(t).State != "rolled_back" {
 		t.Fatal("crash recovery duplicated rollback")
+	}
+}
+
+func TestPolicyReloadInvalidatesPendingDispatch(t *testing.T) {
+	h := newHarness(t)
+	path := filepath.Join(t.TempDir(), "policy.json")
+	write := func(version string) {
+		body := `{"schema_version":1,"policies":[{"id":"allow","version":"` + version + `","enabled":true,"effect":"allow"}]}`
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("1.0.0")
+	policies, err := policy.Open(h.ctx, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.c.policies = policies
+	h.submit(t)
+	write("1.1.0")
+	if err := policies.Reload(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		h.tick(t)
+	}
+	if h.action.applies != 0 || h.job(t).State == "verifying" {
+		t.Fatalf("stale policy decision was applied: %s", h.job(t).State)
+	}
+	if _, err := h.c.Submit(h.ctx, h.id, "operator"); !errors.Is(err, ErrCancelled) {
+		t.Fatal("resubmitting a cancelled recommendation succeeded:", err)
+	}
+	if !strings.Contains(h.job(t).LastError, "policy") {
+		t.Fatalf("cancellation does not say why: %q", h.job(t).LastError)
+	}
+}
+
+func TestFreezeAddedAfterApplyStopsRecovery(t *testing.T) {
+	h := newHarness(t)
+	path := filepath.Join(t.TempDir(), "policy.json")
+	body := `{"schema_version":1,"policies":[{"id":"allow","version":"1.0.0","enabled":true,"effect":"allow"},{"id":"freeze","version":"1.0.0","enabled":true,"effect":"deny","selectors":{"labels":{"change-freeze":"true"}}}]}`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policies, err := policy.Open(h.ctx, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.c.policies = policies
+	h.metrics.failed = true
+	h.c.cfg.RollbackOnFailure = false
+	h.submit(t)
+	h.toWindow(t)
+	h.observe(t)
+	res, err := h.st.GetResource(h.ctx, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Labels = map[string]string{"change-freeze": "true"}
+	res.ObservedAt = res.ObservedAt.Add(time.Minute)
+	if _, err := h.st.UpsertResource(h.ctx, res); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.c.Recover(h.ctx, h.id, "operator"); err == nil || !strings.Contains(err.Error(), "freeze") {
+		t.Fatal("frozen resource was recovered:", err)
 	}
 }

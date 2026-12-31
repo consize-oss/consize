@@ -44,6 +44,10 @@ func canonicalActionAudit(event ActionEvent, correlationID, previousID string) a
 		typePart = "observed"
 	}
 	id := fmt.Sprintf("action-event-%d", event.ID)
+	details := map[string]any{"status": event.Result, "mode": event.Mode, "operation": event.ActionType}
+	if d := event.PolicyDecision; d.ConfigDigest != "" {
+		details["decision"] = map[string]any{"policy_id": d.PolicyID, "decision": d.Decision, "config_digest": d.ConfigDigest, "reason_codes": d.ReasonCodes}
+	}
 	return audit.Event{
 		ID: id, IdempotencyKey: id, Type: typePrefix + "." + typePart,
 		Family: family, Kind: kind, SchemaVersion: audit.SchemaVersion,
@@ -54,7 +58,7 @@ func canonicalActionAudit(event ActionEvent, correlationID, previousID string) a
 		Workflow:    audit.WorkflowRefs{RecommendationID: strconv.FormatInt(event.RecommendationID, 10), ActionID: strconv.FormatInt(event.ActionID, 10), PluginID: event.PluginID},
 		Result:      result, Severity: audit.SeverityInfo, Visibility: visibility,
 		ReasonCode: "action_state_changed", Summary: "Action workflow state changed",
-		Details: map[string]any{"status": event.Result, "mode": event.Mode, "operation": event.ActionType},
+		Details: details,
 	}
 }
 

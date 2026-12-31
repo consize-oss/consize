@@ -100,7 +100,7 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		Category:                plugin.CategoryAction,
 		SupportedResourceTypes:  []string{resource.TypeKubernetesDeployment},
 		SupportedActionTypes:    []string{"k8s.patch_resources"},
-		Capabilities:            []string{plugin.CapabilityActionPlan, plugin.CapabilityActionExecute, plugin.CapabilityActionPreflight, plugin.CapabilityResourceDiscover},
+		Capabilities:            []string{plugin.CapabilityActionPlan, plugin.CapabilityActionExecute, plugin.CapabilityActionPreflight, plugin.CapabilityActionPatch, plugin.CapabilityResourceDiscover},
 		CanMutateInfrastructure: true,
 		RequiresApproval:        true,
 	}, "kubernetes")
@@ -196,6 +196,17 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 		original, target, err := recoverable.PrepareSnapshot(ctx, ns, name, patch)
 		if err != nil {
 			return plugin.ActionPlan{}, err
+		}
+		if patch.Container == "" {
+			// Record the totals that will really be applied, after rounding.
+			var applied int64
+			for _, resources := range target.Resources {
+				req, _ := fieldValues(patch.Resource, resources.Requests, resources.Limits)
+				applied += req
+			}
+			if len(target.Resources) > 0 {
+				plan.AppliedState[patch.Resource+"_request"+suffix] = applied
+			}
 		}
 		plan.Diff["original"] = original
 		plan.Diff["target"] = target

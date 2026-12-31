@@ -550,6 +550,10 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		job, err := s.controller.Submit(r.Context(), id, actor, r.Header.Get("Idempotency-Key"))
+		if errors.Is(err, safety.ErrCancelled) {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -607,13 +611,7 @@ func (s *Server) dashboard(ctx context.Context) (Dashboard, error) {
 		Plugins:         plugins,
 		Actions:         actions,
 		ActionRecords:   actionRecords,
-		Policy: PolicySummary{
-			ID:            "oss-foundation-v1",
-			Name:          "OSS Foundation Policy",
-			Mode:          "Production approval required",
-			Verification:  "Metrics-based when configured",
-			ApprovalModel: "Review then explicitly approve; policy-controlled rollback",
-		},
+		Policy:          s.policySummary(),
 	}, nil
 }
 
@@ -1000,4 +998,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func (s *Server) policySummary() PolicySummary {
+	summary := PolicySummary{
+		ID:            policy.FoundationPolicyID,
+		Name:          "OSS Foundation Policy",
+		Mode:          "Production approval required",
+		Verification:  "Metrics-based when configured",
+		ApprovalModel: "Review then explicitly approve; policy-controlled rollback",
+	}
+	if s.policies != nil && s.policies.Digest() != "" {
+		summary.ID, summary.Name, summary.Mode = policy.FilePolicyID, "Local policy file", "Defined by local policy rules"
+	}
+	return summary
 }

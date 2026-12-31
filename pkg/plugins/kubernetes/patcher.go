@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"math/big"
 	"net/http"
 	"time"
 
@@ -182,7 +183,7 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 	}
 
 	var targets []containerShare
-	var totalReq int64
+	var totalReq, totalLim int64
 	for i, c := range containers {
 		req, lim := fieldValues(diff.Resource, c.Resources.Requests, c.Resources.Limits)
 		if req == 0 && lim == 0 {
@@ -190,6 +191,12 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 		}
 		targets = append(targets, containerShare{idx: i, hasReq: req != 0, hasLim: lim != 0, curReq: req})
 		totalReq += req
+		totalLim += lim
+	}
+	// The step below is relative to the declared current values, so they must
+	// match the live totals or a small declared change could be a large one.
+	if totalReq != diff.CurrentReq || diff.ProposedLimit != diff.CurrentLimit && totalLim != diff.CurrentLimit {
+		return false
 	}
 	if len(targets) == 0 {
 		return false
@@ -204,6 +211,9 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 	stepReq := diff.ProposedReq - diff.CurrentReq
 	stepLim := diff.ProposedLimit - diff.CurrentLimit
 	reqAllocs := distribute(stepReq, targets)
+	if stepReq < 0 && totalReq > 0 {
+		reqAllocs = proportionalCuts(-stepReq, totalReq, targets)
+	}
 	limAllocs := distribute(stepLim, targets)
 	for i, t := range targets {
 		c := &containers[t.idx]
@@ -215,6 +225,18 @@ func mutateResources(containers []corev1.Container, diff PatchDiff) bool {
 		}
 	}
 	return true
+}
+
+// proportionalCuts rounds every container's cut down, so no container loses a
+// larger share than the workload as a whole. The total cut may therefore fall
+// short of the request by less than one unit per container.
+func proportionalCuts(cut, total int64, targets []containerShare) []int64 {
+	out := make([]int64, len(targets))
+	for i, t := range targets {
+		share := new(big.Int).Mul(big.NewInt(cut), big.NewInt(t.curReq))
+		out[i] = -share.Quo(share, big.NewInt(total)).Int64()
+	}
+	return out
 }
 
 func distribute(step int64, targets []containerShare) []int64 {

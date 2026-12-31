@@ -125,9 +125,9 @@ func (c *Controller) revalidateDispatch(ctx context.Context, job store.Job, acti
 	if err = store.ValidateRecommendationResource(rec, res); err != nil {
 		return err
 	}
-	decision := c.policies.Evaluate(ctx, res, action.Manifest(), "approved", job.Actor)
-	if decision.Decision != policy.DecisionApproved || decision.PolicyID != job.Policy.PolicyID {
-		return errors.New("policy no longer permits approved dispatch")
+	decision := c.policies.EvaluateRequest(ctx, policyRequest(rec, res, action.Manifest(), job.Actor))
+	if decision.Decision != policy.DecisionApproved || policy.Stale(job.Policy, decision) {
+		return &policyRefusal{decision}
 	}
 	return matchingRelease(job.Plan, action)
 }

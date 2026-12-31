@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/consize-oss/consize/internal/policy"
@@ -98,8 +99,9 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
+	var rec store.Recommendation
 	if req.RecommendationID > 0 {
-		rec, err := s.st.GetRecommendation(ctx, req.RecommendationID)
+		rec, err = s.st.GetRecommendation(ctx, req.RecommendationID)
 		if err != nil {
 			return out, err
 		}
@@ -111,7 +113,12 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return out, err
 	}
-	decision := s.policies.Evaluate(ctx, res, actionPlugin.Manifest(), req.Mode, req.Actor)
+	decision := s.policies.EvaluateRequest(ctx, policy.Request{Resource: res, Manifest: actionPlugin.Manifest(), Mode: req.Mode, Actor: req.Actor, RecommendationID: rec.ID, RecommendationType: rec.RecommendationType, ActionType: req.ActionType, Risk: rec.Risk, Confidence: rec.Confidence, Parameters: req.Parameters})
+	if decision.Decision == policy.DecisionBlocked {
+		// Keep the refusal under its own key so a retry after the cause is
+		// fixed does not resume this failed action.
+		req.IdempotencyKey += ":blocked:" + decision.ConfigDigest + ":" + decision.InputDigest
+	}
 	action, err := s.st.CreateAction(ctx, store.Action{
 		RecommendationID: req.RecommendationID,
 		ResourceID:       req.ResourceID,
@@ -127,6 +134,9 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 	})
 	if err != nil {
 		return out, err
+	}
+	if action.Status == store.ActionPlanned {
+		return s.replay(ctx, action)
 	}
 	requested, err := s.st.CreateActionEvent(ctx, store.ActionEvent{
 		ActionID:         action.ID,
@@ -151,7 +161,7 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 			a.FailureMessage = "policy blocked action"
 			return nil
 		})
-		return out, errors.New("policy blocked action")
+		return out, fmt.Errorf("policy blocked action: %s", strings.Join(decision.Reasons, "; "))
 	}
 	plan, err := actionPlugin.Plan(ctx, plugin.ActionInput{
 		Resource:   res,
@@ -187,5 +197,30 @@ func (s *Service) Execute(ctx context.Context, req Request) (Response, error) {
 		return out, err
 	}
 	out.Planned = planned
+	return out, nil
+}
+
+// replay returns the events of an action already planned under the same
+// idempotency key, without planning or recording it again.
+func (s *Service) replay(ctx context.Context, action store.Action) (Response, error) {
+	var out Response
+	events, err := s.st.ListActionEvents(ctx)
+	if err != nil {
+		return out, err
+	}
+	for _, event := range events {
+		if event.ActionID != action.ID {
+			continue
+		}
+		switch event.Result {
+		case string(store.ActionRequested):
+			out.Requested = event
+		case string(store.ActionPlanned):
+			out.Planned = event
+		}
+	}
+	if out.Planned.ID == 0 {
+		return out, errors.New("planned action has no recorded plan")
+	}
 	return out, nil
 }
