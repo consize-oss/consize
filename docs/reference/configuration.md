@@ -12,6 +12,12 @@ See [Plugin runtime](plugin-runtime.md) for package manifests, scoped instance c
 
 The `policy.path` setting selects a local policy file. See [Policy](policy.md) for the schema, precedence, built-in default and reload procedure.
 
+## Preflight
+
+`preflight.ttl` sets how long a passed preflight report stays valid, and
+`kubernetes.recent_change_window` how long a rolled or scaled Deployment stays
+ineligible. See [Kubernetes preflight](preflight.md).
+
 ## Durable storage
 
 | Variable | Default | Description |

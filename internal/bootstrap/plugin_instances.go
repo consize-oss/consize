@@ -38,7 +38,7 @@ func registerInstances(ctx context.Context, m *plugin.Manager, cfg Config) error
 			if err := decodeInstance(raw, &c); err != nil {
 				return nil, err
 			}
-			return kubernetes.New(kubernetes.Config{Kubeconfig: c.Kubeconfig, DiscoveryAuth: c.DiscoveryAuth, Context: c.Context, Discovery: c.Discovery, ClusterID: c.ClusterID, Location: c.Location})
+			return kubernetes.New(kubernetes.Config{Kubeconfig: c.Kubeconfig, DiscoveryAuth: c.DiscoveryAuth, Context: c.Context, Discovery: c.Discovery, ClusterID: c.ClusterID, Location: c.Location, RecentChangeWindow: c.RecentChangeWindow})
 		}},
 		{Manifest: (&prometheus.Plugin{}).Manifest(), Configure: func(_ context.Context, raw json.RawMessage) (plugin.Plugin, error) {
 			var c PrometheusConfig

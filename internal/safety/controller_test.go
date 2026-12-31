@@ -20,6 +20,7 @@ import (
 
 type testAction struct {
 	preflightBlocked                bool
+	preflightHangs, blockInExecute  bool
 	state                           string
 	applies, rollbacks              int
 	lostAck, rollbackError, unready bool
@@ -30,7 +31,11 @@ func (a *testAction) Manifest() plugin.Manifest {
 	return plugin.Manifest{ID: a.ID(), Category: plugin.CategoryAction, SupportedResourceTypes: []string{"test.resource"}, SupportedActionTypes: []string{"resize"}, Capabilities: []string{plugin.CapabilityActionPlan, plugin.CapabilityActionExecute}, CanMutateInfrastructure: true, RequiresApproval: true}
 }
 func (a *testAction) Health(context.Context) plugin.Health { return plugin.Health{Status: "healthy"} }
-func (a *testAction) Preflight(context.Context, plugin.ActionPlan) ([]plugin.PreflightCheck, error) {
+func (a *testAction) Preflight(ctx context.Context, _ plugin.ActionPlan) ([]plugin.PreflightCheck, error) {
+	if a.preflightHangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if a.preflightBlocked {
 		return []plugin.PreflightCheck{{ID: "test", Status: "blocked", Message: "Controller conflict"}}, nil
 	}
@@ -63,6 +68,9 @@ func (a *testAction) Plan(context.Context, plugin.ActionInput) (plugin.ActionPla
 	return plugin.ActionPlan{PluginID: a.ID(), ResourceID: "test", ActionType: "resize", OriginalState: map[string]any{"size": 100}, AppliedState: map[string]any{"size": 75}, RollbackAvailable: true, Diff: map[string]any{"original": 100, "target": 75}}, nil
 }
 func (a *testAction) Execute(_ context.Context, plan plugin.ActionPlan) (plugin.ActionResult, error) {
+	if a.blockInExecute {
+		return plugin.ActionResult{}, &plugin.PreflightError{Checks: []plugin.PreflightCheck{{ID: "test", Status: "blocked", Message: "Appeared during apply"}}}
+	}
 	a.applies++
 	a.state = plugin.StateApplied
 	if a.lostAck {

@@ -93,6 +93,9 @@ func run(ctx context.Context, args []string) (resultErr error) {
 		if err := controller.ConfigureWorker(cfg.Worker); err != nil {
 			return err
 		}
+		if err := controller.ConfigurePreflight(cfg.Preflight); err != nil {
+			return err
+		}
 		discoveryStore, ok := st.(store.DiscoveryRunStore)
 		if !ok {
 			return fmt.Errorf("durable discovery store unavailable")
@@ -271,7 +274,11 @@ func run(ctx context.Context, args []string) (resultErr error) {
 			}
 			return runDurableJob(ctx, st, plugins, policies, cfg, rec.ID, *actor)
 		}
-		out, err := orchestrator.New(st, plugins, policies).ExecuteRecommendation(ctx, rec.ID, *mode, *actor)
+		ttl, err := cfg.Preflight.Duration()
+		if err != nil {
+			return err
+		}
+		out, err := orchestrator.New(st, plugins, policies).WithPreflightTTL(ttl).ExecuteRecommendation(ctx, rec.ID, *mode, *actor)
 		if err != nil {
 			return err
 		}
@@ -538,7 +545,11 @@ func runEndToEnd(ctx context.Context, configPath, resourcePath, recommendationPa
 	if mode != "dry_run" {
 		return runDurableJob(ctx, st, plugins, policies, cfg, rec.ID, actor)
 	}
-	action, err := orchestrator.New(st, plugins, policies).ExecuteRecommendation(ctx, rec.ID, mode, actor)
+	ttl, err := cfg.Preflight.Duration()
+	if err != nil {
+		return err
+	}
+	action, err := orchestrator.New(st, plugins, policies).WithPreflightTTL(ttl).ExecuteRecommendation(ctx, rec.ID, mode, actor)
 	if err != nil {
 		return err
 	}
@@ -699,6 +710,9 @@ func validateListenAddress(addr string, authenticationEnabled bool) error {
 func runDurableJob(ctx context.Context, st store.RuntimeStore, plugins *plugin.Manager, policies *policy.Engine, cfg bootstrap.Config, id int64, actor string) error {
 	controller := safety.New(st, plugins, policies, cfg.Verification, cfg.Recommender)
 	if err := controller.ConfigureWorker(cfg.Worker); err != nil {
+		return err
+	}
+	if err := controller.ConfigurePreflight(cfg.Preflight); err != nil {
 		return err
 	}
 	if _, err := controller.Submit(ctx, id, actor); err != nil {
