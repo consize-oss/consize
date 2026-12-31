@@ -3,8 +3,6 @@ package safety
 import (
 	"math"
 	"testing"
-
-	"github.com/consize-oss/consize/internal/bootstrap"
 )
 
 func TestReplicaCountIsStrict(t *testing.T) {
@@ -17,17 +15,6 @@ func TestReplicaCountIsStrict(t *testing.T) {
 		if _, err := replicaCount(bad); err == nil {
 			t.Errorf("%v accepted", bad)
 		}
-	}
-}
-
-func TestSubmissionRefusesSettingsTheWorkerDoesNotApply(t *testing.T) {
-	for _, cfg := range []bootstrap.VerificationConfig{{WarmUp: "1m"}, {QueryStep: "1m"}, {ConsecutivePass: 2}, {ConsecutiveFail: 3}} {
-		if validateSubmission(cfg) == nil {
-			t.Errorf("%+v accepted", cfg)
-		}
-	}
-	if err := validateSubmission(bootstrap.VerificationConfig{ConsecutivePass: 1, ConsecutiveFail: 1}); err != nil {
-		t.Fatal(err)
 	}
 }
 

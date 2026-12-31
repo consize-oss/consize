@@ -227,6 +227,21 @@ func CorrelationFromContext(ctx context.Context) string {
 	return value
 }
 
+type actorContextKey struct{}
+
+// WithActor names who caused changes that a store records on its own.
+func WithActor(ctx context.Context, actor Actor) context.Context {
+	if strings.TrimSpace(actor.ID) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, actorContextKey{}, actor)
+}
+
+func ActorFromContext(ctx context.Context) (Actor, bool) {
+	actor, ok := ctx.Value(actorContextKey{}).(Actor)
+	return actor, ok
+}
+
 func NewWriter(s Store) *Writer {
 	return &Writer{store: s, now: time.Now, maxDetailsBytes: DefaultMaxDetailsBytes}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 )
@@ -18,6 +19,7 @@ type diskState struct {
 	PluginStatuses  map[string]plugin.InstanceStatus `json:"plugin_statuses"`
 	DiscoveryRuns   map[string]DiscoveryRun          `json:"discovery_runs"`
 	Collections     map[string]Collection            `json:"collections"`
+	Attempts        map[int64][]VerificationAttempt  `json:"verification_attempts"`
 	Version         int                              `json:"version"`
 	Migrations      []MigrationRecord                `json:"migrations,omitempty"`
 	Resources       map[string]resource.Resource     `json:"resources"`
@@ -33,7 +35,7 @@ type diskState struct {
 
 const (
 	minimumStateVersion = 1
-	currentStateVersion = 10
+	currentStateVersion = 11
 )
 
 // OpenDurable owns one local state file for its entire lifetime; other processes fail closed.
@@ -72,7 +74,7 @@ func OpenDurable(path string) (*Memory, error) {
 		m.Close()
 		return nil, fmt.Errorf("state schema cannot start: %w; restore a compatible backup or run `consize storage status -state %s`", err, path)
 	}
-	if state.DiscoveryRuns == nil || state.Collections == nil || state.Resources == nil || state.Recommendations == nil || state.ActionRecords == nil || state.Actions == nil || state.AuditEvents == nil || state.Jobs == nil || state.NextActionID < 1 || state.NextEventID < 1 || state.NextRecID < 1 {
+	if state.DiscoveryRuns == nil || state.Collections == nil || state.Attempts == nil || state.Resources == nil || state.Recommendations == nil || state.ActionRecords == nil || state.Actions == nil || state.AuditEvents == nil || state.Jobs == nil || state.NextActionID < 1 || state.NextEventID < 1 || state.NextRecID < 1 {
 		m.Close()
 		return nil, errors.New("invalid state schema")
 	}
@@ -91,6 +93,7 @@ func OpenDurable(path string) (*Memory, error) {
 	}
 	m.jobs = state.Jobs
 	m.collections = state.Collections
+	m.attempts = state.Attempts
 	m.discoveryRuns = state.DiscoveryRuns
 	m.pluginStatuses = state.PluginStatuses
 	m.nextActionID = state.NextActionID
@@ -227,6 +230,12 @@ func migrateState(state *diskState) (bool, error) {
 		state.Migrations = append(state.Migrations, MigrationRecord{FromVersion: 9, ToVersion: 10, Name: "plugin-runtime-health"})
 		migrated = true
 	}
+	if state.Version == 10 {
+		state.Attempts = map[int64][]VerificationAttempt{}
+		state.Version = 11
+		state.Migrations = append(state.Migrations, MigrationRecord{FromVersion: 10, ToVersion: 11, Name: "durable-verification-attempts"})
+		migrated = true
+	}
 	if state.Version != currentStateVersion {
 		return false, fmt.Errorf("unsupported state schema version %d", state.Version)
 	}
@@ -266,6 +275,20 @@ func validateState(state diskState) error {
 		}
 	}
 
+	for id, list := range state.Attempts {
+		job, ok := state.Jobs[id]
+		if !ok || len(list) > MaxVerificationAttempts {
+			return errors.New("invalid durable verification attempts")
+		}
+		seen := map[AttemptKey]bool{}
+		for _, a := range list {
+			key := AttemptKey{a.RunAttempt, a.Slot}
+			if a.JobID != id || a.ActionID != job.ActionID || a.PlanDigest == "" || a.RunAttempt < 1 || a.Slot < 0 || seen[key] || !verification.ValidCollectionStatus(a.Collection) || !a.Outcome.Valid() {
+				return errors.New("invalid durable verification attempt")
+			}
+			seen[key] = true
+		}
+	}
 	if state.Version != currentStateVersion {
 		return fmt.Errorf("state validation requires schema version %d, got %d", currentStateVersion, state.Version)
 	}
@@ -417,7 +440,7 @@ func (m *Memory) persistLocked() (err error) {
 	}()
 	state := diskState{
 		PluginStatuses: m.pluginStatuses, Version: currentStateVersion, Migrations: append([]MigrationRecord(nil), m.diagnostics.Migrations...), Resources: m.resources,
-		Recommendations: m.recs, ActionRecords: m.actionRecords, Actions: m.actions, AuditEvents: m.auditEvents, Jobs: m.jobs, Collections: m.collections, DiscoveryRuns: m.discoveryRuns,
+		Recommendations: m.recs, ActionRecords: m.actionRecords, Actions: m.actions, AuditEvents: m.auditEvents, Jobs: m.jobs, Collections: m.collections, Attempts: m.attempts, DiscoveryRuns: m.discoveryRuns,
 		NextActionID: m.nextActionID, NextEventID: m.nextEventID, NextRecID: m.nextRecID,
 	}
 	data, err := json.Marshal(state)

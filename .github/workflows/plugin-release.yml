@@ -1,0 +1,61 @@
+name: Plugin release
+
+# Runs only for a plugin tag. The signing key is held by the plugin-release
+# environment, so its protection rules decide who may publish.
+on:
+  push:
+    tags: ["plugin-*-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish plugin release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: plugin-release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the tagged source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: .go-version
+          cache: false
+
+      - name: Build and sign the release assets
+        env:
+          SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
+          TAG: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          [[ -n "$SIGNING_KEY" ]] || { echo "PLUGIN_SIGNING_KEY is not set" >&2; exit 1; }
+          key="$RUNNER_TEMP/publisher.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$SIGNING_KEY" >"$key")
+          plugin="${TAG#plugin-}"
+          PLUGIN="${plugin%-v[0-9]*}" BASE_URL="https://github.com/$REPOSITORY/releases/download/$TAG" \
+            SIGNING_KEY_FILE="$key" OUT="$RUNNER_TEMP/assets" scripts/release/plugin-release.sh
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/assets/*
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" "$RUNNER_TEMP"/assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "$TAG"

@@ -63,8 +63,8 @@ checks, whatever a client has seen.
 Show only the modes and states the safety view returns. `available: false` means
 the action must not be offered; `reason_codes` and `next_steps` say why. A
 preflight may still be requested when the only reasons are `resource_busy`,
-`metrics_unavailable` or `verification_unsupported`, which block execution but
-not the checks.
+`metrics_unavailable`, `verification_unsupported` or `plugin_blocked`, which
+block execution but not the checks.
 
 | Policy state | Meaning |
 |---|---|
@@ -106,6 +106,7 @@ generated from the server's types.
 | `verification_disabled`, `worker_unavailable` | Enable verification; use a durable store |
 | `resource_busy` | Finish or reconcile the other action on this resource |
 | `verification_unsupported`, `metrics_unavailable` | Fix the verification or metrics configuration |
+| `plugin_blocked` | The action or metrics plugin is disabled or revoked |
 | `preflight_busy` | Retry after `Retry-After` |
 | `preflight_not_running` | It has finished, or another process runs it |
 | `plan_rejected` (operation) | The live workload no longer matches the recommendation, or the change exceeds what the plugin will plan |

@@ -11,6 +11,12 @@ import (
 // The row lock covers only the claim/state transaction, never a provider call.
 // Lease comparisons use the database clock so worker host clock skew cannot extend ownership.
 func (p *Postgres) updateWorkerJob(ctx context.Context, id int64, mutate func(Job, time.Time) (Job, string, error)) (Job, error) {
+	return p.updateWorkerJobWith(ctx, id, mutate, nil)
+}
+
+// updateWorkerJobWith also runs extra inside the same transaction, after the
+// job row is written and before commit, so a related append is atomic with it.
+func (p *Postgres) updateWorkerJobWith(ctx context.Context, id int64, mutate func(Job, time.Time) (Job, string, error), extra func(pgx.Tx, Job, time.Time) error) (Job, error) {
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
 		return Job{}, err
@@ -34,6 +40,11 @@ func (p *Postgres) updateWorkerJob(ctx context.Context, id int64, mutate func(Jo
 	}
 	if _, err = tx.Exec(ctx, `UPDATE jobs SET state=$2,next_run=$3,payload=$4,updated_at=$5 WHERE id=$1`, id, job.State, job.NextRun, payload, job.UpdatedAt); err != nil {
 		return Job{}, err
+	}
+	if extra != nil {
+		if err = extra(tx, job, now.UTC()); err != nil {
+			return Job{}, err
+		}
 	}
 	if message != "" {
 		rec, err := getJSONTx[Recommendation](ctx, tx, nil, `SELECT payload FROM recommendations WHERE id=$1 FOR UPDATE`, job.RecommendationID)

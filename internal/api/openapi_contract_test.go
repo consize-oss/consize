@@ -36,7 +36,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"GET /api/discovery/runs", "POST /api/discovery/runs", "GET /api/evidence/collections", "POST /api/evidence/collections", "GET /api/evidence/quality", "GET /api/plugins", "GET /api/resources", "GET /api/resources/inventory", "POST /api/discovery",
 		"POST /api/recommendations/generate", "POST /api/recommendations/{recommendation_id}/execute",
 		"POST /api/recommendations/{recommendation_id}/plan", "POST /api/recommendations/{recommendation_id}/recover", "POST /api/recommendations/{recommendation_id}/reconcile",
-		"POST /api/resources", "POST /api/recommendations/{recommendation_id}/cancel",
+		"POST /api/resources", "POST /api/recommendations/{recommendation_id}/cancel", "GET /api/recommendations",
 		"GET /api/policies", "GET /api/policies/{policy_id}", "POST /api/policies/validate", "POST /api/policies/reload",
 		"GET /api/recommendations/{recommendation_id}/safety", "POST /api/recommendations/{recommendation_id}/evaluate",
 		"POST /api/recommendations/{recommendation_id}/preflight", "GET /api/recommendations/{recommendation_id}/preflights",

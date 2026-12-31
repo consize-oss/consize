@@ -38,6 +38,9 @@ func (p *Postgres) CreateJob(ctx context.Context, job Job) (Job, error) {
 	if job.Resource.ID != rec.ResourceID || job.Plan.ResourceID != rec.ResourceID || job.Plan.PluginID != rec.PluginID || job.Plan.ActionType != rec.ActionType {
 		return Job{}, errors.New("job resource or plan does not match its recommendation")
 	}
+	if err := validateJobVerification(nil, job); err != nil {
+		return Job{}, err
+	}
 	job.Version = 1
 	job.State, job.UpdatedAt, job.NextRun = "prepared", p.now().UTC(), p.now().UTC()
 	payload, _ := marshal(job)
@@ -109,10 +112,11 @@ func (p *Postgres) persistJobEffects(ctx context.Context, tx pgx.Tx, job Job, me
 		correlationID = fmt.Sprintf("action-%d", job.ActionID)
 	}
 	var previousID string
-	if err := tx.QueryRow(ctx, `SELECT id FROM audit_events WHERE correlation_id=$1 ORDER BY recorded_at DESC,id DESC LIMIT 1`, correlationID).Scan(&previousID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, latestActionEventSQL, correlationID).Scan(&previousID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err := insertAuditEvent(ctx, tx, canonicalActionAudit(event, correlationID, previousID)); err != nil {
+	actionAudit := canonicalActionAudit(event, correlationID, previousID)
+	if err := insertAuditEvent(ctx, tx, actionAudit); err != nil {
 		return err
 	}
 	nextRecommendation := recommendationStatusForJob(job.State)
@@ -120,11 +124,17 @@ func (p *Postgres) persistJobEffects(ctx context.Context, tx pgx.Tx, job Job, me
 	if job.State == "cancelled" && rec.Status == RecommendationExecuting {
 		nextRecommendation = RecommendationFailed
 	}
+	previous := rec.Status
 	if nextRecommendation != "" && ValidRecommendationTransition(rec.Status, nextRecommendation) {
 		rec.Status = nextRecommendation
 		rec.StatusReason = message
 	}
 	rec.PolicyID, rec.UpdatedAt = job.Policy.PolicyID, now
+	if rec.Status != previous {
+		if err := insertAuditEvent(ctx, tx, jobRecommendationAudit(rec, previous, job, correlationID, actionAudit.ID, now)); err != nil {
+			return err
+		}
+	}
 	recPayload, _ := marshal(rec)
 	if _, err := tx.Exec(ctx, `UPDATE recommendations SET status=$2,payload=$3,updated_at=$4 WHERE id=$1`, rec.ID, rec.Status, recPayload, now); err != nil {
 		return err

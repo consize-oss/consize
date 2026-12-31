@@ -92,6 +92,7 @@ plugins:
           - reference/resource-registry.md
           - reference/evidence.md
           - reference/verification.md
+          - reference/recommendation-lifecycle.md
           - reference/supported-platforms.md
           - reference/plugin-sdk.md: Plugin SDK author guide
           - reference/api.md
@@ -126,6 +127,7 @@ nav:
       - Resource Registry: reference/resource-registry.md
       - Evidence and Provenance: reference/evidence.md
       - Verification Model: reference/verification.md
+      - Recommendation Lifecycle: reference/recommendation-lifecycle.md
       - Recommendation and Action Contracts: engineering/recommendation-action-contracts.md
       - Durable Storage: engineering/durable-storage.md
       - Durable Workers: engineering/durable-workers.md
@@ -133,6 +135,7 @@ nav:
       - Proposal and Attempt Decision: engineering/adr-0002-proposals-attempts-and-evidence.md
       - Supported Platforms: reference/supported-platforms.md
       - Plugin SDK: reference/plugin-sdk.md
+      - Plugin distribution: reference/plugin-distribution.md
       - API Reference: reference/api.md
       - Audit Subsystem: engineering/audit-subsystem.md
       - Runtime Data and Demo Isolation: engineering/runtime-data.md

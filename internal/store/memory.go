@@ -21,6 +21,7 @@ type Memory struct {
 	pluginStatuses          map[string]plugin.InstanceStatus
 	discoveryRuns           map[string]DiscoveryRun
 	collections             map[string]Collection
+	attempts                map[int64][]VerificationAttempt
 	path                    string
 	lockFile                *os.File
 	poison                  error
@@ -48,6 +49,7 @@ func NewMemory() *Memory {
 		pluginStatuses:          map[string]plugin.InstanceStatus{},
 		jobs:                    map[int64]Job{},
 		collections:             map[string]Collection{},
+		attempts:                map[int64][]VerificationAttempt{},
 		discoveryRuns:           map[string]DiscoveryRun{},
 		now:                     time.Now,
 		resources:               map[string]resource.Resource{},
@@ -178,67 +180,55 @@ func (m *Memory) CreateRecommendation(ctx context.Context, rec Recommendation) (
 	if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
 		return Recommendation{}, errors.New("recommendation expiry must be in the future")
 	}
+	rec = withRecommendationDefaults(rec, now)
 
-	replacements := map[int64]Recommendation{}
-	for id, prior := range m.recs {
-		duplicate, replace, err := boundRecommendationMatch(rec, prior, now)
+	ids := make([]int64, 0, len(m.recs))
+	for id := range m.recs {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	replacements := []Recommendation{}
+	var existing *Recommendation
+	for _, id := range ids {
+		prior := m.recs[id]
+		duplicate, replace, err := matchRecommendation(rec, prior, now)
 		if err != nil {
 			return Recommendation{}, err
 		}
 		if duplicate {
-			return clone(prior), nil
+			existing = &prior
 		}
 		if replace {
-			replacements[id] = prior
+			replacements = append(replacements, prior)
 		}
 	}
-
-	if !rec.ExpiresAt.IsZero() && !rec.ExpiresAt.After(now) {
-		return Recommendation{}, errors.New("recommendation expiry must be in the future")
+	if existing != nil {
+		return clone(*existing), nil
 	}
+
 	rec.ID = m.nextRecID
 	m.nextRecID++
-	rec.SchemaVersion = ContractVersion
-	if rec.AlgorithmVersion == "" {
-		rec.AlgorithmVersion = "1"
-	}
-	if rec.RecommendationType == "" {
-		rec.RecommendationType = rec.ActionType
-	}
-	if rec.Current == nil {
-		rec.Current = map[string]any{}
-	}
-	if rec.Proposed == nil {
-		rec.Proposed = map[string]any{}
-	}
-	if rec.Parameters == nil {
-		rec.Parameters = map[string]any{}
-	}
-	if rec.Status == "" {
-		rec.Status = RecommendationPending
-	}
-	if rec.Status != RecommendationPending {
-		return Recommendation{}, errors.New("new recommendation must start pending")
-	}
-	if rec.SavingsEstimate.Classification == "" {
-		rec.SavingsEstimate = SavingsEstimate{Classification: SavingsEstimated, AmountMonthly: rec.EstimatedSavingsMonthly, CalculatedAt: now}
-	}
-	rec.CreatedAt = now
-	rec.UpdatedAt = now
-	for id, prior := range replacements {
+	events := []audit.Event{}
+	for _, prior := range replacements {
 		updated := prior
 		updated.Status = RecommendationSuperseded
 		updated.SupersededBy = rec.ID
-		updated.StatusReason = "new headroom inputs"
+		updated.StatusReason = ReasonSupersededInputs
 		updated.UpdatedAt = now
-		m.recs[id] = updated
+		m.recs[updated.ID] = updated
+		events = append(events, recommendationAudit(ctx, updated, prior.Status, ReasonSupersededInputs, now))
 	}
 	m.recs[rec.ID] = clone(rec)
+	events = append(events, recommendationAudit(ctx, rec, "", "", now))
+	for _, event := range events {
+		m.recordRecommendationLocked(event)
+	}
 	if err := m.persistLocked(); err != nil {
-		for id, prior := range replacements {
-			m.recs[id] = prior
+		for _, prior := range replacements {
+			m.recs[prior.ID] = prior
 		}
 		delete(m.recs, rec.ID)
+		m.forgetAuditLocked(events)
 		m.nextRecID--
 		return Recommendation{}, err
 	}
@@ -266,7 +256,7 @@ func (m *Memory) ListRecommendations(context.Context) ([]Recommendation, error) 
 	return clone(out), nil
 }
 
-func (m *Memory) TransitionRecommendation(_ context.Context, id int64, status RecommendationStatus, reason string) error {
+func (m *Memory) TransitionRecommendation(ctx context.Context, id int64, status RecommendationStatus, reason string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.recs[id]
@@ -276,14 +266,16 @@ func (m *Memory) TransitionRecommendation(_ context.Context, id int64, status Re
 	if !ValidRecommendationTransition(rec.Status, status) {
 		return fmt.Errorf("%w: recommendation %s -> %s", ErrInvalidTransition, rec.Status, status)
 	}
+	previous := rec.Status
 	rec.Status = status
 	rec.StatusReason = reason
 	rec.UpdatedAt = m.now().UTC()
 	m.recs[id] = rec
+	m.recordRecommendationLocked(recommendationAudit(ctx, rec, previous, "", rec.UpdatedAt))
 	return m.persistLocked()
 }
 
-func (m *Memory) SupersedeRecommendation(_ context.Context, id, replacementID int64, reason string) error {
+func (m *Memory) SupersedeRecommendation(ctx context.Context, id, replacementID int64, reason string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	rec, ok := m.recs[id]
@@ -300,11 +292,13 @@ func (m *Memory) SupersedeRecommendation(_ context.Context, id, replacementID in
 	if !ValidRecommendationTransition(rec.Status, RecommendationSuperseded) {
 		return fmt.Errorf("%w: recommendation %s -> %s", ErrInvalidTransition, rec.Status, RecommendationSuperseded)
 	}
+	previous := rec.Status
 	rec.Status = RecommendationSuperseded
 	rec.SupersededBy = replacementID
 	rec.StatusReason = reason
 	rec.UpdatedAt = m.now().UTC()
 	m.recs[id] = rec
+	m.recordRecommendationLocked(recommendationAudit(ctx, rec, previous, "", rec.UpdatedAt))
 	return m.persistLocked()
 }
 
@@ -433,7 +427,7 @@ func (m *Memory) CreateActionEvent(ctx context.Context, event ActionEvent) (Acti
 		event.Parameters = map[string]any{}
 	}
 	m.actions[event.ID] = clone(event)
-	previousID := ""
+	var previousID string
 	correlationID := audit.CorrelationFromContext(ctx)
 	if action, ok := m.actionRecords[event.ActionID]; ok && action.CorrelationID != "" {
 		correlationID = action.CorrelationID
@@ -441,11 +435,7 @@ func (m *Memory) CreateActionEvent(ctx context.Context, event ActionEvent) (Acti
 	if correlationID == "" {
 		correlationID = fmt.Sprintf("action-%d", event.ActionID)
 	}
-	for id, candidate := range m.auditEvents {
-		if candidate.CorrelationID == correlationID && (previousID == "" || candidate.RecordedAt.After(m.auditEvents[previousID].RecordedAt)) {
-			previousID = id
-		}
-	}
+	previousID = latestActionEvent(m.auditEvents, correlationID)
 	auditEvent := canonicalActionAudit(event, correlationID, previousID)
 	if err := auditEvent.Validate(); err != nil {
 		delete(m.actions, event.ID)

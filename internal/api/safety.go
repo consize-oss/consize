@@ -142,6 +142,7 @@ var nextSteps = map[string]string{
 	safety.BlockerVerification:      "Fix the verification settings; see the verification reference.",
 	safety.BlockerMetrics:           "Configure a metrics plugin that supports time windows for this resource.",
 	safety.BlockerResourceBusy:      "Finish or reconcile the other action on this resource first.",
+	safety.BlockerPlugin:            "Activate a trusted release of the action and metrics plugins.",
 	"policy_denied":                 "Read the decision reasons; change the recommendation or ask a policy owner.",
 	"policy_recommend_only":         "Policy allows advice only; apply the change outside Consize if appropriate.",
 }
@@ -360,7 +361,7 @@ func (s *Server) unavailable(ctx context.Context, t subject, mode string, decisi
 	if !s.cfg.Verification.Enabled {
 		return out, nil
 	}
-	blockers, err := s.controller.SubmitBlockers(ctx, t.res)
+	blockers, err := s.controller.SubmitBlockers(ctx, t.res, t.rec.PluginID)
 	return append(out, blockers...), err
 }
 
@@ -539,7 +540,7 @@ func (s *Server) handlePreflightStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// A preflight changes nothing, so only what stops the checks refuses it.
 	reasons = slices.DeleteFunc(reasons, func(code string) bool {
-		return code == safety.BlockerResourceBusy || code == safety.BlockerMetrics || code == safety.BlockerVerification
+		return code == safety.BlockerResourceBusy || code == safety.BlockerMetrics || code == safety.BlockerVerification || code == safety.BlockerPlugin
 	})
 	if len(reasons) > 0 {
 		c := Conflict{Error: "preflight is not available for this mode: " + strings.Join(reasons, ", "), Code: reasons[0], Revision: revision, Decision: &decision}

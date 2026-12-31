@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,8 @@ import (
 	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
+	"github.com/consize-oss/consize/pkg/plugin"
+	k8splugin "github.com/consize-oss/consize/pkg/plugins/kubernetes"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -308,7 +311,7 @@ func TestSafetyViewReportsWhatSubmissionWouldRefuse(t *testing.T) {
 	}
 
 	cfg := s.cfg.Verification
-	cfg.WarmUp = "1m"
+	cfg.WarmUp = "48h"
 	other, st, _ := apiFixture(t)
 	changed := other.cfg
 	changed.Verification = cfg
@@ -319,5 +322,29 @@ func TestSafetyViewReportsWhatSubmissionWouldRefuse(t *testing.T) {
 	got = safetyMode(t, configured, "approved")
 	if got.Available || !slices.Contains(got.ReasonCodes, safety.BlockerVerification) {
 		t.Fatalf("unsupported verification offered: %+v", got)
+	}
+}
+
+type revokedPlugin struct{ *k8splugin.Plugin }
+
+func (revokedPlugin) NewChangesBlocked() error { return errors.New("release revoked") }
+func (revokedPlugin) AllCallsBlocked() error   { return nil }
+
+func TestSafetyViewReportsBlockedPlugin(t *testing.T) {
+	s, _, client := apiFixture(t)
+	manager := plugin.NewManager()
+	if err := manager.RegisterAction(revokedPlugin{k8splugin.NewWithPatcher(k8splugin.NewK8sPatcherFromClient(client))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RegisterMetrics(apiMetrics{}); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := NewServer(s.st, manager, s.policies, s.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := safetyMode(t, blocked, "approved")
+	if got.Available || !slices.Contains(got.ReasonCodes, safety.BlockerPlugin) {
+		t.Fatalf("revoked plugin offered: %+v", got)
 	}
 }

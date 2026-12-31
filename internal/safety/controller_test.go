@@ -99,6 +99,8 @@ type testMetrics struct {
 	now             *time.Time
 	action          *testAction
 	failed, missing bool
+	// read, when set, shapes each post-action read; it may return an error.
+	read func(start, end time.Time, s plugin.MetricsSnapshot) (plugin.MetricsSnapshot, error)
 }
 
 func (m *testMetrics) ID() string { return "test-metrics" }
@@ -130,6 +132,12 @@ func (m *testMetrics) ReadMetricsBetween(_ context.Context, _ resource.Resource,
 	}
 	s.Window = end.Sub(start).String()
 	s.CollectedAt = end
+	if m.read != nil && m.action.state == plugin.StateApplied {
+		var err error
+		if s, err = m.read(start, end, s); err != nil {
+			return plugin.MetricsSnapshot{}, err
+		}
+	}
 	return testevidence.Attach(s), nil
 }
 func (m *testMetrics) snapshot(memory float64) plugin.MetricsSnapshot {

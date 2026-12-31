@@ -63,14 +63,22 @@ const (
 	BlockerVerification = "verification_unsupported"
 	BlockerMetrics      = "metrics_unavailable"
 	BlockerResourceBusy = "resource_busy"
+	BlockerPlugin       = "plugin_blocked"
 )
 
 // SubmitBlockers lists why Submit would refuse any change to this resource. It
 // lets a client be told before trying; Submit still enforces each itself.
-func (c *Controller) SubmitBlockers(ctx context.Context, res resource.Resource) ([]string, error) {
+func (c *Controller) SubmitBlockers(ctx context.Context, res resource.Resource, actionPluginID string) ([]string, error) {
 	var out []string
-	if _, _, _, err := durations(c.cfg); err != nil || validateSubmission(c.cfg) != nil {
+	_, _, _, durationErr := durations(c.cfg)
+	if _, err := verification.RuleSetFromConfig(c.cfg); err != nil || durationErr != nil {
 		out = append(out, BlockerVerification)
+	}
+	for _, id := range []string{actionPluginID, c.cfg.MetricsPluginID} {
+		if c.plugins.NewChangesBlocked(id) != nil {
+			out = append(out, BlockerPlugin)
+			break
+		}
 	}
 	metrics, err := c.plugins.MetricsPlugin(c.cfg.MetricsPluginID, res.Type)
 	if _, windowed := metrics.(plugin.WindowedMetricsPlugin); err != nil || !windowed {
@@ -179,9 +187,6 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if _, _, _, err := durations(c.cfg); err != nil {
 		return store.Job{}, err
 	}
-	if err := validateSubmission(c.cfg); err != nil {
-		return store.Job{}, err
-	}
 	rec, err := c.st.GetRecommendation(ctx, id)
 	if err != nil {
 		return store.Job{}, err
@@ -200,11 +205,17 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if err != nil {
 		return store.Job{}, err
 	}
+	// Checked here because plugin errors are sanitized and would hide the reason.
+	for _, id := range []string{rec.PluginID, c.cfg.MetricsPluginID} {
+		if err := c.plugins.NewChangesBlocked(id); err != nil {
+			return store.Job{}, fmt.Errorf("%s: %w", id, err)
+		}
+	}
 	recoverable, ok := action.(plugin.RecoverableActionPlugin)
 	if !ok {
 		return store.Job{}, errors.New("action plugin must implement inspection, readiness and rollback")
 	}
-	decision := c.policies.EvaluateRequest(ctx, policyRequest(rec, res, action.Manifest(), actor))
+	decision := c.policies.EvaluateRequest(ctx, PolicyRequest(rec, res, action.Manifest(), actor))
 	if decision.Decision == policy.DecisionBlocked || decision.Decision == policy.DecisionRecommendOnly {
 		return store.Job{}, fmt.Errorf("policy blocked execution: %s", strings.Join(decision.Reasons, "; "))
 	}
@@ -416,7 +427,10 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 				}
 			}
 		}()
-		action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+			return store.Job{}, err
+		}
+		action, err := c.capturedRelease(job)
 		if err != nil {
 			return store.Job{}, err
 		}
@@ -504,7 +518,10 @@ func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out
 			}
 			resultErr = store.ErrNotFound
 		}()
-		action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+			return Reconciliation{}, err
+		}
+		action, err := c.capturedRelease(job)
 		if err != nil {
 			return Reconciliation{}, err
 		}
@@ -586,6 +603,11 @@ func persistContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 func (c *Controller) save(ctx context.Context, job store.Job, state, message string) error {
+	return c.saveAt(ctx, job, state, message, c.now().Add(5*time.Second))
+}
+
+// saveAt persists a state change and the time the job is next due.
+func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message string, next time.Time) error {
 	ctx, cancel := persistContext(ctx)
 	defer cancel()
 	job.State = state
@@ -599,7 +621,14 @@ func (c *Controller) save(ctx context.Context, job store.Job, state, message str
 		job.LastError = message
 	}
 	job.Attempts = 0
-	job.NextRun = c.now().Add(5 * time.Second)
+	job.NextRun = next
+	// A run that is still collecting ends with the verification phase, so health
+	// never reports a pending verification for a job that has moved on.
+	if run := job.VerificationRun; run != nil && !run.State.Terminal() && state != "verifying" {
+		if canceled, err := run.Cancel(c.now(), "the job left the verification phase as "+state+" before the run reached a conclusion"); err == nil {
+			job.VerificationRun = &canceled
+		}
+	}
 	return c.st.SaveJob(ctx, job, message)
 }
 
@@ -641,7 +670,17 @@ func (c *Controller) beginWindow(ctx context.Context, job store.Job, rollback bo
 	if rollback {
 		state = "rollback_verifying"
 	}
-	return c.save(ctx, job, state, "Healthy rollout confirmed; isolated metrics verification scheduled")
+	next := c.now().Add(5 * time.Second)
+	if !rollback && job.VerificationPlan != nil {
+		// A sealed plan drives repeated observations. The run's deadline is the
+		// job's deadline from here on and is never moved.
+		run, err := verification.NewRun(*job.VerificationPlan, 1, job.WindowStart)
+		if err != nil {
+			return c.save(ctx, job, "manual_intervention", "Verification run could not start: "+err.Error())
+		}
+		job.VerificationRun, job.Deadline = &run, run.Deadline
+	}
+	return c.saveAt(ctx, job, state, "Healthy rollout confirmed; isolated metrics verification scheduled", next)
 }
 
 func matchingRelease(plan plugin.ActionPlan, action plugin.ActionPlugin) error {
@@ -657,8 +696,28 @@ func matchingRelease(plan plugin.ActionPlan, action plugin.ActionPlugin) error {
 	return nil
 }
 
+func (c *Controller) capturedRelease(job store.Job) (plugin.ActionPlugin, error) {
+	return c.plugins.ActionRelease(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType, job.Plan.PluginVersion, job.Plan.PluginArtifactDigest)
+}
+
+// dispatchBlocked reports why a queued plan may no longer start its change. An
+// earlier release is available for recovery only.
+func (c *Controller) dispatchBlocked(plan plugin.ActionPlan, resourceType string) error {
+	if err := c.plugins.NewChangesBlocked(plan.PluginID); err != nil {
+		return err
+	}
+	current, err := c.plugins.ActionPlugin(plan.PluginID, resourceType, plan.ActionType)
+	if err != nil {
+		return nil // The caller's own lookup reports and retries this.
+	}
+	return matchingRelease(plan, current)
+}
+
 func (c *Controller) step(ctx context.Context, job store.Job) error {
-	action, err := c.plugins.ActionPlugin(job.Plan.PluginID, job.Resource.Type, job.Plan.ActionType)
+	if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+		return c.save(ctx, job, "manual_intervention", err.Error()+"; then run operator recovery")
+	}
+	action, err := c.capturedRelease(job)
 	if err != nil {
 		return c.retry(ctx, job, err)
 	}
@@ -679,7 +738,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	if state != plugin.StateOriginal && state != plugin.StateApplied {
 		return c.save(ctx, job, "manual_intervention", "Plugin returned an unknown resource state")
 	}
-	if !job.Deadline.IsZero() && !c.now().Before(job.Deadline) {
+	// A verification run owns its own deadline and records how it ended.
+	runOwnsDeadline := job.State == "verifying" && job.VerificationRun != nil
+	if !runOwnsDeadline && !job.Deadline.IsZero() && !c.now().Before(job.Deadline) {
 		if job.State == "prepared" {
 			return c.save(ctx, job, "cancelled", "Prepared action expired before dispatch")
 		}
@@ -694,6 +755,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		return c.save(ctx, job, "applying", "Apply intent persisted before infrastructure mutation")
 	case "applying":
 		if state == plugin.StateOriginal {
+			if err := c.dispatchBlocked(job.Plan, job.Resource.Type); err != nil {
+				return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
+			}
 			checker, ok := action.(plugin.PreflightActionPlugin)
 			if !ok {
 				return c.save(ctx, job, "cancelled", "Action plugin cannot perform live preflight; no mutation performed")
@@ -788,6 +852,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.fail(ctx, job, "Workload readiness lost: "+err.Error(), job.Verification.RollbackOnFailure)
 			}
 			return c.retry(ctx, job, err)
+		}
+		if !rollback && job.VerificationRun != nil {
+			return c.observe(ctx, job)
 		}
 		wait, _, _, err := durations(job.Verification)
 		if err != nil {

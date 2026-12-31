@@ -45,7 +45,7 @@ The `worker` object in local JSON configuration controls polling, claim leases, 
 | `CONSIZE_SLI_ERROR_EXPR` | unset (off) | Optional PromQL expression for an app-level error-rate signal. Off by default until you provide app-level labels. |
 | `CONSIZE_SLI_P99_EXPR` | unset (off) | Optional PromQL expression for an app-level p99 latency signal |
 
-The `verification` object in local JSON configuration also accepts optional rule settings: `max_memory_p95_increase_bytes`, `max_cpu_p95_increase_cores`, `min_available_ratio`, `warning_policy` (`complete` or `review`) and `advisory_checks`. Omitted values use conservative defaults and unsafe or contradictory values are rejected. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are accepted by the rule engine but refused at submission until the worker applies them (CON-35). See [Verification model](verification.md).
+The `verification` object in local JSON configuration also accepts optional rule settings: `max_memory_p95_increase_bytes`, `max_cpu_p95_increase_cores`, `min_available_ratio`, `warning_policy` (`complete` or `review`) and `advisory_checks`. Omitted values use conservative defaults and unsafe or contradictory values are rejected. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are applied by the verification worker. See [Verification model](verification.md).
 
 Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttling), verification still runs, see [The Safety Net](../concepts/safety-net.md) for the default signal set and verdict logic.
 
@@ -59,6 +59,12 @@ Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttlin
 | `CONSIZE_DB_FILTER` | unset | Optional filter limiting which DB instances are collected |
 
 For the exact IAM permissions these require, see [Production Installation](../getting-started/installation.md#cloud-provider-credentials). For which providers and services are supported at all, see [Supported Platforms](supported-platforms.md).
+
+## Recommendation lifetime
+
+Set `recommender.recommendation_ttl` in the configuration file to a duration from
+`1m` to `720h`. The default is `24h`. An invalid value stops startup. See
+[Recommendation lifecycle](recommendation-lifecycle.md#expiry).
 
 ## Recommendation retention
 

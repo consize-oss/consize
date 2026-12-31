@@ -26,6 +26,7 @@ type Job struct {
 
 	Result           *verification.Result         `json:"verification_result,omitempty"`
 	VerificationPlan *verification.Plan           `json:"verification_plan,omitempty"`
+	VerificationRun  *verification.Run            `json:"verification_run,omitempty"`
 	PluginResult     *plugin.ActionResult         `json:"plugin_result,omitempty"`
 	ID               int64                        `json:"id"`
 	ActionID         int64                        `json:"action_id"`
@@ -60,6 +61,7 @@ type JobStore interface {
 	CreateJob(context.Context, Job) (Job, error)
 	SaveJob(context.Context, Job, string) error
 	ListJobs(context.Context) ([]Job, error)
+	VerificationAttemptStore
 }
 
 func (m *Memory) CreateJob(_ context.Context, job Job) (Job, error) {
@@ -90,6 +92,9 @@ func (m *Memory) CreateJob(_ context.Context, job Job) (Job, error) {
 	}
 	if _, exists := m.activeJobByResource[job.Resource.ID]; exists {
 		return Job{}, errors.New("resource already has an active or unresolved action")
+	}
+	if err := validateJobVerification(nil, job); err != nil {
+		return Job{}, err
 	}
 	job.Version = 1
 	job.State = "prepared"
@@ -142,12 +147,7 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	if action, ok := m.actionRecords[job.ActionID]; ok && action.CorrelationID != "" {
 		correlationID = action.CorrelationID
 	}
-	previousID := ""
-	for id, candidate := range m.auditEvents {
-		if candidate.CorrelationID == correlationID && (previousID == "" || candidate.RecordedAt.After(m.auditEvents[previousID].RecordedAt) || (candidate.RecordedAt.Equal(m.auditEvents[previousID].RecordedAt) && id > previousID)) {
-			previousID = id
-		}
-	}
+	previousID := latestActionEvent(m.auditEvents, correlationID)
 	auditEvent := canonicalActionAudit(event, correlationID, previousID)
 	m.auditEvents[auditEvent.ID] = clone(auditEvent)
 	m.auditIdempotencyIndex[auditEvent.IdempotencyKey] = auditEvent.ID
@@ -157,6 +157,7 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	if job.State == "cancelled" && rec.Status == RecommendationExecuting {
 		nextRecommendation = RecommendationFailed
 	}
+	previous := rec.Status
 	if nextRecommendation != "" && ValidRecommendationTransition(rec.Status, nextRecommendation) {
 		rec.Status = nextRecommendation
 		rec.StatusReason = message
@@ -164,6 +165,9 @@ func (m *Memory) jobEventLocked(job Job, message string) {
 	rec.PolicyID = job.Policy.PolicyID
 	rec.UpdatedAt = m.now().UTC()
 	m.recs[job.RecommendationID] = rec
+	if rec.Status != previous {
+		m.recordRecommendationLocked(jobRecommendationAudit(rec, previous, job, correlationID, auditEvent.ID, rec.UpdatedAt))
+	}
 	if action, ok := m.actionRecords[job.ActionID]; ok {
 		if next := actionStatusForJob(job.State); next != "" && ValidActionTransition(action.Status, next) {
 			action.Status = next

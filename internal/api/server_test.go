@@ -145,8 +145,13 @@ func TestReviewCannotExecuteAndSubmissionIsDurableAndIdempotent(t *testing.T) {
 	if len(preflightEvents) != 2 || preflightEvents[0].Type != "preflight.started" || preflightEvents[1].Type != "preflight.passed" {
 		t.Fatalf("dry run preflight events: %#v", preflightEvents)
 	}
-	if len(auditPage.Events) != 3 {
+	if len(auditPage.Events) != 4 {
 		t.Fatalf("plan audit chain has %d events: %#v", len(auditPage.Events), auditPage.Events)
+	}
+	lifecycle := auditPage.Events[2]
+	if lifecycle.Type != "recommendation.planned" || lifecycle.Actor.Type != "user" || lifecycle.Actor.ID != "local-operator" ||
+		lifecycle.Details["previous_status"] != "pending" || lifecycle.Details["status"] != "planned" {
+		t.Fatalf("plan did not record who moved the recommendation: %#v", lifecycle)
 	}
 	// The plan is recorded after its checks, so it chains from their outcome.
 	if auditPage.Events[1].CausationID != preflightEvents[1].ID {

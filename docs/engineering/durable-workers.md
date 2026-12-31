@@ -69,6 +69,14 @@ stateDiagram-v2
 
 Claims and retries are attempt records attached to these states, not extra logical actions. Other nonterminal phases can also require manual attention after a fixed deadline, invalid configuration or unrecoverable failure.
 
+## Verification attempts
+
+Each observation of a verification run is stored as an append-only attempt: its slot, collection status, outcome, whether it counted, the evaluation and the evidence it was judged on. A slot is one query-step interval counted from the start of the run. A run holds at most one attempt per slot, so a duplicate delivery, a worker takeover that collects again, or a manual refresh in the same interval cannot add to a streak. The first write wins and a later write for the same slot changes nothing.
+
+An attempt is saved in the same transaction as the job update that accounts for it, and only by the worker that holds the current lease. It creates no action event or audit record: an observation is not a workflow transition. History is never trimmed; a job that reaches 5000 attempts is an error to escalate. The sealed verification plan cannot be replaced, added or removed after the job exists, and a run cannot move its deadline.
+
+JSON schema 11 and PostgreSQL migration 009 add attempt storage. Both are additive: existing jobs keep working and start no run. The PostgreSQL table rejects updates and deletes.
+
 ## Retries and recovery
 
 Provider unavailability, missing capabilities, timeouts and uncertain acknowledgements have sanitized failure codes. Retries use exponential backoff from 5 seconds, capped at 160 seconds plus deterministic jitter of less than 25%. The configured attempt cap and existing fixed action/verification deadlines both apply. Transitions reset the per-phase retry counter; attempt history remains.
@@ -115,3 +123,14 @@ CI=true go test ./internal/store -run PostgresWorker -v -count=1
 ```
 
 Tests cover competing connections and subprocesses, lease expiry and stale writes, heartbeat loss, cancellation races, interrupted phases, lost apply/rollback acknowledgements, immutable intent, audit transaction failure, schema upgrades, API contracts and bounded contention soak. Live provider qualification remains separate from deterministic store/controller tests and must be recorded against the exact release commit.
+
+## Verification run lifecycle
+
+When the verification window opens the worker creates a run from the sealed plan and fixes its deadline. The job is then claimed every few seconds so drift and readiness checks keep their cadence, but metrics are read at most once per query step after warm-up. Each observation is recorded atomically with the job through the fenced lease, one per `(job, run attempt, slot)`, so a restart, a lease takeover or a duplicate claim cannot count a slot twice.
+
+- A restart resumes the stored run and never restarts its clock.
+- A crash between the run concluding and the job transition is repaired on the next claim.
+- Leaving `verifying` for any other state cancels an open run.
+- A failed run, or an expired run with a rollback policy, requests rollback once.
+- An expired run without a rollback policy, a changed plan, or a full attempt history sends the job to manual intervention.
+- Failed collections store fixed, provider-free reasons. Provider error text is never persisted.

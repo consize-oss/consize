@@ -10,6 +10,9 @@ import (
 // ValidateCapabilities rejects enabled workflows that cannot use their configured
 // plugins. Disabled workflows may leave their bindings empty.
 func ValidateCapabilities(m *plugin.Manager, cfg Config) error {
+	if _, err := cfg.Recommender.TTL(); err != nil {
+		return err
+	}
 	if _, err := quality.Resolve(cfg.Recommender.Quality, quality.Recommendation, false, cfg.Recommender.ConfidenceProfile == "lab"); err != nil {
 		return fmt.Errorf("recommender.quality: %w", err)
 	}
