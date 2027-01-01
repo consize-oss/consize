@@ -34,6 +34,58 @@ Startup runs the same migration path before serving traffic or processing jobs. 
 
 Plugins do not own or alter core tables. Plugin-specific values are serialized inside the versioned core contracts.
 
+## Identity data
+
+Human accounts are stored in PostgreSQL only. Migration `010_identity.sql` adds the tables, and the [authentication and access design](authentication-and-access-draft.md) and [ADR 0005](adr-0005-authentication-and-access.md) say how they are used. The migration uses `gen_random_uuid()`, which is built in from PostgreSQL 13. The integration tests run on PostgreSQL 17.
+
+| Table | Holds |
+| --- | --- |
+| `users`, `user_identifiers` | Accounts and their normalized username and email, in one shared namespace |
+| `password_credentials` | A password hash in PHC form, with its parameters |
+| `mfa_factors` | Sealed TOTP secrets, and passkey public keys with their signature counters |
+| `recovery_codes` | Salted hashes of single-use recovery codes |
+| `auth_sessions` | Session token hashes with idle and absolute expiry |
+| `external_identities` | SSO identities, keyed by issuer and subject |
+| `one_time_tokens`, `invitations` | Setup, invitation, email verification and password-reset tokens (hashes only) and invitations |
+| `identity_instance` | One row: setup completion and sign-in settings |
+
+The database enforces the rules that security depends on, so a code path that skips the store is refused too:
+
+- A username and an email address are unique after Unicode NFKC and case folding, and share one namespace, so a username can never equal someone's email address. Usernames are ASCII only, which refuses look-alike letters from other scripts.
+- A one-time token is consumed by one conditional `UPDATE`, so two simultaneous uses give one success. Only a SHA-256 hash is stored.
+- Creating the first administrator, consuming the setup token and marking setup complete happen in one transaction. Setup can never be reopened, and only one setup token can be live at a time.
+- The last active administrator cannot be disabled or demoted, including by two concurrent requests. Users are disabled, never deleted, so audit references stay valid.
+- A password hash must be a PHC string, and session, token and recovery-code hashes must have the expected length. A plaintext value is refused by the store and by the database.
+- Local sign-in can be switched off only after a successful SSO administrator sign-in has been recorded.
+
+### Backends
+
+The memory and JSON-file backends do not hold identity records. `store.RequireIdentityStore` returns an error that names the fix (use the PostgreSQL store) when it is given one of them, and startup code that enables human accounts must stop on that error. Loopback developer mode, which needs no accounts, keeps working with every backend.
+
+### Secret key
+
+TOTP secrets are sealed with AES-256-GCM. The key lives outside the database and is bound to a key ID that is stored beside each sealed secret. The store reports a missing key, a key ID that is not in the keyring, and a key that cannot decrypt as three different errors, so the fix is clear. A sealed secret is also bound to its factor and user, so copying it onto another row makes it unreadable.
+
+Until the first-administrator work (CON-103) adds the configuration setting that supplies the key, the store takes a `Keyring` from code through `SetIdentityKeyring`.
+
+To rotate the key:
+
+1. Generate a new 32-byte key with a new ID. Keep the old key.
+2. Configure every API and worker process with the new key as primary and the old key as a previous key, then restart them all. Secrets sealed under the old key stay readable.
+3. Call `RotateSecretKey`. It re-seals every TOTP secret under the primary key in one transaction. If any secret cannot be opened, nothing changes. Running it again finds nothing to do.
+4. Check that no row still names the old key: `SELECT count(*) FROM mfa_factors WHERE secret_key_id = '<old id>'` returns 0.
+5. Remove the old key from the configuration and restart. Keep it in your secret store until a backup taken before the rotation is no longer needed, because that backup can only be opened with the old key.
+
+### Backups hold sensitive records
+
+A PostgreSQL backup now contains password hashes, session and token hashes, recovery-code hashes, sealed TOTP secrets, passkey public keys and people's email addresses. Treat a backup as sensitive data: encrypt it, restrict who can read it, and do not copy it to a less protected environment. The secret key is not in the backup, so a restored database needs the same key (or the keys that sealed its secrets) before TOTP sign-in works. Restoring an old backup also restores old sessions; revoke them if the backup is older than a known compromise.
+
+`storage status` reports `users`, `sessions`, `mfa_factors` and `invitations` counts, and never any value.
+
+### Cleanup
+
+Expired tokens and sessions are removed by a background loop in the API process, once at start and then every hour. A token or session is kept for 24 hours after it expires, is used or is revoked, so a report that a link stopped working can still be diagnosed. The loop never touches audit events.
+
 ## Migration rules
 
 Migration files live in `internal/store/migrations` and are embedded into the binary. Their numeric versions are contiguous and their SHA-256 checksums are recorded when applied.

@@ -1,0 +1,456 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"golang.org/x/net/idna"
+	"golang.org/x/text/unicode/norm"
+)
+
+// Identity storage holds human accounts: users, credentials, sessions and the
+// one-time tokens that create them. It needs the PostgreSQL store. The memory
+// and file-backed stores do not implement IdentityStore, and RequireIdentityStore
+// reports that clearly.
+//
+// The interface never accepts a plaintext password, token or recovery code.
+// Callers pass hashes, and the store refuses input that is not shaped like one.
+// TOTP secrets are the one secret the verifier needs in the clear, so the store
+// seals them with a key supplied from outside the database.
+
+const (
+	RoleViewer   = "viewer"
+	RoleOperator = "operator"
+	RoleAdmin    = "admin"
+
+	UserActive   = "active"
+	UserDisabled = "disabled"
+
+	TokenSetup             = "setup"
+	TokenInvitation        = "invitation"
+	TokenEmailVerification = "email_verification"
+	TokenPasswordReset     = "password_reset"
+
+	FactorTOTP    = "totp"
+	FactorPasskey = "passkey"
+
+	AuthPassword = "password"
+	AuthOIDC     = "oidc"
+
+	MFANotRequired = "not_required"
+	MFAPending     = "pending"
+	MFAVerified    = "verified"
+
+	InvitationPending  = "pending"
+	InvitationAccepted = "accepted"
+	InvitationRevoked  = "revoked"
+)
+
+// identityFault is the type of every error this file returns on purpose. Its
+// text is fixed, so an error can be logged or shown without leaking a
+// credential, a token or a connection string.
+type identityFault struct{ message string }
+
+func (e *identityFault) Error() string { return e.message }
+
+var (
+	ErrIdentityUnsupported    = &identityFault{"human accounts need the postgres store; the memory and file-backed stores do not hold identity records"}
+	ErrIdentityNotFound       = &identityFault{"identity record not found"}
+	ErrIdentifierTaken        = &identityFault{"username or email address is already in use"}
+	ErrInvalidIdentifier      = &identityFault{"invalid username or email address"}
+	ErrInvalidCredential      = &identityFault{"credential material is not in the expected hashed form"}
+	ErrInvalidIdentityInput   = &identityFault{"invalid identity input"}
+	ErrLastAdministrator      = &identityFault{"the last active administrator cannot be disabled, demoted or removed"}
+	ErrSetupCompleted         = &identityFault{"first-administrator setup is already complete"}
+	ErrTokenInvalid           = &identityFault{"token is invalid, expired or already used"}
+	ErrExternalIdentityLinked = &identityFault{"external identity is already linked"}
+	ErrRecoveryCodeUsed       = &identityFault{"recovery code is already used or revoked"}
+	ErrSessionInactive        = &identityFault{"session is revoked or expired"}
+	ErrSignInGuard            = &identityFault{"local sign-in can be disabled only after a successful SSO administrator sign-in"}
+	ErrInvitationUnavailable  = &identityFault{"invitation is not pending"}
+	ErrPasskeyRegistered      = &identityFault{"passkey credential is already registered"}
+	ErrPasskeyCounter         = &identityFault{"passkey signature counter did not increase; the authenticator may be cloned"}
+	ErrSecretKeyMissing       = &identityFault{"the identity secret key is not configured"}
+	ErrSecretKeyUnknown       = &identityFault{"the key that sealed this secret is not in the configured keyring"}
+	ErrSecretKeyWrong         = &identityFault{"the configured identity secret key cannot decrypt this secret; check the key"}
+)
+
+// IdentityError reports a database failure without the database's own message,
+// which can carry values. Code is the PostgreSQL SQLSTATE.
+type IdentityError struct {
+	Op   string
+	Code string
+}
+
+func (e *IdentityError) Error() string {
+	if e.Code == "" {
+		return "identity store: " + e.Op + " failed"
+	}
+	return "identity store: " + e.Op + " failed (database error " + e.Code + ")"
+}
+
+type User struct {
+	ID                 string     `json:"id"`
+	Username           string     `json:"username"`
+	UsernameNormalized string     `json:"username_normalized"`
+	Email              string     `json:"email"`
+	EmailNormalized    string     `json:"email_normalized"`
+	EmailVerifiedAt    *time.Time `json:"email_verified_at,omitempty"`
+	DisplayName        string     `json:"display_name"`
+	Role               string     `json:"role"`
+	CanApprove         bool       `json:"can_approve"`
+	Status             string     `json:"status"`
+	CreatedAt          time.Time  `json:"created_at"`
+	UpdatedAt          time.Time  `json:"updated_at"`
+	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
+}
+
+type NewUser struct {
+	Username      string
+	Email         string
+	DisplayName   string
+	Role          string
+	CanApprove    bool
+	EmailVerified bool
+}
+
+type PasswordCredential struct {
+	UserID    string    `json:"user_id"`
+	Hash      string    `json:"-"`
+	ChangedAt time.Time `json:"changed_at"`
+}
+
+type MFAFactor struct {
+	ID           string     `json:"id"`
+	UserID       string     `json:"user_id"`
+	Type         string     `json:"type"`
+	Label        string     `json:"label"`
+	CredentialID []byte     `json:"-"`
+	PublicKey    []byte     `json:"-"`
+	SignCount    uint32     `json:"sign_count"`
+	ConfirmedAt  *time.Time `json:"confirmed_at,omitempty"`
+	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// RecoveryCodeHash is one recovery code as the caller hashed it. The store
+// keeps the salt and the 32-byte hash and never sees the code.
+type RecoveryCodeHash struct {
+	Salt []byte
+	Hash []byte
+}
+
+type RecoveryCode struct {
+	ID        string
+	UserID    string
+	SetID     string
+	Salt      []byte
+	Hash      []byte
+	CreatedAt time.Time
+}
+
+type Session struct {
+	ID                string     `json:"id"`
+	UserID            string     `json:"user_id"`
+	AuthMethod        string     `json:"auth_method"`
+	MFAState          string     `json:"mfa_state"`
+	CreatedAt         time.Time  `json:"created_at"`
+	LastSeenAt        time.Time  `json:"last_seen_at"`
+	IdleExpiresAt     time.Time  `json:"idle_expires_at"`
+	AbsoluteExpiresAt time.Time  `json:"absolute_expires_at"`
+	LastStrongAuthAt  *time.Time `json:"last_strong_auth_at,omitempty"`
+	RevokedAt         *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason     string     `json:"revoked_reason,omitempty"`
+}
+
+type NewSession struct {
+	TokenHash         []byte
+	UserID            string
+	AuthMethod        string
+	MFAState          string
+	IdleExpiresAt     time.Time
+	AbsoluteExpiresAt time.Time
+	StrongAuth        bool
+}
+
+type ExternalIdentity struct {
+	Issuer   string    `json:"issuer"`
+	Subject  string    `json:"subject"`
+	UserID   string    `json:"user_id"`
+	LinkedAt time.Time `json:"linked_at"`
+}
+
+type OneTimeToken struct {
+	ID        string     `json:"id"`
+	Purpose   string     `json:"purpose"`
+	UserID    string     `json:"user_id,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at,omitempty"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
+}
+
+type NewOneTimeToken struct {
+	Purpose   string
+	Hash      []byte
+	UserID    string // required for email verification and password reset
+	ExpiresAt time.Time
+}
+
+type Invitation struct {
+	ID             string     `json:"id"`
+	Email          string     `json:"email"`
+	Role           string     `json:"role"`
+	CanApprove     bool       `json:"can_approve"`
+	InvitedBy      string     `json:"invited_by"`
+	Status         string     `json:"status"`
+	TokenID        string     `json:"token_id,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	AcceptedAt     *time.Time `json:"accepted_at,omitempty"`
+	AcceptedUserID string     `json:"accepted_user_id,omitempty"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+}
+
+type NewInvitation struct {
+	Email      string
+	Role       string
+	CanApprove bool
+	InvitedBy  string
+	TokenHash  []byte
+	ExpiresAt  time.Time
+}
+
+// AcceptInvitationInput creates the invited account. PasswordHash is empty for
+// an account that will sign in through SSO; External then links that identity
+// in the same transaction. The address stays unverified, because a link
+// delivered by hand does not prove control of the mailbox.
+type AcceptInvitationInput struct {
+	TokenHash    []byte
+	Username     string
+	DisplayName  string
+	PasswordHash string
+	External     *ExternalIdentityInput
+}
+
+type ExternalIdentityInput struct {
+	Issuer  string
+	Subject string
+}
+
+type FirstAdministrator struct {
+	SetupTokenHash []byte
+	Username       string
+	Email          string
+	DisplayName    string
+	PasswordHash   string
+}
+
+type IdentityInstance struct {
+	SetupCompletedAt   *time.Time      `json:"setup_completed_at,omitempty"`
+	LocalSignInEnabled bool            `json:"local_sign_in_enabled"`
+	SSOVerifiedAt      *time.Time      `json:"sso_verified_at,omitempty"`
+	SignInSettings     json.RawMessage `json:"sign_in_settings"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+type IdentityPurge struct {
+	Tokens   int `json:"tokens"`
+	Sessions int `json:"sessions"`
+}
+
+type IdentityStore interface {
+	CreateUser(ctx context.Context, user NewUser) (User, error)
+	GetUser(ctx context.Context, id string) (User, error)
+	// FindUser looks a person up by username or email address in any case or
+	// Unicode form that normalizes to the same identifier.
+	FindUser(ctx context.Context, identifier string) (User, error)
+	UpdateUserAccess(ctx context.Context, id, role string, canApprove bool) (User, error)
+	// DisableUser disables the account and revokes its sessions.
+	DisableUser(ctx context.Context, id string) (User, error)
+	MarkEmailVerified(ctx context.Context, id string) (User, error)
+
+	SetPasswordHash(ctx context.Context, userID, hash string) error
+	GetPasswordCredential(ctx context.Context, userID string) (PasswordCredential, error)
+
+	AddTOTPFactor(ctx context.Context, userID, label string, secret []byte) (MFAFactor, error)
+	AddPasskeyFactor(ctx context.Context, userID, label string, credentialID, publicKey []byte, signCount uint32) (MFAFactor, error)
+	ListMFAFactors(ctx context.Context, userID string) ([]MFAFactor, error)
+	ConfirmMFAFactor(ctx context.Context, id string) (MFAFactor, error)
+	RecordMFAFactorUse(ctx context.Context, id string, signCount *uint32) (MFAFactor, error)
+	OpenTOTPSecret(ctx context.Context, factorID string) ([]byte, error)
+	// RotateSecretKey re-seals every TOTP secret under the keyring's primary key.
+	RotateSecretKey(ctx context.Context) (int, error)
+
+	ReplaceRecoveryCodes(ctx context.Context, userID string, codes []RecoveryCodeHash) (setID string, err error)
+	ListUnusedRecoveryCodes(ctx context.Context, userID string) ([]RecoveryCode, error)
+	UseRecoveryCode(ctx context.Context, id string) error
+
+	CreateSession(ctx context.Context, session NewSession) (Session, error)
+	GetSessionByTokenHash(ctx context.Context, hash []byte) (Session, error)
+	TouchSession(ctx context.Context, id string, idleExpiresAt time.Time) (Session, error)
+	UpdateSessionAuth(ctx context.Context, id, mfaState string, strongAuth bool) (Session, error)
+	RevokeSession(ctx context.Context, id, reason string) error
+	RevokeUserSessions(ctx context.Context, userID, reason string) (int, error)
+
+	LinkExternalIdentity(ctx context.Context, issuer, subject, userID string) (ExternalIdentity, error)
+	FindExternalIdentity(ctx context.Context, issuer, subject string) (ExternalIdentity, error)
+
+	CreateOneTimeToken(ctx context.Context, token NewOneTimeToken) (OneTimeToken, error)
+	// ConsumeOneTimeToken marks a token used. Of any number of simultaneous
+	// calls with the same token, exactly one succeeds.
+	ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error)
+
+	CreateInvitation(ctx context.Context, invitation NewInvitation) (Invitation, error)
+	GetInvitation(ctx context.Context, id string) (Invitation, error)
+	RevokeInvitation(ctx context.Context, id string) (Invitation, error)
+	AcceptInvitation(ctx context.Context, input AcceptInvitationInput) (User, error)
+
+	GetIdentityInstance(ctx context.Context) (IdentityInstance, error)
+	// CreateFirstAdministrator consumes the setup token, creates the account and
+	// records that setup is complete in one transaction.
+	CreateFirstAdministrator(ctx context.Context, input FirstAdministrator) (User, error)
+	UpdateSignInSettings(ctx context.Context, localSignInEnabled bool, settings json.RawMessage) (IdentityInstance, error)
+	RecordSSOVerified(ctx context.Context) (IdentityInstance, error)
+
+	// PurgeExpiredIdentity removes tokens and sessions that expired, were used
+	// or were revoked before the cutoff. It never touches audit events.
+	PurgeExpiredIdentity(ctx context.Context, before time.Time) (IdentityPurge, error)
+}
+
+// RequireIdentityStore returns the identity store behind a runtime store, or
+// ErrIdentityUnsupported when it is the memory or file-backed store. Startup
+// code that enables human accounts calls it and stops on the error.
+func RequireIdentityStore(st any) (IdentityStore, error) {
+	if identity, ok := st.(IdentityStore); ok {
+		return identity, nil
+	}
+	return nil, ErrIdentityUnsupported
+}
+
+const (
+	// IdentityPurgeInterval is how often expired tokens and sessions are removed.
+	IdentityPurgeInterval = time.Hour
+	// IdentityPurgeRetention is how long an expired, used or revoked token or
+	// session is kept before it is removed, so that a person who reports a
+	// link that "just stopped working" can still be diagnosed.
+	IdentityPurgeRetention = 24 * time.Hour
+)
+
+// RunIdentityPurge removes expired identity records once at start and then every
+// interval until ctx ends. report receives each result; its error is safe to log.
+func RunIdentityPurge(ctx context.Context, st IdentityStore, interval, retention time.Duration, report func(IdentityPurge, error)) {
+	run := func() {
+		purged, err := st.PurgeExpiredIdentity(ctx, time.Now().Add(-retention))
+		if report != nil && ctx.Err() == nil {
+			report(purged, err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
+}
+
+var (
+	usernamePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{2,63}$`)
+	emailLocalPattern  = regexp.MustCompile("^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*$")
+	domainLabelPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	passwordHashForm   = regexp.MustCompile(`^\$[a-z0-9-]+(\$[^$\s]+){2,}$`)
+)
+
+// NormalizeUsername returns the display form and the normalized form of a
+// username. Normalization applies Unicode NFKC and lower case, so full-width
+// and compatibility forms fold onto the plain letters. Only ASCII letters,
+// digits, dot, underscore and hyphen are accepted afterwards, which refuses
+// look-alike letters from other scripts instead of guessing at them.
+func NormalizeUsername(username string) (display, normalized string, err error) {
+	display = strings.TrimSpace(username)
+	normalized = strings.ToLower(norm.NFKC.String(display))
+	if !usernamePattern.MatchString(normalized) {
+		return "", "", fmt.Errorf("%w: a username is 3 to 64 characters from a-z, 0-9, '.', '_' and '-'", ErrInvalidIdentifier)
+	}
+	return display, normalized, nil
+}
+
+// NormalizeEmail returns the display form and the normalized form of an email
+// address. The domain is converted to its ASCII (punycode) form, so a domain
+// that only looks like another one stays distinct. The local part must be
+// ASCII, so it cannot contain look-alike letters.
+func NormalizeEmail(email string) (display, normalized string, err error) {
+	display = strings.TrimSpace(email)
+	folded := strings.ToLower(norm.NFKC.String(display))
+	at := strings.LastIndex(folded, "@")
+	if at < 1 || at == len(folded)-1 {
+		return "", "", fmt.Errorf("%w: an email address needs a local part and a domain", ErrInvalidIdentifier)
+	}
+	local, domain := folded[:at], folded[at+1:]
+	if len(local) > 64 || !emailLocalPattern.MatchString(local) {
+		return "", "", fmt.Errorf("%w: the part before @ must be ASCII and at most 64 characters", ErrInvalidIdentifier)
+	}
+	ascii, convertErr := idna.Lookup.ToASCII(domain)
+	if convertErr != nil || ascii == "" || len(ascii) > 253 {
+		return "", "", fmt.Errorf("%w: the domain is not valid", ErrInvalidIdentifier)
+	}
+	for _, label := range strings.Split(ascii, ".") {
+		if !domainLabelPattern.MatchString(label) {
+			return "", "", fmt.Errorf("%w: the domain is not valid", ErrInvalidIdentifier)
+		}
+	}
+	return display, local + "@" + ascii, nil
+}
+
+func validatePasswordHash(hash string) error {
+	if len(hash) > 512 || !passwordHashForm.MatchString(hash) {
+		return ErrInvalidCredential
+	}
+	return nil
+}
+
+func validateTokenHash(hash []byte) error {
+	if len(hash) != sha256.Size {
+		return ErrInvalidCredential
+	}
+	return nil
+}
+
+func validateRole(role string) error {
+	switch role {
+	case RoleViewer, RoleOperator, RoleAdmin:
+		return nil
+	}
+	return fmt.Errorf("%w: role must be viewer, operator or admin", ErrInvalidIdentityInput)
+}
+
+// NewOneTimeSecret returns a random 256-bit secret for a link or a session
+// cookie, and the SHA-256 hash the store keeps. The secret itself is shown to
+// the person once and never stored.
+func NewOneTimeSecret() (secret string, hash []byte, err error) {
+	raw := make([]byte, 32)
+	if _, err = rand.Read(raw); err != nil {
+		return "", nil, err
+	}
+	secret = base64.RawURLEncoding.EncodeToString(raw)
+	return secret, HashOneTimeSecret(secret), nil
+}
+
+// HashOneTimeSecret is the hash the store expects for a secret from
+// NewOneTimeSecret. A fast hash is right here because the input is 256 random
+// bits, not a person's password.
+func HashOneTimeSecret(secret string) []byte {
+	sum := sha256.Sum256([]byte(secret))
+	return sum[:]
+}

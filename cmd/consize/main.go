@@ -679,6 +679,14 @@ func serveHTTP(ctx context.Context, configPath, addr, resourcePath, recommendati
 	fmt.Printf("Frontend: start it with NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://%s (see DEVELOPMENT.md); diagnose setup with `consize doctor`\n", listener.Addr())
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// Only the postgres store holds identity records; the others have nothing to clean up.
+	if identity, identityErr := store.RequireIdentityStore(st); identityErr == nil {
+		go store.RunIdentityPurge(workerCtx, identity, store.IdentityPurgeInterval, store.IdentityPurgeRetention, func(_ store.IdentityPurge, err error) {
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "identity cleanup:", err)
+			}
+		})
+	}
 	httpServer := &http.Server{
 		Addr:              addr,
 		Handler:           server.Handler(),

@@ -17,6 +17,7 @@ import (
 
 type Postgres struct {
 	pool        *pgxpool.Pool
+	keyring     *Keyring
 	diagnostics StorageDiagnostics
 	now         func() time.Time
 }
@@ -133,12 +134,13 @@ func (p *Postgres) StorageDiagnostics(ctx context.Context) StorageDiagnostics {
 	if !out.Healthy {
 		out.Error = "database health check failed"
 	}
-	var resources, recommendations, actions, actionEvents, auditEvents, jobs, collections, discoveryRuns int
+	var resources, recommendations, actions, actionEvents, auditEvents, jobs, collections, discoveryRuns, users, sessions, factors, invitations int
 	if err := p.pool.QueryRow(ctx, `SELECT
         (SELECT count(*) FROM resources), (SELECT count(*) FROM recommendations),
 		(SELECT count(*) FROM actions), (SELECT count(*) FROM action_events),
-		(SELECT count(*) FROM audit_events), (SELECT count(*) FROM jobs), (SELECT count(*) FROM evidence_collections), (SELECT count(*) FROM discovery_runs)`).Scan(&resources, &recommendations, &actions, &actionEvents, &auditEvents, &jobs, &collections, &discoveryRuns); err == nil {
-		out.EntityCounts = map[string]int{"discovery_runs": discoveryRuns, "collections": collections, "resources": resources, "recommendations": recommendations, "actions": actions, "action_events": actionEvents, "audit_events": auditEvents, "jobs": jobs}
+		(SELECT count(*) FROM audit_events), (SELECT count(*) FROM jobs), (SELECT count(*) FROM evidence_collections), (SELECT count(*) FROM discovery_runs),
+		(SELECT count(*) FROM users), (SELECT count(*) FROM auth_sessions), (SELECT count(*) FROM mfa_factors), (SELECT count(*) FROM invitations)`).Scan(&resources, &recommendations, &actions, &actionEvents, &auditEvents, &jobs, &collections, &discoveryRuns, &users, &sessions, &factors, &invitations); err == nil {
+		out.EntityCounts = map[string]int{"discovery_runs": discoveryRuns, "collections": collections, "resources": resources, "recommendations": recommendations, "actions": actions, "action_events": actionEvents, "audit_events": auditEvents, "jobs": jobs, "users": users, "sessions": sessions, "mfa_factors": factors, "invitations": invitations}
 	}
 	return out
 }
