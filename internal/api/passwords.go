@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/mfa"
 	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
@@ -208,6 +209,10 @@ func (s *Server) giveSession(w http.ResponseWriter, connection session.Connectio
 	writeJSON(w, http.StatusOK, view)
 }
 
+// handleReauthenticate opens the recent-authentication window again. A person
+// with a second factor proves the password and a code together. The password
+// alone is enough only for someone with no factor, and for a session that was
+// opened with a recovery code, where the second factor is the thing that was lost.
 func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Method     string         `json:"method"`
@@ -223,8 +228,9 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		slog.Error("reauthentication unavailable", "error", err)
 		refuseUnavailable.write(w)
 	}
-	// TOTP and passkey checks arrive with the factors themselves.
-	if in.Method != "password" || in.Code != "" || in.Credential != nil || !validPasswordField(in.Password) {
+	withCode := in.Method == "totp"
+	valid := (in.Method == "password" && in.Code == "") || (withCode && mfa.ValidFormat(in.Code))
+	if !valid || in.Credential != nil || !validPasswordField(in.Password) {
 		refuseInvalidRequest.write(w)
 		return
 	}
@@ -233,8 +239,22 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		fail(err)
 		return
 	}
-	if len(mfaMethods(factors, 0)) > 0 {
+	enrolled := confirmedFactors(factors)
+	switch {
+	case withCode && len(enrolled) == 0:
+		refuseInvalidRequest.write(w)
+		return
+	case !withCode && len(enrolled) > 0 && !c.session.Recovered:
 		partialRefusals[session.MFARequired].write(w)
+		return
+	}
+	connection := s.transport.Describe(r)
+	held, err := session.Token(r, connection)
+	if err != nil {
+		refuseInsecure.write(w)
+		return
+	}
+	if withCode && !s.reserveAttempt(w, r, c, "totp") {
 		return
 	}
 	_, correct, err := s.checkPassword(ctx, user.ID, in.Password)
@@ -246,30 +266,34 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		s.refusePassword(w, r, "session.reauthentication_failed", "Identity not confirmed")
 		return
 	}
-	connection := s.transport.Describe(r)
-	held, err := session.Token(r, connection)
-	if err != nil {
-		refuseInsecure.write(w)
-		return
+	if withCode {
+		if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, "totp", err) {
+			return
+		}
+		s.giveBack(ctx, user.ID)
 	}
 	token, err := s.sessions.Reauthenticated(ctx, held)
 	if errors.Is(err, session.ErrUnknown) || errors.Is(err, session.ErrEnded) {
 		refuseExpired.write(w)
 		return
 	}
-	var current session.Current
-	if err == nil {
-		current, err = s.sessions.Resolve(ctx, token)
+	if errors.Is(err, session.ErrMFAIncomplete) {
+		partialRefusals[session.MFARequired].write(w)
+		return
 	}
 	var view sessionView
 	if err == nil {
-		view, err = s.personView(r, current)
+		view, err = s.newSessionView(r, token)
 	}
 	if err != nil {
 		fail(err)
 		return
 	}
-	s.logSecurity(ctx, "session.reauthenticated", audit.ResultSucceeded, "password", "Identity confirmed")
+	method := "password"
+	if withCode {
+		method = "totp"
+	}
+	s.logSecurity(ctx, "session.reauthenticated", audit.ResultSucceeded, method, "Identity confirmed")
 	s.giveSession(w, connection, token, view)
 }
 

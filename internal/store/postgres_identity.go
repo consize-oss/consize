@@ -512,37 +512,52 @@ func (p *Postgres) RotateSecretKey(ctx context.Context) (int, error) {
 // ---- recovery codes ----
 
 func (p *Postgres) ReplaceRecoveryCodes(ctx context.Context, userID string, codes []RecoveryCodeHash) (string, error) {
+	if err := validateRecoveryCodes(codes); err != nil {
+		return "", err
+	}
+	var setID string
+	err := p.identityTx(ctx, "replace recovery codes", func(tx pgx.Tx) (err error) {
+		setID, err = p.storeRecoveryCodes(ctx, tx, userID, codes)
+		return err
+	})
+	return setID, err
+}
+
+func validateRecoveryCodes(codes []RecoveryCodeHash) error {
 	if len(codes) == 0 || len(codes) > 32 {
-		return "", fmt.Errorf("%w: a recovery code set holds 1 to 32 codes", ErrInvalidIdentityInput)
+		return fmt.Errorf("%w: a recovery code set holds 1 to 32 codes", ErrInvalidIdentityInput)
 	}
 	for _, code := range codes {
 		if len(code.Salt) < 16 || len(code.Hash) != 32 {
-			return "", ErrInvalidCredential
+			return ErrInvalidCredential
 		}
 	}
+	return nil
+}
+
+// storeRecoveryCodes revokes the unused codes of the person's earlier set and
+// stores the new one, inside the caller's transaction.
+func (p *Postgres) storeRecoveryCodes(ctx context.Context, tx pgx.Tx, userID string, codes []RecoveryCodeHash) (string, error) {
 	setID, err := newUUID()
 	if err != nil {
 		return "", &IdentityError{Op: "replace recovery codes"}
 	}
-	err = p.identityTx(ctx, "replace recovery codes", func(tx pgx.Tx) error {
-		now := p.identityNow()
-		replaced, err := tx.Exec(ctx, `UPDATE recovery_codes SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, now)
-		if err != nil {
-			return err
+	now := p.identityNow()
+	replaced, err := tx.Exec(ctx, `UPDATE recovery_codes SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, now)
+	if err != nil {
+		return "", err
+	}
+	for _, code := range codes {
+		if _, err := tx.Exec(ctx, `INSERT INTO recovery_codes (user_id, set_id, salt, code_hash, created_at) VALUES ($1, $2, $3, $4, $5)`, userID, setID, code.Salt, code.Hash, now); err != nil {
+			return "", err
 		}
-		for _, code := range codes {
-			if _, err := tx.Exec(ctx, `INSERT INTO recovery_codes (user_id, set_id, salt, code_hash, created_at) VALUES ($1, $2, $3, $4, $5)`, userID, setID, code.Salt, code.Hash, now); err != nil {
-				return err
-			}
-		}
-		event := audit.EventMFACodesGenerated
-		if replaced.RowsAffected() > 0 {
-			event = audit.EventMFACodesReplaced
-		}
-		// Only the number of codes is recorded, never a code or its hash.
-		return p.recordIdentity(ctx, tx, event, "", map[string]any{"target_user_id": userID, "count": len(codes)})
-	})
-	return setID, err
+	}
+	event := audit.EventMFACodesGenerated
+	if replaced.RowsAffected() > 0 {
+		event = audit.EventMFACodesReplaced
+	}
+	// Only the number of codes is recorded, never a code or its hash.
+	return setID, p.recordIdentity(ctx, tx, event, "", map[string]any{"target_user_id": userID, "count": len(codes)})
 }
 
 func (p *Postgres) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([]RecoveryCode, error) {
@@ -1059,11 +1074,17 @@ func (p *Postgres) PurgeExpiredIdentity(ctx context.Context, before time.Time) (
 		if err != nil {
 			return err
 		}
+		// An unconfirmed setup cannot be confirmed after its short window, so it is
+		// not kept for the longer retention of the records above.
+		enrolments, err := tx.Exec(ctx, `DELETE FROM mfa_factors WHERE confirmed_at IS NULL AND created_at < $1`, p.identityNow().Add(-EnrolmentLifetime))
+		if err != nil {
+			return err
+		}
 		sessions, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE absolute_expires_at < $1 OR idle_expires_at < $1 OR revoked_at < $1`, before)
 		if err != nil {
 			return err
 		}
-		out = IdentityPurge{OneTime: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected())}
+		out = IdentityPurge{OneTime: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected()), Enrolments: int(enrolments.RowsAffected())}
 		return nil
 	})
 	return out, err

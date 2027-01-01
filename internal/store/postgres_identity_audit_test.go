@@ -154,6 +154,32 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		t.Fatalf("recovery use: %+v", used.Details)
 	}
 
+	// Removing a factor is recorded, and removing one that was never confirmed is not.
+	leaver := identityTestUser(t, st, "leaver1", RoleViewer)
+	pending, err := st.StartTOTPEnrolment(ctx, leaver.ID, []byte("12345678901234567890"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveMFAFactor(ctx, leaver.ID, pending.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(identityEvents(t, st, audit.EventMFAFactorRemoved)) != 0 {
+		t.Fatal("dropping an unfinished enrolment was recorded as a removed factor")
+	}
+	kept, err := st.AddTOTPFactor(ctx, leaver.ID, "phone", []byte("12345678901234567890"))
+	if err == nil {
+		_, err = st.ConfirmMFAFactor(ctx, kept.ID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveMFAFactor(ctx, leaver.ID, kept.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if removed := onlyEvent(t, st, audit.EventMFAFactorRemoved); removed.Details["factor_type"] != FactorTOTP || removed.Details["target_user_id"] != leaver.ID {
+		t.Fatalf("factor removal: %+v", removed.Details)
+	}
+
 	// Sessions: revoking is recorded, signing out is the request's own event.
 	base := time.Now()
 	newSession := func(hash []byte) Session {

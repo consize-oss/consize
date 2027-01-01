@@ -47,6 +47,9 @@ const (
 	MFANotRequired = "not_required"
 	MFAPending     = "pending"
 	MFAVerified    = "verified"
+	// MFARecovered is a session that signed in with a recovery code. It can
+	// manage its own factors and nothing else until a new factor is set up.
+	MFARecovered = "recovered"
 
 	InvitationPending  = "pending"
 	InvitationAccepted = "accepted"
@@ -81,6 +84,11 @@ var (
 	ErrKeyMissing             = &identityFault{"the identity secret key is not configured"}
 	ErrKeyUnknown             = &identityFault{"the key that sealed this secret is not in the configured keyring"}
 	ErrKeyWrong               = &identityFault{"the configured identity secret key cannot decrypt this secret; check the key"}
+	ErrCodeRejected           = &identityFault{"the code was not accepted"}
+	ErrLastFactor             = &identityFault{"the last factor of a person who must use MFA cannot be removed"}
+	ErrTooManyFactors         = &identityFault{"the person already has the most factors allowed"}
+	ErrMFAThrottled           = &identityFault{"too many second-factor attempts; wait before trying again"}
+	ErrMFAAttemptsExhausted   = &identityFault{"too many second-factor attempts in this session; it has ended"}
 )
 
 // IdentityError reports a database failure without the database's own message,
@@ -265,8 +273,9 @@ type IdentityInstance struct {
 }
 
 type IdentityPurge struct {
-	OneTime  int `json:"one_time"`
-	Sessions int `json:"sessions"`
+	OneTime    int `json:"one_time"`
+	Sessions   int `json:"sessions"`
+	Enrolments int `json:"enrolments"`
 }
 
 type IdentityStore interface {
@@ -294,6 +303,25 @@ type IdentityStore interface {
 	OpenTOTPSecret(ctx context.Context, factorID string) ([]byte, error)
 	// RotateSecretKey re-seals every TOTP secret under the keyring's primary key.
 	RotateSecretKey(ctx context.Context) (int, error)
+
+	// StartTOTPEnrolment stores a new unconfirmed TOTP factor and discards the
+	// person's earlier unconfirmed ones.
+	StartTOTPEnrolment(ctx context.Context, userID string, secret []byte) (MFAFactor, error)
+	// ConfirmTOTPEnrolment checks a code against an unconfirmed factor, activates
+	// it and, for a person's first factor, stores their recovery codes, all in
+	// one transaction. The bool reports whether the recovery codes were stored.
+	ConfirmTOTPEnrolment(ctx context.Context, request ConfirmTOTP) (MFAFactor, bool, error)
+	// UseTOTP checks a code against the person's confirmed TOTP factors. Of any
+	// number of simultaneous uses of one code, at most one is accepted.
+	UseTOTP(ctx context.Context, userID string, verify TOTPVerify) (MFAFactor, error)
+	// RemoveMFAFactor deletes a factor. It refuses to remove the last confirmed
+	// factor of a person who must use MFA, and ends the person's other sessions.
+	RemoveMFAFactor(ctx context.Context, userID, factorID, keepSessionID string) error
+	RenameMFAFactor(ctx context.Context, userID, factorID, label string) (MFAFactor, error)
+	// ReserveMFAAttempt counts a second-factor attempt before it is checked.
+	ReserveMFAAttempt(ctx context.Context, userID, sessionID string) (retryAfter time.Duration, err error)
+	// SettleMFAAttempt takes back an attempt that turned out to be correct.
+	SettleMFAAttempt(ctx context.Context, userID string) error
 
 	ReplaceRecoveryCodes(ctx context.Context, userID string, codes []RecoveryCodeHash) (setID string, err error)
 	ListUnusedRecoveryCodes(ctx context.Context, userID string) ([]RecoveryCode, error)

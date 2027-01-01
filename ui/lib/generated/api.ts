@@ -1031,7 +1031,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm your identity
-         * @description Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-104 (totp) and CON-114 (passkey) land, those methods return invalid_request. Accounts that use only SSO call startSso with purpose reauthenticate.
+         * @description Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-114 lands, method passkey returns invalid_request. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate.
          */
         post: operations["reauthenticate"];
         delete?: never;
@@ -1069,7 +1069,7 @@ export interface paths {
         };
         /**
          * List your factors
-         * @description Planned in CON-104, not served yet. Factors and the number of unused recovery codes.
+         * @description Your confirmed factors, the number of unused recovery codes and whether your role requires MFA. A factor that was started and not confirmed is not listed. Open to a session that still has to set up MFA.
          */
         get: operations["listMfaFactors"];
         put?: never;
@@ -1091,7 +1091,7 @@ export interface paths {
         put?: never;
         /**
          * Start TOTP enrolment
-         * @description Planned in CON-104, not served yet. Returns the shared key once. The factor is not active until it is confirmed.
+         * @description Returns the shared key and the otpauth value for the QR code, once; no other operation returns them, and the server draws no QR code and calls no outside service. The factor is not active until it is confirmed with a code, and an unconfirmed factor expires after 15 minutes. Starting again discards the earlier unconfirmed factor. Needs recent authentication, which a person setting up their first factor has just after the password. Returns 422 when the account already has 10 factors.
          */
         post: operations["startTotpEnrolment"];
         delete?: never;
@@ -1111,7 +1111,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm TOTP enrolment
-         * @description Planned in CON-104, not served yet. Activates the factor, moves an enrolment session to active and replaces the session cookie.
+         * @description Activates the factor if code is a correct 6-digit code for the key just issued. The first factor also returns the recovery codes, once, and ends the person's other sessions; a later factor returns none. Moves an enrolment session to active and replaces the session cookie. A wrong code counts toward the limits on second-factor attempts. An enrolment that is unknown, belongs to someone else, is already confirmed or has expired returns 422.
          */
         post: operations["confirmTotpEnrolment"];
         delete?: never;
@@ -1172,14 +1172,14 @@ export interface paths {
         post?: never;
         /**
          * Remove a factor
-         * @description Planned in CON-104, not served yet. The last factor of a role that requires MFA cannot be removed.
+         * @description Removes a factor and ends the person's other sessions. The last factor of a person whose role requires MFA (Instance administrator, or anyone who can approve) cannot be removed and returns last_factor_required. When the last factor of someone who does not need one is removed, their unused recovery codes are invalidated.
          */
         delete: operations["removeMfaFactor"];
         options?: never;
         head?: never;
         /**
          * Rename a factor
-         * @description Planned in CON-104, not served yet. Changes only the label.
+         * @description Changes only the label. Needs a fully signed-in session.
          */
         patch: operations["renameMfaFactor"];
         trace?: never;
@@ -1195,7 +1195,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the recovery codes
-         * @description Planned in CON-104, not served yet. Invalidates every earlier code and returns the new set once.
+         * @description Invalidates every earlier code and returns the new set of 10 once. Needs a confirmed factor; without one it returns mfa_enrolment_required.
          */
         post: operations["regenerateRecoveryCodes"];
         delete?: never;
@@ -1235,7 +1235,7 @@ export interface paths {
         put?: never;
         /**
          * Complete the MFA challenge
-         * @description Planned in CON-104, not served yet. Moves the session to active and replaces the session cookie.
+         * @description Moves the session to active and replaces the session cookie. Only method totp is answered until passkeys arrive (CON-114). A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited.
          */
         post: operations["completeMfaChallenge"];
         delete?: never;
@@ -1255,7 +1255,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a recovery code
-         * @description Planned in CON-104, not served yet. Uses up one code, moves the session to active and reports how many remain.
+         * @description Uses up one code. The password was already checked to reach this session, so a code is only accepted after it. The session becomes limited: state mfa_enrolment_required with recovered true, which can only set up a replacement factor and lasts 10 minutes. It returns to active when a new factor is confirmed. Reports how many codes remain. A recovery code does not reset a password.
          */
         post: operations["useRecoveryCode"];
         delete?: never;
@@ -3670,6 +3670,8 @@ export interface components {
             /** @enum {string} */
             auth_method?: "password" | "oidc";
             recovery_codes_remaining?: number;
+            /** @description True after a sign-in with a recovery code, until a replacement factor is confirmed. The session can only set up that factor. */
+            recovered?: boolean;
             /** Format: date-time */
             idle_expires_at?: string;
             /** Format: date-time */
@@ -6557,6 +6559,16 @@ export interface operations {
             };
             /** @description csrf_failed or mfa_required or recent_authentication_required */
             403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

@@ -37,7 +37,7 @@ func (p *Postgres) rotateSession(ctx context.Context, q identityQuerier, r Sessi
 	if err := validateTokenHash(r.NewTokenHash); err != nil {
 		return Session{}, err
 	}
-	if r.MFAState != MFANotRequired && r.MFAState != MFAPending && r.MFAState != MFAVerified {
+	if r.MFAState != MFANotRequired && r.MFAState != MFAPending && r.MFAState != MFAVerified && r.MFAState != MFARecovered {
 		return Session{}, fmt.Errorf("%w: unknown MFA state", ErrInvalidIdentityInput)
 	}
 	now := p.identityNow()
@@ -45,7 +45,8 @@ func (p *Postgres) rotateSession(ctx context.Context, q identityQuerier, r Sessi
 	if !idle.After(now) || idle.After(absolute) {
 		return Session{}, fmt.Errorf("%w: session expiry must be in the future and the idle expiry no later than the absolute expiry", ErrInvalidIdentityInput)
 	}
-	session, err := scanSession(q.QueryRow(ctx, `UPDATE auth_sessions SET token_hash = $3, mfa_state = $4,
+	// A new token starts a new stage, so the attempts counted in the old one end.
+	session, err := scanSession(q.QueryRow(ctx, `UPDATE auth_sessions SET token_hash = $3, mfa_state = $4, mfa_attempts = 0,
             last_strong_auth_at = CASE WHEN $5 THEN $6 ELSE last_strong_auth_at END,
             last_seen_at = $6, idle_expires_at = $7, absolute_expires_at = $8
         WHERE id = $1 AND token_hash = $2 AND revoked_at IS NULL AND idle_expires_at > $6 AND absolute_expires_at > $6
