@@ -30,13 +30,16 @@ Startup runs the same migration path before serving traffic or processing jobs. 
 | `actions` | Governed attempts to realize recommendations | Foreign keys to recommendation and resource; unique idempotency key |
 | `action_events` | Append-only workflow and audit evidence | Foreign keys to action, recommendation, and resource |
 | `jobs` | Recoverable apply, verify, and rollback work | Foreign keys to action, recommendation, and resource |
+| `evaluation_runs` | Recommendation evaluation runs and per-resource outcomes | At most one active run per scope |
 | `schema_migrations` | Applied migration name, version, checksum, and time | One immutable row per schema version |
+
+JSON schema 12 and PostgreSQL migration 010 add evaluation runs. Both are additive. An older binary will not open an upgraded store.
 
 Plugins do not own or alter core tables. Plugin-specific values are serialized inside the versioned core contracts.
 
 ## Identity data
 
-Human accounts are stored in PostgreSQL only. Migration `010_identity.sql` adds the tables, and the [authentication and access design](authentication-and-access-draft.md) and [ADR 0005](adr-0005-authentication-and-access.md) say how they are used. The migration uses `gen_random_uuid()`, which is built in from PostgreSQL 13. The integration tests run on PostgreSQL 17.
+Human accounts are stored in PostgreSQL only. Migration `011_identity.sql` adds the tables, and the [authentication and access design](authentication-and-access-draft.md) and [ADR 0005](adr-0005-authentication-and-access.md) say how they are used. The migration uses `gen_random_uuid()`, which is built in from PostgreSQL 13. The integration tests run on PostgreSQL 17.
 
 | Table | Holds |
 | --- | --- |

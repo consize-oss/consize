@@ -55,6 +55,9 @@ process stopped reads as `interrupted` once that minute has passed.
 `available: true` means nothing already known would refuse the change. Execution
 still collects a baseline and runs its checks, and can refuse on either.
 
+Execution also needs an accepted recommendation, reported as `review_required`.
+See [Review](recommendation-lifecycle.md#review). A preflight does not need it.
+
 **A report never authorizes execution.** `execute` and the worker run their own
 checks, whatever a client has seen.
 

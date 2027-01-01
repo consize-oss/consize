@@ -18,7 +18,7 @@ type FailureDetails struct {
 // SafeFailureDetails rejects arbitrary provider text and bounds retry hints.
 func SafeFailureDetails(v FailureDetails) FailureDetails {
 	switch v.Code {
-	case "configuration", "unit_configuration", "authentication", "authorization", "unauthorized", "forbidden", "tls", "network", "timeout", "rate_limited", "server", "request", "query", "redirect_blocked", "canceled", "expired_continue", "unavailable", "invalid_observation", "invalid_page", "limit_exceeded", "unsupported_client", "scan_busy", "provider_failure", "partial_response":
+	case "configuration", "unit_configuration", "authentication", "authorization", "unauthorized", "forbidden", "tls", "network", "timeout", "rate_limited", "server", "request", "query", "redirect_blocked", "canceled", "expired_continue", "unavailable", "invalid_observation", "invalid_page", "limit_exceeded", "unsupported_client", "scan_busy", "provider_failure", "partial_response", "conflict":
 	default:
 		v.Code = "provider_failure"
 		v.Retryable = false

@@ -745,6 +745,12 @@ func runDurableJob(ctx context.Context, st store.RuntimeStore, plugins *plugin.M
 	if err := controller.ConfigurePreflight(cfg.Preflight); err != nil {
 		return err
 	}
+	// Running the command with an actor is that operator's review. A proposal
+	// that already has a job is left to Submit.
+	_, err := st.ReviewRecommendation(ctx, id, store.ReviewInput{Decision: store.ReviewAccepted, Actor: actor, Note: "accepted by running the command"})
+	if err != nil && !errors.Is(err, store.ErrNotReviewable) {
+		return err
+	}
 	if _, err := controller.Submit(ctx, id, actor); err != nil {
 		return err
 	}

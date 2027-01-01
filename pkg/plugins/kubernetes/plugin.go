@@ -13,6 +13,8 @@ import (
 
 const ID = "kubernetes-action"
 
+const actionPatchResources = "k8s.patch_resources"
+
 type DiscoveryAuthConfig struct {
 	Kubeconfig string `json:"kubeconfig,omitempty"`
 	Context    string `json:"context,omitempty"`
@@ -108,12 +110,12 @@ func (p *Plugin) Manifest() plugin.Manifest {
 		Version:                 "0.3.0-alpha",
 		Category:                plugin.CategoryAction,
 		SupportedResourceTypes:  []string{resource.TypeKubernetesDeployment},
-		SupportedActionTypes:    []string{"k8s.patch_resources"},
+		SupportedActionTypes:    []string{actionPatchResources},
 		Capabilities:            []string{plugin.CapabilityActionPlan, plugin.CapabilityActionExecute, plugin.CapabilityActionPreflight, plugin.CapabilityActionPatch, plugin.CapabilityResourceDiscover},
 		CanMutateInfrastructure: true,
 		RequiresApproval:        true,
 	}, "kubernetes")
-	m.Runtime.Permissions = &plugin.Permissions{Network: []string{"Kubernetes API"}, Filesystem: []string{"configured kubeconfig"}, Credentials: []string{"kubeconfig or service account"}, Operations: []string{"read deployments", "patch deployment resources"}}
+	m.Runtime.Permissions = &plugin.Permissions{Network: []string{"Kubernetes API"}, Filesystem: []string{"configured kubeconfig"}, Credentials: []string{"kubeconfig or service account"}, Operations: []string{"read deployments, pods and autoscalers", "update deployment container requests"}}
 	return m
 }
 
@@ -221,6 +223,11 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 		}
 		plan.Diff["original"] = original
 		plan.Diff["target"] = target
+		plan.Diff["changes"] = fieldChanges(original, target)
+		plan.Diff["patch_type"] = "update"
+		if plan.Diff[changeDigestKey], err = changeDigest(plan); err != nil {
+			return plugin.ActionPlan{}, err
+		}
 		plan.RollbackAvailable = true
 		plan.Preflight, err = recoverable.PreflightSnapshot(ctx, ns, name, original, target)
 		if err != nil {
@@ -244,6 +251,9 @@ func (p *Plugin) Execute(ctx context.Context, plan plugin.ActionPlan) (plugin.Ac
 		return plugin.ActionResult{}, errors.New("kubernetes action plan is missing namespace or name")
 	}
 	if _, ok := plan.Diff["original"]; ok {
+		if err := p.authorize(plan, time.Now()); err != nil {
+			return plugin.ActionResult{}, err
+		}
 		return p.applySnapshot(ctx, plan, false)
 	}
 	return plugin.ActionResult{}, errors.New("execution requires an original and target recovery snapshot")

@@ -102,7 +102,7 @@ func TestPostgresIdentityMigrationFreshAndUpgradeFromCurrentSchema(t *testing.T)
 	}
 	identityIndex := -1
 	for i, m := range migrations {
-		if m.Name == "010_identity.sql" {
+		if m.Name == "011_identity.sql" {
 			identityIndex = i
 		}
 	}
@@ -142,7 +142,7 @@ func TestPostgresIdentityMigrationFreshAndUpgradeFromCurrentSchema(t *testing.T)
 	if _, err := st.GetResource(ctx, res.ID); err != nil {
 		t.Fatalf("resource lost during the identity migration: %v", err)
 	}
-	if st.diagnostics.MigrationStatus != MigrationApplied || len(st.diagnostics.Migrations) != 1 || st.diagnostics.Migrations[0].Name != "010_identity.sql" {
+	if st.diagnostics.MigrationStatus != MigrationApplied || len(st.diagnostics.Migrations) != 1 || st.diagnostics.Migrations[0].Name != "011_identity.sql" {
 		t.Fatalf("diagnostics = %+v", st.diagnostics)
 	}
 	instance, err := st.GetIdentityInstance(ctx)

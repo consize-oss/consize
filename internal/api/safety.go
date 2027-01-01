@@ -18,6 +18,7 @@ import (
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/preflight"
+	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
@@ -137,6 +138,13 @@ var nextSteps = map[string]string{
 	"preflight_unsupported":         "Use an action plugin that implements live preflight.",
 	"rollback_unsupported":          "Use an action plugin that implements inspection, readiness and rollback.",
 	"low_confidence":                "Collect more evidence; execution needs medium or high confidence.",
+	"review_required":               "Accept the recommendation, then execute it.",
+	"revision_conflict":             "Reload the recommendation and review it before retrying.",
+	"resource_missing":              "Run discovery and confirm the workload exists.",
+	"evidence_not_qualified":        "Collect more evidence, then try again.",
+	"evidence_changed":              "Regenerate the recommendation from current evidence.",
+	"proposal_no_longer_supported":  "Regenerate the recommendation from current evidence.",
+	"confidence_insufficient":       "Collect more evidence, then try again.",
 	"verification_disabled":         "Enable metrics verification.",
 	"worker_unavailable":            "Configure a durable state store.",
 	safety.BlockerVerification:      "Fix the verification settings; see the verification reference.",
@@ -309,7 +317,7 @@ func (s *Server) revision(t subject) string {
 			artifact = identity.ArtifactDigest()
 		}
 	}
-	data, _ := json.Marshal([]any{t.rec.ID, t.rec.Status, t.rec.Parameters, t.rec.ExpiresAt, t.res.Environment, t.res.Owner, t.res.Criticality, t.res.Labels, t.res.Metadata["uid"], t.res.Metadata["resource_version"], s.policies.Active().ConfigDigest, version, artifact})
+	data, _ := json.Marshal([]any{t.rec.ID, t.rec.Status, t.rec.Accepted(), t.rec.Parameters, t.rec.ExpiresAt, t.res.Environment, t.res.Owner, t.res.Criticality, t.res.Labels, t.res.Metadata["uid"], t.res.Metadata["resource_version"], s.policies.Active().ConfigDigest, version, artifact})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:16])
 }
@@ -345,6 +353,9 @@ func (s *Server) unavailable(ctx context.Context, t subject, mode string, decisi
 	}
 	if t.rec.Confidence != "medium" && t.rec.Confidence != "high" {
 		out = append(out, "low_confidence")
+	}
+	if !t.rec.Accepted() && recommendation.Assessable(t.rec.Status) {
+		out = append(out, "review_required")
 	}
 	if t.action != nil {
 		if _, ok := t.action.(plugin.RecoverableActionPlugin); !ok {
@@ -540,7 +551,7 @@ func (s *Server) handlePreflightStart(w http.ResponseWriter, r *http.Request) {
 	}
 	// A preflight changes nothing, so only what stops the checks refuses it.
 	reasons = slices.DeleteFunc(reasons, func(code string) bool {
-		return code == safety.BlockerResourceBusy || code == safety.BlockerMetrics || code == safety.BlockerVerification || code == safety.BlockerPlugin
+		return code == "review_required" || code == safety.BlockerResourceBusy || code == safety.BlockerMetrics || code == safety.BlockerVerification || code == safety.BlockerPlugin
 	})
 	if len(reasons) > 0 {
 		c := Conflict{Error: "preflight is not available for this mode: " + strings.Join(reasons, ", "), Code: reasons[0], Revision: revision, Decision: &decision}
