@@ -134,15 +134,15 @@ func bearer(name string) string { return name + "-token-at-least-24-characters" 
 
 func withPrincipals(t *testing.T, s *Server) {
 	t.Helper()
-	var tokens []auth.TokenConfig
+	var callers []auth.TokenConfig
 	for _, p := range principals {
 		env := "CON86_" + strings.ToUpper(p.name)
 		t.Setenv(env, bearer(p.name))
 		p.token.Subject, p.token.TokenEnv = p.name, env
-		tokens = append(tokens, p.token)
+		callers = append(callers, p.token)
 	}
 	var err error
-	if s.auth, err = auth.New(auth.Config{Enabled: true, Tokens: tokens}); err != nil {
+	if s.auth, err = auth.New(auth.Config{Enabled: true, Tokens: callers}); err != nil {
 		t.Fatal(err)
 	}
 }
