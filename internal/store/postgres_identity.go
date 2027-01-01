@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -247,38 +249,99 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 	if err := validateRole(role); err != nil {
 		return User{}, err
 	}
-	user, err := scanUser(p.pool.QueryRow(ctx, `UPDATE users SET role = $2, can_approve = $3, updated_at = $4 WHERE id = $1 RETURNING `+userColumns,
-		id, role, canApprove, p.identityNow()))
-	return user, identityFailure("update user access", err)
+	var out User
+	ctx = withCorrelation(ctx)
+	err := p.identityTx(ctx, "update user access", func(tx pgx.Tx) error {
+		var previousRole string
+		var previousApprove bool
+		if err := tx.QueryRow(ctx, `SELECT role, can_approve FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previousRole, &previousApprove); err != nil {
+			return err
+		}
+		user, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_approve = $3, updated_at = $4 WHERE id = $1 RETURNING `+userColumns,
+			id, role, canApprove, p.identityNow()))
+		if err != nil {
+			return err
+		}
+		if previousRole != role {
+			if err := p.recordIdentity(ctx, tx, audit.EventUserRoleChanged, "", map[string]any{"target_user_id": id, "previous_role": previousRole, "role": role}); err != nil {
+				return err
+			}
+		}
+		if previousApprove != canApprove {
+			if err := p.recordIdentity(ctx, tx, audit.EventUserApprovalChanged, "", map[string]any{"target_user_id": id, "previous_can_approve": previousApprove, "can_approve": canApprove}); err != nil {
+				return err
+			}
+		}
+		out = user
+		return nil
+	})
+	return out, err
 }
 
 func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
 	var out User
+	ctx = withCorrelation(ctx)
 	err := p.identityTx(ctx, "disable user", func(tx pgx.Tx) (err error) {
 		now := p.identityNow()
+		var wasDisabled bool
+		if err = tx.QueryRow(ctx, `SELECT status = 'disabled' FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&wasDisabled); err != nil {
+			return err
+		}
 		out, err = scanUser(tx.QueryRow(ctx, `UPDATE users SET status = 'disabled', disabled_at = COALESCE(disabled_at, $2), updated_at = $2 WHERE id = $1 RETURNING `+userColumns, id, now))
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = 'user_disabled' WHERE user_id = $1 AND revoked_at IS NULL`, id, now); err != nil {
+		revoked, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = 'user_disabled' WHERE user_id = $1 AND revoked_at IS NULL`, id, now)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, now)
-		return err
+		if _, err = tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, now); err != nil {
+			return err
+		}
+		if wasDisabled {
+			return nil
+		}
+		if err = p.recordIdentity(ctx, tx, audit.EventUserDisabled, "", map[string]any{"target_user_id": id}); err != nil {
+			return err
+		}
+		if revoked.RowsAffected() > 0 {
+			return p.recordIdentity(ctx, tx, audit.EventSessionRevoked, "user_disabled", map[string]any{"target_user_id": id, "reason": "user_disabled", "count": int(revoked.RowsAffected())})
+		}
+		return nil
 	})
 	return out, err
 }
 
 func (p *Postgres) MarkEmailVerified(ctx context.Context, id string) (User, error) {
-	now := p.identityNow()
-	user, err := scanUser(p.pool.QueryRow(ctx, `UPDATE users SET email_verified_at = COALESCE(email_verified_at, $2), updated_at = $2 WHERE id = $1 RETURNING `+userColumns, id, now))
-	return user, identityFailure("mark email verified", err)
+	var out User
+	err := p.identityTx(ctx, "mark email verified", func(tx pgx.Tx) error {
+		now := p.identityNow()
+		var verified bool
+		if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&verified); err != nil {
+			return err
+		}
+		user, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET email_verified_at = COALESCE(email_verified_at, $2), updated_at = $2 WHERE id = $1 RETURNING `+userColumns, id, now))
+		if err != nil {
+			return err
+		}
+		out = user
+		if verified {
+			return nil
+		}
+		return p.recordIdentity(ctx, tx, audit.EventEmailVerified, "", map[string]any{"target_user_id": id})
+	})
+	return out, err
 }
 
 // ---- password credentials ----
 
 func (p *Postgres) SetPasswordHash(ctx context.Context, userID, hash string) error {
-	return identityFailure("set password", setPasswordHash(ctx, p.pool, userID, hash, p.identityNow()))
+	return p.identityTx(ctx, "set password", func(tx pgx.Tx) error {
+		if err := setPasswordHash(ctx, tx, userID, hash, p.identityNow()); err != nil {
+			return err
+		}
+		return p.recordIdentity(ctx, tx, audit.EventPasswordChanged, "", map[string]any{"target_user_id": userID})
+	})
 }
 
 func (p *Postgres) GetPasswordCredential(ctx context.Context, userID string) (PasswordCredential, error) {
@@ -340,8 +403,23 @@ func (p *Postgres) ListMFAFactors(ctx context.Context, userID string) ([]MFAFact
 }
 
 func (p *Postgres) ConfirmMFAFactor(ctx context.Context, id string) (MFAFactor, error) {
-	factor, err := scanFactor(p.pool.QueryRow(ctx, `UPDATE mfa_factors SET confirmed_at = COALESCE(confirmed_at, $2) WHERE id = $1 RETURNING `+factorColumns, id, p.identityNow()))
-	return factor, identityFailure("confirm mfa factor", err)
+	var out MFAFactor
+	err := p.identityTx(ctx, "confirm mfa factor", func(tx pgx.Tx) error {
+		var confirmed bool
+		if err := tx.QueryRow(ctx, `SELECT confirmed_at IS NOT NULL FROM mfa_factors WHERE id = $1 FOR UPDATE`, id).Scan(&confirmed); err != nil {
+			return err
+		}
+		factor, err := scanFactor(tx.QueryRow(ctx, `UPDATE mfa_factors SET confirmed_at = COALESCE(confirmed_at, $2) WHERE id = $1 RETURNING `+factorColumns, id, p.identityNow()))
+		if err != nil {
+			return err
+		}
+		out = factor
+		if confirmed {
+			return nil
+		}
+		return p.recordIdentity(ctx, tx, audit.EventMFAFactorAdded, "", map[string]any{"target_user_id": factor.UserID, "factor_type": factor.Type})
+	})
+	return out, err
 }
 
 // RecordMFAFactorUse records a successful use. For a passkey the signature
@@ -448,7 +526,8 @@ func (p *Postgres) ReplaceRecoveryCodes(ctx context.Context, userID string, code
 	}
 	err = p.identityTx(ctx, "replace recovery codes", func(tx pgx.Tx) error {
 		now := p.identityNow()
-		if _, err := tx.Exec(ctx, `UPDATE recovery_codes SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, now); err != nil {
+		replaced, err := tx.Exec(ctx, `UPDATE recovery_codes SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, now)
+		if err != nil {
 			return err
 		}
 		for _, code := range codes {
@@ -456,7 +535,12 @@ func (p *Postgres) ReplaceRecoveryCodes(ctx context.Context, userID string, code
 				return err
 			}
 		}
-		return nil
+		event := audit.EventMFACodesGenerated
+		if replaced.RowsAffected() > 0 {
+			event = audit.EventMFACodesReplaced
+		}
+		// Only the number of codes is recorded, never a code or its hash.
+		return p.recordIdentity(ctx, tx, event, "", map[string]any{"target_user_id": userID, "count": len(codes)})
 	})
 	return setID, err
 }
@@ -480,14 +564,17 @@ func (p *Postgres) ListUnusedRecoveryCodes(ctx context.Context, userID string) (
 }
 
 func (p *Postgres) UseRecoveryCode(ctx context.Context, id string) error {
-	tag, err := p.pool.Exec(ctx, `UPDATE recovery_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, p.identityNow())
-	if err != nil {
-		return identityFailure("use recovery code", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrRecoveryCodeUsed
-	}
-	return nil
+	return p.identityTx(ctx, "use recovery code", func(tx pgx.Tx) error {
+		var userID string
+		err := tx.QueryRow(ctx, `UPDATE recovery_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL RETURNING user_id::text`, id, p.identityNow()).Scan(&userID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRecoveryCodeUsed
+		}
+		if err != nil {
+			return err
+		}
+		return p.recordIdentity(ctx, tx, audit.EventMFARecoveryUsed, "", map[string]any{"target_user_id": userID})
+	})
 }
 
 // ---- sessions ----
@@ -570,29 +657,60 @@ func (p *Postgres) RevokeSession(ctx context.Context, id, reason string) error {
 	if err := validateRevocationReason(reason); err != nil {
 		return err
 	}
-	now := p.identityNow()
-	tag, err := p.pool.Exec(ctx, `UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, $2), revoked_reason = COALESCE(revoked_reason, $3) WHERE id = $1`, id, now, reason)
-	if err != nil {
-		return identityFailure("revoke session", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrIdentityNotFound
-	}
-	return nil
+	return p.identityTx(ctx, "revoke session", func(tx pgx.Tx) error {
+		var userID string
+		var ended bool
+		if err := tx.QueryRow(ctx, `SELECT user_id::text, revoked_at IS NOT NULL FROM auth_sessions WHERE id = $1 FOR UPDATE`, id).Scan(&userID, &ended); err != nil {
+			return err
+		}
+		if ended {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = $3 WHERE id = $1`, id, p.identityNow(), reason); err != nil {
+			return err
+		}
+		// Signing out is recorded once, as a sign-out, by the request that did it.
+		if reason == "sign_out" {
+			return nil
+		}
+		return p.recordIdentity(ctx, tx, audit.EventSessionRevoked, "", map[string]any{"target_user_id": userID, "reason": reason, "count": 1})
+	})
 }
 
 func (p *Postgres) RevokeUserSessions(ctx context.Context, userID, reason string) (int, error) {
 	if err := validateRevocationReason(reason); err != nil {
 		return 0, err
 	}
-	tag, err := p.pool.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL`, userID, p.identityNow(), reason)
-	return int(tag.RowsAffected()), identityFailure("revoke user sessions", err)
+	var count int
+	err := p.identityTx(ctx, "revoke user sessions", func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL`, userID, p.identityNow(), reason)
+		if err != nil {
+			return err
+		}
+		count = int(tag.RowsAffected())
+		if count == 0 {
+			return nil
+		}
+		return p.recordIdentity(ctx, tx, audit.EventSessionRevoked, "", map[string]any{"target_user_id": userID, "reason": reason, "count": count})
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 // ---- external identities ----
 
 func (p *Postgres) LinkExternalIdentity(ctx context.Context, issuer, subject, userID string) (ExternalIdentity, error) {
-	return linkExternalIdentity(ctx, p.pool, issuer, subject, userID, p.identityNow())
+	var out ExternalIdentity
+	err := p.identityTx(ctx, "link external identity", func(tx pgx.Tx) (err error) {
+		if out, err = linkExternalIdentity(ctx, tx, issuer, subject, userID, p.identityNow()); err != nil {
+			return err
+		}
+		// The issuer and subject identify a person at another service, so only the user is recorded.
+		return p.recordIdentity(ctx, tx, audit.EventSSOIdentityLinked, "", map[string]any{"target_user_id": userID, "method": "sso"})
+	})
+	return out, err
 }
 
 func linkExternalIdentity(ctx context.Context, q identityQuerier, issuer, subject, userID string, now time.Time) (ExternalIdentity, error) {
@@ -633,8 +751,14 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 			}
 		}
 		token, err := insertToken(ctx, tx, input, now)
+		if err != nil {
+			return err
+		}
 		out = token
-		return err
+		if input.Purpose == PurposeSetup {
+			return p.recordIdentity(ctx, tx, audit.EventSetupTokenIssued, "", nil)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -655,6 +779,7 @@ func (p *Postgres) CreateInvitation(ctx context.Context, input NewInvitation) (I
 		return Invitation{}, err
 	}
 	var out Invitation
+	ctx = withCorrelation(ctx)
 	err = p.identityTx(ctx, "create invitation", func(tx pgx.Tx) error {
 		now := p.identityNow()
 		var taken bool
@@ -669,8 +794,27 @@ func (p *Postgres) CreateInvitation(ctx context.Context, input NewInvitation) (I
             AND id IN (SELECT token_id FROM invitations WHERE email_normalized = $1 AND status = 'pending')`, normalized, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE email_normalized = $1 AND status = 'pending'`, normalized, now); err != nil {
+		replaced, err := tx.Query(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE email_normalized = $1 AND status = 'pending' RETURNING id::text`, normalized, now)
+		if err != nil {
 			return err
+		}
+		var earlier []string
+		for replaced.Next() {
+			var earlierID string
+			if err := replaced.Scan(&earlierID); err != nil {
+				replaced.Close()
+				return err
+			}
+			earlier = append(earlier, earlierID)
+		}
+		replaced.Close()
+		if err := replaced.Err(); err != nil {
+			return err
+		}
+		for _, earlierID := range earlier {
+			if err := p.recordIdentity(ctx, tx, audit.EventInvitationCancelled, "invitation_replaced", map[string]any{"target": earlierID}); err != nil {
+				return err
+			}
 		}
 		token, err := insertToken(ctx, tx, NewOneTimeToken{Purpose: PurposeInvitation, Hash: input.TokenHash, ExpiresAt: input.ExpiresAt}, now)
 		if err != nil {
@@ -678,7 +822,11 @@ func (p *Postgres) CreateInvitation(ctx context.Context, input NewInvitation) (I
 		}
 		out, err = scanInvitation(tx.QueryRow(ctx, `INSERT INTO invitations (email, email_normalized, role, can_approve, invited_by, token_id, created_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+inviteColumns, email, normalized, input.Role, input.CanApprove, input.InvitedBy, token.ID, now))
-		return err
+		if err != nil {
+			return err
+		}
+		// The invited address is personal data and is not copied into the audit history.
+		return p.recordIdentity(ctx, tx, audit.EventInvitationCreated, "", map[string]any{"target": out.ID, "role": input.Role, "can_approve": input.CanApprove})
 	})
 	return out, err
 }
@@ -709,7 +857,7 @@ func (p *Postgres) RevokeInvitation(ctx context.Context, id string) (Invitation,
 			}
 		}
 		out = invitation
-		return nil
+		return p.recordIdentity(ctx, tx, audit.EventInvitationCancelled, "", map[string]any{"target": invitation.ID})
 	})
 	return out, err
 }
@@ -724,6 +872,7 @@ func (p *Postgres) AcceptInvitation(ctx context.Context, input AcceptInvitationI
 		}
 	}
 	var out User
+	ctx = withCorrelation(ctx)
 	err := p.identityTx(ctx, "accept invitation", func(tx pgx.Tx) error {
 		now := p.identityNow()
 		token, err := consumeToken(ctx, tx, PurposeInvitation, input.TokenHash, now)
@@ -748,8 +897,19 @@ func (p *Postgres) AcceptInvitation(ctx context.Context, input AcceptInvitationI
 		} else if _, err := linkExternalIdentity(ctx, tx, input.External.Issuer, input.External.Subject, out.ID, now); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE invitations SET status = 'accepted', accepted_at = $2, accepted_user_id = $3 WHERE id = $1`, invitation.ID, now, out.ID)
-		return err
+		if _, err = tx.Exec(ctx, `UPDATE invitations SET status = 'accepted', accepted_at = $2, accepted_user_id = $3 WHERE id = $1`, invitation.ID, now, out.ID); err != nil {
+			return err
+		}
+		// Nobody is signed in yet, so the new person is the actor.
+		actx := actedBy(ctx, out.ID)
+		method := "local"
+		if input.External != nil {
+			method = "sso"
+			if err = p.recordIdentity(actx, tx, audit.EventSSOIdentityLinked, "", map[string]any{"target_user_id": out.ID, "method": method}); err != nil {
+				return err
+			}
+		}
+		return p.recordIdentity(actx, tx, audit.EventInvitationAccepted, "", map[string]any{"target": invitation.ID, "target_user_id": out.ID, "role": out.Role, "can_approve": out.CanApprove, "method": method})
 	})
 	return out, err
 }
@@ -774,6 +934,7 @@ func (p *Postgres) CreateFirstAdministrator(ctx context.Context, input FirstAdmi
 		return User{}, err
 	}
 	var out User
+	ctx = withCorrelation(ctx)
 	err := p.identityTx(ctx, "create first administrator", func(tx pgx.Tx) error {
 		now := p.identityNow()
 		// Lock the instance row so concurrent setup attempts run one at a time.
@@ -797,6 +958,14 @@ func (p *Postgres) CreateFirstAdministrator(ctx context.Context, input FirstAdmi
 		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET setup_completed_at = $1, updated_at = $1`, now); err != nil {
 			return err
 		}
+		// The person holding the setup token is the actor until a session exists.
+		actx := actedBy(ctx, user.ID)
+		if err := p.recordIdentity(actx, tx, audit.EventSetupTokenConsumed, "", nil); err != nil {
+			return err
+		}
+		if err := p.recordIdentity(actx, tx, audit.EventFirstAdminCreated, "", map[string]any{"target_user_id": user.ID, "role": RoleAdmin}); err != nil {
+			return err
+		}
 		out = user
 		return nil
 	})
@@ -813,12 +982,32 @@ func (p *Postgres) UpdateSignInSettings(ctx context.Context, localSignInEnabled 
 	}
 	var out IdentityInstance
 	err := p.identityTx(ctx, "update sign-in settings", func(tx pgx.Tx) error {
+		var wasLocal bool
+		var previous []byte
+		if err := tx.QueryRow(ctx, `SELECT local_sign_in_enabled, sign_in_settings FROM identity_instance FOR UPDATE`).Scan(&wasLocal, &previous); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET local_sign_in_enabled = $1, sign_in_settings = $2, updated_at = $3`, localSignInEnabled, []byte(settings), p.identityNow()); err != nil {
 			return err
 		}
 		var err error
 		out, err = readIdentityInstance(ctx, tx)
-		return err
+		if err != nil {
+			return err
+		}
+		// Only the names of what changed are recorded. The settings can hold
+		// provider details, and the audit history must not.
+		var changed []string
+		if wasLocal != localSignInEnabled {
+			changed = append(changed, "local_sign_in")
+		}
+		if !sameSettingsJSON(previous, out.SignInSettings) {
+			changed = append(changed, "provider_settings")
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		return p.recordIdentity(ctx, tx, audit.EventSSOSettingsChanged, "", map[string]any{"changed_fields": changed})
 	})
 	return out, err
 }
@@ -827,12 +1016,20 @@ func (p *Postgres) RecordSSOVerified(ctx context.Context) (IdentityInstance, err
 	var out IdentityInstance
 	err := p.identityTx(ctx, "record sso verified", func(tx pgx.Tx) error {
 		now := p.identityNow()
+		var verified bool
+		if err := tx.QueryRow(ctx, `SELECT sso_verified_at IS NOT NULL FROM identity_instance FOR UPDATE`).Scan(&verified); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET sso_verified_at = COALESCE(sso_verified_at, $1), updated_at = $1`, now); err != nil {
 			return err
 		}
 		var err error
 		out, err = readIdentityInstance(ctx, tx)
-		return err
+		if err != nil || verified {
+			return err
+		}
+		// Later calls change nothing, so only the first verification is recorded.
+		return p.recordIdentity(ctx, tx, audit.EventSSOTested, "sso_first_verified", nil)
 	})
 	return out, err
 }
@@ -855,4 +1052,14 @@ func (p *Postgres) PurgeExpiredIdentity(ctx context.Context, before time.Time) (
 		return nil
 	})
 	return out, err
+}
+
+// sameSettingsJSON reports whether two JSON documents mean the same thing, whatever
+// their key order or spacing.
+func sameSettingsJSON(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return string(a) == string(b)
+	}
+	return reflect.DeepEqual(x, y)
 }

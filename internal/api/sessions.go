@@ -224,12 +224,10 @@ func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request, c caller)
 	// that sign-out failed.
 	if s.audit != nil {
 		ctx := r.Context()
-		if _, err := s.audit.Append(ctx, audit.Input{
-			Type: "session.signed_out", Family: audit.FamilySecurity, Kind: audit.KindOutcome,
-			Actor: requestActor(ctx), Source: "api", CorrelationID: correlationFromContext(ctx),
-			Result: audit.ResultSucceeded, Severity: audit.SeverityInfo, Visibility: audit.VisibilitySummary,
-			ReasonCode: "signed_out", Summary: "Signed out",
-		}); err != nil {
+		signedOut, _ := audit.Lookup(audit.EventSignedOut)
+		if _, err := s.audit.Append(ctx, signedOut.Input(audit.Occurrence{
+			Actor: requestActor(ctx), CorrelationID: correlationFromContext(ctx), Origin: audit.OriginFromContext(ctx),
+		})); err != nil {
 			slog.Error("sign-out not audited", "error", err)
 		}
 	}

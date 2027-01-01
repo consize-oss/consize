@@ -729,7 +729,7 @@ export interface paths {
         };
         /**
          * Query the audit history
-         * @description Returns a stable, cursor-paginated snapshot of provider-neutral domain audit events.
+         * @description Returns a stable, cursor-paginated snapshot of provider-neutral domain audit events. Only an Instance administrator sees source addresses, browser summaries and failed sign-in attempts. Everyone else gets the same events without them.
          */
         get: operations["listAuditEvents"];
         put?: never;
@@ -749,7 +749,7 @@ export interface paths {
         };
         /**
          * Export the audit history
-         * @description Exports the filtered stable snapshot as newline-delimited JSON in recorded-time and event-ID order.
+         * @description Exports the filtered stable snapshot as newline-delimited JSON in recorded-time and event-ID order. Only an Instance administrator sees source addresses, browser summaries and failed sign-in attempts. Everyone else gets the same events without them.
          */
         get: operations["exportAuditEvents"];
         put?: never;

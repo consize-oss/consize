@@ -62,6 +62,109 @@ Use these naming patterns consistently:
 
 Requested, planned, retry, poll, and raw observation events normally use `visibility=detail`. Decisions, provider effects that changed state, terminal outcomes, denials, failures, and manual intervention normally use `visibility=summary`.
 
+## Identity, access and approval events
+
+These events let an administrator reconstruct who gained access, how, and what they were allowed to do. They use the same event contract as every other event. `internal/audit` defines each one once, with its family, kind, result, severity, visibility and reason code. A producer picks the event and supplies facts, so every producer records the same event the same way.
+
+### Actors
+
+| Actor type | Meaning | ID |
+| --- | --- | --- |
+| `user` | A person | The stable user ID, never the username or email address |
+| `service_credential` | An API token or managed service credential | The credential's subject |
+| `operator_command` | The local recovery command | The operating-system or pod identity as supplied. It is not verified proof of a person |
+| `service` | Consize itself, such as expiring a session | `consize` |
+
+`actor.display` is a separate label, so renaming a person does not break their history. Events that concern another person name them in `details.target_user_id`.
+
+### Rules
+
+- **One transaction.** The store that makes a security-critical change writes its event in the same transaction. If the event cannot be written, the change is rolled back. The identity store does this for every operation listed as emitted below.
+- **Only real changes.** Setting a role to the value it already has, verifying an address twice, or saving unchanged sign-in settings writes nothing.
+- **No secrets.** No event holds a password, recovery code, TOTP seed, one-time token, session token, hash, raw provider token or full callback URL. The detail allowlist has no field for them, and a test writes canary values through every flow and searches the stored events and the logs.
+- **No typed names.** A failed sign-in never records what was typed, because people sometimes type a password into the name field. The event names a user only when the sign-in matched an account.
+- **No personal addresses.** An invitation event carries the invitation ID, not the invited email address. SSO events carry the user, not the provider subject.
+- **Sign-out once.** Signing out is recorded as `session.signed_out`. The matching revocation is not recorded again as `session.revoked`.
+- **Limited volume.** Individual failed attempts are normally `detail` events. During an attack a single `sign_in.rate_limited` summary event records each limited period, so the history keeps the summary without one event per request.
+
+### Source address and browser
+
+Each event written for a request records `details.source_address` and `details.browser` so an administrator can investigate. The address is the nearest one that is not a configured trusted proxy, so a forged forwarding header does not change it. The browser is a short summary such as `Firefox on macOS`, never the raw `User-Agent` header. Both follow the event's retention: they are removed with the event by `storage audit-cleanup`. Choose the cutoff with this in mind, because source addresses are personal data in many places.
+
+### Who can read them
+
+Operational audit stays readable by every role. Only an Instance administrator, meaning a caller who can manage access, sees:
+
+- `source_address` and `browser` on any event;
+- failed sign-in attempts: `setup.token_rejected`, `sign_in.failed`, `sign_in.mfa_failed`, `sign_in.rate_limited` and `sso.sign_in_denied`.
+
+Everyone else receives the same events without those details, and without those events. This applies to `GET /api/audit` and `GET /api/audit/export`. It is applied when the response is built, so a page can hold fewer events than `limit` and the cursor still works. Filters cannot be used to find hidden events.
+
+### Catalogue
+
+"Emitted" means the event is written today. Other events are defined here so that each ticket that builds its flow records it the same way. That ticket writes the event in the same transaction as its change.
+
+| Event | Family | Emitted by |
+| --- | --- | --- |
+| `setup.token_issued` | security | identity store |
+| `setup.token_rejected` | security | CON-103 |
+| `setup.token_consumed` | security | identity store |
+| `setup.first_administrator_created` | security | identity store |
+| `sign_in.succeeded` | security | CON-93 |
+| `sign_in.failed` | security | CON-93 |
+| `sign_in.mfa_failed` | security | CON-104 |
+| `sign_in.rate_limited` | security | CON-94 |
+| `session.signed_out` | security | API |
+| `session.revoked` | security | identity store |
+| `mfa.factor_added` | security | identity store |
+| `mfa.recovery_code_used` | security | identity store |
+| `mfa.factor_removed` | security | CON-104 |
+| `mfa.recovery_codes_generated` | security | identity store |
+| `mfa.recovery_codes_replaced` | security | identity store |
+| `password.changed` | security | identity store |
+| `password.reset_requested` | security | CON-105 |
+| `password.reset_completed` | security | CON-105 |
+| `email.verified` | security | identity store |
+| `email.settings_changed` | configuration | CON-88 |
+| `email.delivery_failed` | security | CON-105 |
+| `user.role_changed` | authorization | identity store |
+| `user.approval_permission_changed` | authorization | identity store |
+| `user.disabled` | authorization | identity store |
+| `user.enabled` | authorization | CON-95 |
+| `invitation.created` | authorization | identity store |
+| `invitation.resent` | authorization | CON-116 |
+| `invitation.cancelled` | authorization | identity store |
+| `invitation.accepted` | authorization | identity store |
+| `invitation.expired` | authorization | CON-116 |
+| `sso.settings_changed` | configuration | identity store |
+| `sso.tested` | configuration | identity store |
+| `sso.identity_linked` | security | identity store |
+| `sso.sign_in_denied` | security | CON-96 |
+| `sso.access_mapping_changed` | authorization | CON-106 |
+| `service_credential.created` | security | CON-98 |
+| `service_credential.rotated` | security | CON-98 |
+| `service_credential.revoked` | security | CON-98 |
+| `service_credential.expired` | security | CON-98 |
+| `service_credential.first_used` | security | CON-98 |
+| `access.denied` | authorization | API |
+| `approval.requested` | authorization | CON-97 |
+| `approval.approved` | authorization | CON-97 |
+| `approval.rejected` | authorization | CON-97 |
+| `approval.expired` | authorization | CON-97 |
+| `approval.invalidated` | authorization | CON-97 |
+| `recovery.started` | security | CON-115 |
+| `recovery.completed` | security | CON-115 |
+| `recovery.failed` | security | CON-115 |
+
+Notes on individual events:
+
+- `sso.tested` is written the first time SSO is verified. Later calls change nothing and write nothing.
+- `sso.settings_changed` lists the names of what changed in `details.changed_fields`. It never holds the settings, which can include provider details.
+- `mfa.factor_added` is written when a factor is confirmed and can be used, not when enrolment starts.
+- `mfa.recovery_codes_replaced` is written instead of `mfa.recovery_codes_generated` when a set of unused codes already existed. Only the number of codes is recorded.
+- `user.disabled` is followed by `session.revoked` when sessions were ended, with the count.
+- For first-administrator setup and invitation acceptance nobody is signed in yet, so the new person is the actor.
+
 ## Producer integration
 
 All producers use `audit.Writer.Append`; plugins do not write directly to storage.
@@ -98,7 +201,7 @@ Every event shares one correlation ID. Each arrow is represented by `causation_i
 
 ## Redaction and payload limits
 
-Top-level detail fields are allowlisted in `internal/audit`. Unknown fields fail before persistence. Secret-like keys and token-like values are replaced with `[REDACTED]`, including nested maps and arrays. This covers passwords, API tokens, authorization and cookie values, private keys, kubeconfig, credentials, certificates, and common cloud access keys.
+Top-level detail fields are allowlisted in `internal/audit`. Identity events add `role`, `previous_role`, `can_approve`, `previous_can_approve`, `method`, `factor_type`, `target_user_id`, `source_address` and `browser`. Unknown fields fail before persistence. Secret-like keys and token-like values are replaced with `[REDACTED]`, including nested maps and arrays. This covers passwords, API tokens, authorization and cookie values, private keys, kubeconfig, credentials, certificates, and common cloud access keys.
 
 Labels, annotations, URLs, error messages, and actor display values are untrusted input. Producers should minimize them. The writer scans values, limits individual strings, caps encoded details at 32 KiB, and replaces oversized details with truncation metadata. Never pass raw HTTP headers, environment variables, provider responses, Kubernetes secrets, or plugin-specific opaque payloads.
 
@@ -106,7 +209,7 @@ Redaction reduces accidental exposure; it does not prove that arbitrary prose co
 
 ## Query and export
 
-`GET /api/audit` supports `resource_id`, `workflow_id`, `correlation_id`, `family`, `result`, `severity`, `actor_id`, `plugin_id`, `from`, `to`, `view`, `limit`, and `cursor`. Times are RFC3339; `from` is inclusive and `to` is exclusive. `view=summary` excludes detailed events.
+`GET /api/audit` supports `resource_id`, `workflow_id`, `correlation_id`, `family`, `result`, `severity`, `actor_id`, `plugin_id`, `from`, `to`, `view`, `limit`, and `cursor`. Times are RFC3339; `from` is inclusive and `to` is exclusive. `view=summary` excludes detailed events. Source addresses, browser summaries and failed sign-in attempts are returned only to an Instance administrator; see [Who can read them](#who-can-read-them).
 
 `GET /api/audit/export` accepts the same filters and returns `application/x-ndjson`. Each line is one complete `AuditEvent`. Output uses the stable recorded-time/event-ID order and one pagination snapshot.
 

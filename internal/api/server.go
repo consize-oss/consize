@@ -706,9 +706,27 @@ func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
 
 func requestActor(ctx context.Context) audit.Actor {
 	if identity, ok := auth.FromContext(ctx); ok {
-		return audit.Actor{Type: "user", ID: identity.Subject}
+		// A configured API token is a service credential, not a person. A
+		// person is recorded by stable user ID.
+		if identity.Kind == auth.KindToken {
+			return audit.Actor{Type: audit.ActorServiceCredential, ID: identity.Subject}
+		}
+		return audit.Actor{Type: audit.ActorPerson, ID: identity.Subject}
 	}
-	return audit.Actor{Type: "service", ID: "consize-api"}
+	return audit.Actor{Type: audit.ActorConsize, ID: "consize-api"}
+}
+
+// requestOrigin is where a request came from, for the audit history. The
+// address is the nearest one that is not a configured proxy.
+func (s *Server) requestOrigin(r *http.Request) audit.Origin {
+	return audit.NewOrigin(s.transport.Describe(r).Client, r.UserAgent())
+}
+
+// auditReaderSeesAll reports whether the caller may see source addresses and
+// failed sign-in attempts: an Instance administrator, who can manage access.
+func auditReaderSeesAll(ctx context.Context) bool {
+	identity, ok := auth.FromContext(ctx)
+	return ok && identity.Can(auth.PermissionManageAccess)
 }
 
 func (s *Server) writeAudit(ctx context.Context, recordType string, payload any) error {
@@ -771,6 +789,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	page.Events = audit.Restrict(page.Events, auditReaderSeesAll(r.Context()))
 	writeJSON(w, http.StatusOK, page)
 }
 
@@ -798,7 +817,7 @@ func (s *Server) handleAuditExport(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusServiceUnavailable, queryErr.Error())
 			return
 		}
-		if err := audit.ExportJSONL(tmp, page.Events); err != nil {
+		if err := audit.ExportJSONL(tmp, audit.Restrict(page.Events, auditReaderSeesAll(r.Context()))); err != nil {
 			writeError(w, http.StatusInternalServerError, "prepare audit export")
 			return
 		}
