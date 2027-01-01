@@ -41,3 +41,14 @@ func TestNormalizeRejectsUnknownFields(t *testing.T) {
 		t.Fatal("expected unknown scanner fields to fail")
 	}
 }
+
+func TestNormalizeRejectsIncompleteReports(t *testing.T) {
+	for _, input := range []string{"", "null", "[", "{}", "[] panic: boom", "[][]"} {
+		if _, err := Normalize(strings.NewReader(input), Options{}); err == nil {
+			t.Errorf("accepted %q", input)
+		}
+	}
+	if _, err := Normalize(strings.NewReader("[]\n"), Options{}); err != nil {
+		t.Fatalf("clean report rejected: %v", err)
+	}
+}

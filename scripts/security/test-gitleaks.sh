@@ -5,7 +5,7 @@ root="$(git rev-parse --show-toplevel)"
 runner="$root/scripts/security/run-gitleaks.sh"
 config="$root/.gitleaks.toml"
 temp="$(mktemp -d)"
-trap 'rm -rf "$temp"' EXIT
+trap 'rm -rf "$temp" "$temp-broken" "$temp-shallow"' EXIT
 
 git -C "$temp" init -q
 git -C "$temp" config user.name "Consize Security Test"
@@ -71,5 +71,34 @@ if (cd "$temp-shallow" && GITLEAKS_BIN="${GITLEAKS_BIN:-gitleaks}" "$runner" ran
   exit 1
 fi
 rm -rf "$temp-shallow"
+
+# A scanner that fails must never produce a passing report.
+stub="$temp/stub-gitleaks"
+rejects() { # description, stub body
+  printf '#!/usr/bin/env bash\nfor a in "$@"; do [[ "${prev:-}" == --report-path ]] && out="$a"; prev="$a"; done\n%s\n' "$2" > "$stub"
+  chmod +x "$stub"
+  if (cd "$temp" && GITLEAKS_BIN="$stub" "$runner" snapshot "$temp/stub.json" >/dev/null 2>&1); then
+    echo "Scanner failure passed: $1" >&2
+    exit 1
+  fi
+}
+rejects "unexpected exit status" 'exit 2'
+rejects "killed" 'kill -9 $$'
+rejects "no report" 'exit 0'
+rejects "failure without findings" 'echo "[]" > "$out"; exit 1'
+rejects "logged error" 'echo "[]" > "$out"; echo "1:00AM ERR [git] fatal: boom" >&2; exit 0'
+rejects "partial scan" 'echo "[]" > "$out"; echo "1:00AM WRN partial scan completed" >&2; exit 0'
+rejects "null report" 'echo null > "$out"; exit 0'
+rejects "trailing output" 'echo "[] panic: boom" > "$out"; exit 0'
+
+# The real scanner exits cleanly when Git cannot read a commit's content.
+# Copy the loose objects so that one of them can be removed.
+cp -R "$temp" "$temp-broken"
+blob="$(git -C "$temp-broken" rev-parse "$secret_commit:config/temporary.env")"
+rm "$temp-broken/.git/objects/${blob:0:2}/${blob:2}"
+if (cd "$temp-broken" && GITLEAKS_BIN="${GITLEAKS_BIN:-gitleaks}" "$runner" history "$temp-broken.json" >/dev/null 2>&1); then
+  echo "Unreadable history unexpectedly passed." >&2
+  exit 1
+fi
 
 echo "Gitleaks regression checks passed."
