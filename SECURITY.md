@@ -54,7 +54,8 @@ Read these before deploying v0.3.
   restart.
 
 **Planned:** human accounts, MFA, OIDC, named permissions and a second person for
-approval. None of it protects a deployment today.
+approval. None of it protects a deployment today. The decisions are recorded in
+[ADR 0005](docs/engineering/adr-0005-authentication-and-access.md).
 
 ## 3. Provider access
 
