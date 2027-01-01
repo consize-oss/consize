@@ -47,10 +47,7 @@ func (s *Server) readSetup(w http.ResponseWriter, r *http.Request, into any) boo
 // real token learns only that theirs is not valid.
 func (s *Server) liveSetupToken(w http.ResponseWriter, r *http.Request, value string) (store.OneTimeToken, bool) {
 	refuse := func(f *refusal) (store.OneTimeToken, bool) {
-		if err := s.recordSecurity(r.Context(), "setup.refused", audit.ResultDenied, f.code, "Setup refused",
-			audit.Actor{Type: "anonymous", ID: "anonymous"}, nil); err != nil {
-			slog.Error("refused setup not audited", "error", err)
-		}
+		s.recordRejectedSetup(r, f.code)
 		f.write(w)
 		return store.OneTimeToken{}, false
 	}
@@ -76,6 +73,22 @@ func (s *Server) liveSetupToken(w http.ResponseWriter, r *http.Request, value st
 		return refuse(refuseOldLink)
 	}
 	return found, true
+}
+
+// recordRejectedSetup never changes the answer: the token stays rejected even
+// if the event cannot be stored.
+func (s *Server) recordRejectedSetup(r *http.Request, reason string) {
+	if s.audit == nil {
+		slog.Error("rejected setup token not audited", "error", "no audit store")
+		return
+	}
+	rejected, _ := audit.Lookup(audit.EventSetupCodeRejected)
+	if _, err := s.audit.Append(r.Context(), rejected.Input(audit.Occurrence{
+		Actor:         audit.Actor{Type: "anonymous", ID: "anonymous"},
+		CorrelationID: correlationFromContext(r.Context()), Reason: reason, Origin: s.requestOrigin(r),
+	})); err != nil {
+		slog.Error("rejected setup token not audited", "error", err)
+	}
 }
 
 func (s *Server) handleVerifySetup(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +131,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeViolations(w, problems...)
 		return
 	}
-	ctx := r.Context()
+	ctx := audit.WithOrigin(r.Context(), s.requestOrigin(r))
 	fail := func(err error) {
 		slog.Error("setup unavailable", "error", err)
 		refuseUnavailable.write(w)

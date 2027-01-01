@@ -273,12 +273,24 @@ func TestPostgresSetupFromStartToFinish(t *testing.T) {
 	count := map[string]int{}
 	for _, event := range events {
 		count[event.Type]++
-		if event.Type == "setup.completed" && (event.Actor.ID != user.ID || event.Result != audit.ResultSucceeded) {
-			t.Errorf("%+v", event)
+		switch event.Type {
+		case audit.EventFirstAdminCreated, audit.EventSetupCodeConsumed:
+			if event.Actor.ID != user.ID || event.Result != audit.ResultSucceeded || event.Details["source_address"] == nil {
+				t.Errorf("%+v", event)
+			}
+		case audit.EventSetupCodeRejected:
+			if event.Actor.ID != "anonymous" || event.Result != audit.ResultDenied || event.Details["source_address"] == nil {
+				t.Errorf("%+v", event)
+			}
 		}
 	}
-	if count["setup.token_issued"] != 2 || count["setup.completed"] != 1 || count["setup.refused"] < 1 {
+	if count[audit.EventSetupCodeIssued] != 2 || count[audit.EventSetupCodeConsumed] != 1 || count[audit.EventFirstAdminCreated] != 1 || count[audit.EventSetupCodeRejected] < 1 {
 		t.Errorf("events %v", count)
+	}
+	for _, event := range audit.Restrict(events, false) {
+		if event.Type == audit.EventSetupCodeRejected || event.Details["source_address"] != nil {
+			t.Errorf("only administrators may see %+v", event)
+		}
 	}
 
 	db, err := pgx.Connect(ctx, os.Getenv("CONSIZE_TEST_DATABASE_URL"))
