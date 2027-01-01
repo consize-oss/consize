@@ -24,7 +24,11 @@ type Job struct {
 	PlanDigest  string       `json:"plan_digest,omitempty"`
 	DispatchID  string       `json:"dispatch_id,omitempty"`
 
-	Result           *verification.Result         `json:"verification_result,omitempty"`
+	Result *verification.Result `json:"verification_result,omitempty"`
+	// RollbackResult checks the restored workload. Result keeps the forward check.
+	RollbackResult   *verification.Result         `json:"rollback_result,omitempty"`
+	Rollback         *RollbackDecision            `json:"rollback_decision,omitempty"`
+	Outcome          string                       `json:"outcome,omitempty"`
 	VerificationPlan *verification.Plan           `json:"verification_plan,omitempty"`
 	VerificationRun  *verification.Run            `json:"verification_run,omitempty"`
 	PluginResult     *plugin.ActionResult         `json:"plugin_result,omitempty"`

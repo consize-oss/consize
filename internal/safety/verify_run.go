@@ -166,9 +166,9 @@ func (c *Controller) finishRun(ctx context.Context, job store.Job, run verificat
 		if run.Conclusion != nil {
 			reasons = run.Conclusion.Reasons
 		}
-		return c.fail(ctx, job, fmt.Sprintf("Health checks failed: %v", reasons), run.Rollback.Eligible)
+		return c.fail(ctx, job, store.TriggerVerificationFailed, fmt.Sprintf("Health checks failed: %v", reasons), run.Rollback.Eligible)
 	case verification.OutcomeExpired:
-		return c.fail(ctx, job, "Verification deadline passed before a conclusion could be reached", run.Rollback.Eligible)
+		return c.fail(ctx, job, store.TriggerVerificationTimeout, "Verification deadline passed before a conclusion could be reached", run.Rollback.Eligible)
 	}
 	return c.save(ctx, job, "manual_intervention", "Verification run ended without a usable conclusion: "+string(run.Outcome))
 }

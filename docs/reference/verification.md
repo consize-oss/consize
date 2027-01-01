@@ -100,3 +100,22 @@ Each observation records how the evidence was collected. Anything other than `va
 | `stale` | Evidence was collected too long ago | `inconclusive` |
 
 If the deadline passes without enough consecutive passes, the run expires. With a rollback policy the worker requests rollback once. Without one the job goes to manual intervention.
+
+## Rollback record and outcomes
+
+The first time an applied change is judged to have failed, the job stores
+`rollback_decision`: whether to roll back (`automatic` or `manual`), what
+triggered it and why. It cannot be changed, so retries and restarts do not create
+another request. `verification_result` keeps the check of the applied change and
+`rollback_result` holds the check of the restored workload.
+
+| `outcome` | Meaning |
+| --- | --- |
+| `operationally_verified` | The change passed its health checks. |
+| `rolled_back` | The original state was restored and passed its checks. |
+| `restored_unhealthy` | The original state was restored but checks still fail. |
+| `rollback_failed` | Restoration did not complete. Reconcile, then recover. |
+| `manual_attention` | An operator must decide. No automatic rollback was authorized. |
+| `canceled` | Nothing was changed. |
+
+No outcome means that savings appeared on a bill.
