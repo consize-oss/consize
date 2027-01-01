@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { setScenario, type Scenario } from "@/mocks/handlers";
+import { SESSION_SCENARIOS, sessionScenario, setSessionScenario, type SessionScenario } from "@/mocks/session";
 
 const SCENARIOS: Scenario[] = [
   "healthy",
@@ -22,7 +23,30 @@ export function ScenarioSwitcher() {
     void queryClient.invalidateQueries();
   }
 
+  function applySession(next: SessionScenario) {
+    setSessionScenario(next);
+    // A fresh load, as after signing in or out.
+    window.location.reload();
+  }
+
   return (
+    <div className="flex items-center gap-3">
+    <label className="flex items-center gap-2 text-xs text-fg-secondary">
+      Session
+      <select
+        aria-label="Mock session"
+        className="h-8 px-2 bg-app-surface border border-app-border rounded-lg text-xs font-mono text-slate-300"
+        defaultValue={sessionScenario()}
+        suppressHydrationWarning
+        onChange={(e) => applySession(e.target.value as SessionScenario)}
+      >
+        {SESSION_SCENARIOS.map((s) => (
+          <option key={s} value={s}>
+            {s}
+          </option>
+        ))}
+      </select>
+    </label>
     <label className="flex items-center gap-2 text-xs text-fg-secondary">
       Demo data
     <select
@@ -38,5 +62,6 @@ export function ScenarioSwitcher() {
       ))}
     </select>
     </label>
+    </div>
   );
 }
