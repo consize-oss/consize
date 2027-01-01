@@ -35,6 +35,9 @@ type Response struct {
 	Protocol  int                     `json:"protocol"`
 	Result    json.RawMessage         `json:"result,omitempty"`
 	Error     string                  `json:"error,omitempty"`
+	// Denial is set when the provider refused the plugin's identity, so the
+	// host ends the attempt instead of retrying it.
+	Denial *plugin.FailureDetails `json:"denial,omitempty"`
 }
 
 // ExternalConfig selects either one installed Directory, or the active version
@@ -371,10 +374,7 @@ func (p *remote) call(ctx context.Context, req Request, out any) error {
 		return errors.New("plugin response protocol mismatch")
 	}
 	if response.Error != "" {
-		if len(response.Preflight) > 0 {
-			return &plugin.PreflightError{Checks: response.Preflight}
-		}
-		return fmt.Errorf("plugin %s: %s", p.manifest.ID, response.Error)
+		return responseError(p.manifest.ID, response)
 	}
 	if out == nil {
 		return nil
@@ -382,6 +382,19 @@ func (p *remote) call(ctx context.Context, req Request, out any) error {
 	dec = json.NewDecoder(bytes.NewReader(response.Result))
 	dec.UseNumber()
 	return dec.Decode(out)
+}
+func responseError(pluginID string, response Response) error {
+	if len(response.Preflight) > 0 {
+		return &plugin.PreflightError{Checks: response.Preflight}
+	}
+	if response.Denial != nil {
+		details := plugin.SafeFailureDetails(*response.Denial)
+		denial := &plugin.RuntimeError{Code: plugin.FailureInvalidRequest, Provider: &details}
+		if plugin.ProviderDenied(denial) {
+			return fmt.Errorf("plugin %s: %w", pluginID, denial)
+		}
+	}
+	return fmt.Errorf("plugin %s: %s", pluginID, response.Error)
 }
 func (p *remote) ID() string                { return p.manifest.ID }
 func (p *remote) ArtifactDigest() string    { return p.digest }
@@ -548,6 +561,11 @@ func ServeOnce(ctx context.Context, in io.Reader, out io.Writer, factory func(js
 		var blocked *plugin.PreflightError
 		if errors.As(err, &blocked) {
 			response.Preflight = blocked.Checks
+		}
+		var failure *plugin.RuntimeError
+		if plugin.ProviderDenied(err) && errors.As(err, &failure) {
+			details := plugin.SafeFailureDetails(*failure.Provider)
+			response.Denial = &details
 		}
 	} else {
 		response.Result, err = json.Marshal(result)

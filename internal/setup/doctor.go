@@ -238,6 +238,9 @@ func (d *doctor) checkKubeconfig() {
 		d.add("kubernetes.config", LayerKubernetes, Skip, "Kubernetes is disabled in configuration", "")
 		return
 	}
+	if k.WriteAuth == nil && k.DiscoveryAuth == nil {
+		d.add("kubernetes.write_identity", LayerKubernetes, Warn, "the connection is read-only: changes are refused because kubernetes.write_auth is not set", "to apply changes, set kubernetes.write_auth to a separate identity; see examples/rbac/kubernetes-write.yaml")
+	}
 	if k.Kubeconfig == "" {
 		d.add("kubernetes.config", LayerKubernetes, Warn, "kubernetes.kubeconfig is empty; in-cluster credentials will be used", "set an absolute kubeconfig path when running outside a cluster")
 		return

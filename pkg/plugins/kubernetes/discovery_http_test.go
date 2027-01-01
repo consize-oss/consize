@@ -46,6 +46,11 @@ func TestProductionDiscoveryClientHonorsExplicitContextAndPagination(t *testing.
 			io.WriteString(w, `{"gitVersion":"v1.37.0"}`)
 			return
 		}
+		// Health also reviews what the identity may do.
+		if r.Method == http.MethodPost && r.URL.Path == "/apis/authorization.k8s.io/v1/selfsubjectrulesreviews" {
+			io.WriteString(w, `{"kind":"SelfSubjectRulesReview","apiVersion":"authorization.k8s.io/v1","status":{"resourceRules":[],"incomplete":false}}`)
+			return
+		}
 		if r.URL.Path != "/apis/apps/v1/namespaces/alpha/deployments" || r.URL.Query().Get("labelSelector") != "app=chosen" || r.URL.Query().Get("limit") != "1" {
 			t.Errorf("wrong scoped request: %s", r.URL.Path)
 			http.Error(w, "unexpected", 400)

@@ -618,6 +618,7 @@ func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message s
 	defer cancel()
 	job.State = state
 	job.LastError = ""
+	denied := job.FailureCode == failureProviderDenied && (state == "cancelled" || state == "manual_intervention")
 	job.FailureCode = ""
 	if state == "manual_intervention" {
 		job.LastError = message
@@ -625,6 +626,9 @@ func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message s
 	}
 	if state == "cancelled" {
 		job.LastError = message
+	}
+	if denied {
+		job.FailureCode = failureProviderDenied
 	}
 	job.Attempts = 0
 	job.NextRun = next
@@ -661,6 +665,22 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 	ctx, cancel := persistContext(ctx)
 	defer cancel()
 	return c.st.SaveJob(ctx, job, "Retry scheduled: "+job.LastError)
+}
+
+const failureProviderDenied = "provider_denied"
+
+// denied ends an attempt the provider refused, naming the connection and the
+// identity so the grant can be fixed. There is no retry.
+func (c *Controller) denied(ctx context.Context, job store.Job, state, operation, effect string, err error) error {
+	identity := "unknown"
+	var failure *plugin.RuntimeError
+	if errors.As(err, &failure) && failure.Provider != nil {
+		if name := plugin.SafeFailureDetails(*failure.Provider).Identity; name != "" {
+			identity = name
+		}
+	}
+	job.FailureCode = failureProviderDenied
+	return c.save(ctx, job, state, fmt.Sprintf("Provider denied %s (connection %s, identity %s); %s", operation, job.Plan.PluginID, identity, effect))
 }
 
 // fail records the decision before any restoration starts, so retries and
@@ -843,6 +863,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 						return c.save(ctx, job, "cancelled", err.Error()+"; no mutation performed")
 					}
 				}
+				if plugin.ProviderDenied(err) {
+					return c.denied(ctx, job, "cancelled", "apply", "no change made", err)
+				}
 				return c.retry(ctx, job, err)
 			}
 			job.PluginResult = &result
@@ -963,6 +986,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 			c.extendEnvelope(&job)
 			result, err := recovery.Rollback(ctx, job.Plan)
 			if err != nil {
+				if plugin.ProviderDenied(err) {
+					return c.denied(ctx, job, "manual_intervention", "rollback", "the change is still applied", err)
+				}
 				return c.retry(ctx, job, err)
 			}
 			job.PluginResult = &result

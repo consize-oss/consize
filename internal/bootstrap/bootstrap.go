@@ -86,6 +86,7 @@ func (c PricingConfig) EffectivePluginID() string {
 }
 
 type KubernetesConfig struct {
+	WriteAuth     *kubernetes.WriteAuthConfig     `json:"write_auth,omitempty"`
 	DiscoveryAuth *kubernetes.DiscoveryAuthConfig `json:"discovery_auth,omitempty"`
 	Context       string                          `json:"context,omitempty"`
 	Discovery     kubernetes.DiscoveryConfig      `json:"discovery,omitempty"`

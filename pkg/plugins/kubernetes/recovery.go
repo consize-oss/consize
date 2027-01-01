@@ -66,7 +66,7 @@ func capture(dep *appsv1.Deployment) snapshot {
 func (k *K8sPatcher) PrepareSnapshot(ctx context.Context, ns, name string, diff PatchDiff) (snapshot, snapshot, error) {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return snapshot{}, snapshot{}, apiError("read", false, err)
+		return snapshot{}, snapshot{}, k.denied(k.identities.Read, apiError("read", false, err))
 	}
 	if diff.ResourceVersion != "" && dep.ResourceVersion != diff.ResourceVersion || diff.UID != "" && string(dep.UID) != diff.UID {
 		return snapshot{}, snapshot{}, errors.New("deployment identity or version changed since recommendation")
@@ -120,7 +120,7 @@ func equalSnapshot(a, b snapshot) bool {
 func (k *K8sPatcher) InspectSnapshot(ctx context.Context, ns, name string, original, target snapshot) (string, error) {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", apiError("read", false, err)
+		return "", k.denied(k.identities.Read, apiError("read", false, err))
 	}
 	actual := capture(dep)
 	if equalSnapshot(actual, original) {
@@ -133,11 +133,14 @@ func (k *K8sPatcher) InspectSnapshot(ctx context.Context, ns, name string, origi
 }
 
 func (k *K8sPatcher) ApplySnapshot(ctx context.Context, ns, name string, expected, desired snapshot, rollback bool) (applied, error) {
+	if k.writer == nil {
+		return applied{}, plugin.RequirePreflight([]plugin.PreflightCheck{readOnlyCheck(checkPermissions)})
+	}
 	var conflict error
 	for attempt := 0; attempt < 3; attempt++ {
 		dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return applied{}, apiError("read", false, err)
+			return applied{}, k.denied(k.identities.Read, apiError("read", false, err))
 		}
 		actual := capture(dep)
 		if equalSnapshot(actual, desired) {
@@ -162,7 +165,7 @@ func (k *K8sPatcher) ApplySnapshot(ctx context.Context, ns, name string, expecte
 			}
 			dep.Spec.Template.Spec.Containers[i].Resources = *resources.DeepCopy()
 		}
-		written, err := k.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{FieldManager: fieldManager})
+		written, err := k.writer.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{FieldManager: fieldManager})
 		if err == nil {
 			outcome := outcomeApplied
 			if rollback {
@@ -171,17 +174,17 @@ func (k *K8sPatcher) ApplySnapshot(ctx context.Context, ns, name string, expecte
 			return observed(outcome, written), nil
 		}
 		if !apierrors.IsConflict(err) {
-			return applied{}, apiError("apply", true, err)
+			return applied{}, k.denied(k.identities.Write, apiError("apply", true, err))
 		}
 		conflict = err
 	}
-	return applied{}, apiError("apply", true, conflict)
+	return applied{}, k.denied(k.identities.Write, apiError("apply", true, conflict))
 }
 
 func (k *K8sPatcher) ReadySnapshot(ctx context.Context, ns, name string) error {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return apiError("read", false, err)
+		return k.denied(k.identities.Read, apiError("read", false, err))
 	}
 	desired := int32(1)
 	if dep.Spec.Replicas != nil {

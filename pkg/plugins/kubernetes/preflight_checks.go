@@ -378,9 +378,12 @@ func qosCheck(before, after corev1.PodSpec) plugin.PreflightCheck {
 // permissionCheck asks the API server what this identity may do. A review
 // creates nothing.
 func (k *K8sPatcher) permissionCheck(ctx context.Context, ns, name string) plugin.PreflightCheck {
+	if k.writer == nil {
+		return readOnlyCheck(checkPermissions)
+	}
 	denied := []string{}
 	for _, verb := range []string{"get", "update"} {
-		review, err := k.client.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: ns, Verb: verb, Group: "apps", Resource: "deployments", Name: name}}}, metav1.CreateOptions{})
+		review, err := k.writer.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Namespace: ns, Verb: verb, Group: "apps", Resource: "deployments", Name: name}}}, metav1.CreateOptions{})
 		if err != nil {
 			return unavailable(checkPermissions, "Cannot review permissions", err)
 		}
@@ -390,7 +393,7 @@ func (k *K8sPatcher) permissionCheck(ctx context.Context, ns, name string) plugi
 	}
 	result := passed(checkPermissions, "Consize may read and update this Deployment")
 	if len(denied) > 0 {
-		result = blocked(checkPermissions, "permission_denied", "Consize may not "+strings.Join(denied, " or ")+" this Deployment", "Grant the permissions listed in the preflight documentation")
+		result = blocked(checkPermissions, "permission_denied", fmt.Sprintf("Identity %q may not %s apps/deployments %q in namespace %q", k.identities.Write, strings.Join(denied, " or "), name, ns), "Grant the permissions listed in the preflight documentation")
 	}
 	result.Expected = map[string]any{"verbs": []string{"get", "update"}}
 	return result
@@ -399,6 +402,9 @@ func (k *K8sPatcher) permissionCheck(ctx context.Context, ns, name string) plugi
 // dryRunCheck submits the intended update with dryRun=All, so admission and
 // validation run and nothing is stored.
 func (k *K8sPatcher) dryRunCheck(ctx context.Context, ns, name string, original, target snapshot) plugin.PreflightCheck {
+	if k.writer == nil {
+		return readOnlyCheck(checkDryRun)
+	}
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		var dep, admitted *appsv1.Deployment
@@ -413,7 +419,7 @@ func (k *K8sPatcher) dryRunCheck(ctx context.Context, ns, name string, original,
 			resources := target.Resources[dep.Spec.Template.Spec.Containers[i].Name]
 			dep.Spec.Template.Spec.Containers[i].Resources = *resources.DeepCopy()
 		}
-		admitted, err = k.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
+		admitted, err = k.writer.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{DryRun: []string{metav1.DryRunAll}})
 		if apierrors.IsConflict(err) {
 			continue
 		}
