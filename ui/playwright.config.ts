@@ -24,6 +24,7 @@ export default defineConfig({
     },
     {
       command: "npm run start -- --hostname 127.0.0.1 --port 3031",
+      env: { CONSIZE_API_URL: "http://127.0.0.1:18080" },
       url: "http://127.0.0.1:3031",
       reuseExistingServer: false,
       timeout: 60_000,

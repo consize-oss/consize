@@ -47,8 +47,9 @@ summary describe that implemented policy, not seeded evaluation outcomes.
 
 ## Frontend
 
-The UI calls the configured backend (`NEXT_PUBLIC_CONSIZE_API_BASE_URL`, default
-`http://127.0.0.1:8080`). Missing API endpoints, network failures and invalid
+The browser calls `/api` on the UI address. The UI server passes those requests
+to the backend at `CONSIZE_API_URL` (default `http://127.0.0.1:8080`), read at
+runtime. Missing API endpoints, network failures and invalid
 responses stay errors. They do not trigger fixture fallback. Empty resource
 responses produce an empty inventory; absent telemetry, policy or action
 assessments remain unknown. The shell does not claim a workspace, user identity or

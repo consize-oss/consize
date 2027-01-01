@@ -16,7 +16,7 @@ import (
 )
 
 // referenceRow matches a route row such as "| GET | `/api/jobs` | `read` |".
-var referenceRow = regexp.MustCompile("(?m)^\\| (GET|POST|PUT|PATCH|DELETE) \\| `(/api/[^`]*)` \\| (public|`[a-z.]+`) \\|")
+var referenceRow = regexp.MustCompile("(?m)^\\| (GET|POST|PUT|PATCH|DELETE) \\| `(/api/[^`]*)` \\| (public|any caller|any session|`[a-z.]+`) \\|")
 
 // docs/reference/api.md states who may call each route. Hold it to the running
 // server and the OpenAPI contract so it cannot drift back into fiction.
@@ -98,6 +98,10 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			}
 			if anonymous != http.StatusUnauthorized {
 				t.Fatalf("anonymous request: %d", anonymous)
+			}
+			// These depend on who is signed in; sessions_test.go covers them.
+			if strings.HasPrefix(required, "any ") {
+				return
 			}
 			if !auth.Permission(required).Valid() {
 				t.Fatalf("unknown permission %s", required)

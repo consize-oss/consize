@@ -295,6 +295,8 @@ describe("Assessed resource inventory API", () => {
       optimization_status: "awaiting_evidence", active_recommendation_ids: [],
     };
     const cursors: (string | null)[] = [];
+    // The client uses relative addresses, which need a page to belong to.
+    Object.defineProperty(globalThis, "location", { value: new URL("http://127.0.0.1:3030/resources"), configurable: true });
     const server = setupServer(http.get("*/api/resources/inventory", ({ request }) => {
       const cursor = new URL(request.url).searchParams.get("cursor");
       cursors.push(cursor);
@@ -318,6 +320,7 @@ describe("Assessed resource inventory API", () => {
       assert.deepEqual(resourceConcerns(records[1]), []);
       assert.equal(resourceHasNoGaps(records[1]), false);
     } finally {
+      Reflect.deleteProperty(globalThis, "location");
       server.close();
     }
   });

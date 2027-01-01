@@ -1,8 +1,6 @@
 import type { z } from "zod";
 import { problemSchema } from "@/schemas";
 
-const API_BASE = process.env.NEXT_PUBLIC_CONSIZE_API_BASE_URL ?? "http://127.0.0.1:8080";
-
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -70,7 +68,7 @@ export async function apiGet<T>(path: string, schema: z.ZodType<T>, signal?: Abo
   let res: Response;
   try {
     await prepareApiRetry();
-    res = await fetch(`${API_BASE}${path}`, { signal, cache: "no-store" });
+    res = await fetch(path, { signal, cache: "no-store" });
   } catch {
     throw new ApiError(0);
   }
@@ -82,7 +80,7 @@ export async function apiPost<T>(path: string, schema: z.ZodType<T>, signal?: Ab
   let res: Response;
   try {
     await prepareApiRetry();
-    res = await fetch(`${API_BASE}${path}`, { method: "POST", signal, cache: "no-store" });
+    res = await fetch(path, { method: "POST", signal, cache: "no-store" });
   } catch {
     throw new ApiError(0);
   }

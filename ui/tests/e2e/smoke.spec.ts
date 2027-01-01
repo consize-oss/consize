@@ -3,13 +3,19 @@ import { expect, test } from "../../../tools/ci/node_modules/@playwright/test/in
 test("real API reads and visible UI contract failure without mock data", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
+  // Only the UI address may be needed, as with a port-forward to the UI alone.
+  const elsewhere: string[] = [];
+  await page.route(url => url.origin !== "http://127.0.0.1:3031", route => {
+    elsewhere.push(route.request().url());
+    return route.abort();
+  });
   const api = "http://127.0.0.1:18080";
   expect((await request.get(`${api}/api/health`)).ok()).toBeTruthy();
   const resources = await request.get(`${api}/api/resources`);
   expect(resources.ok()).toBeTruthy();
   expect((await resources.json()).resources ?? []).toEqual([]);
   const summaryRequest = page.waitForRequest(request =>
-    request.url().startsWith(`${api}/api/v1/dashboard/summary`));
+    request.url().startsWith("http://127.0.0.1:3031/api/v1/dashboard/summary"));
   await page.goto("/");
   // The current UI contract is not yet implemented by the Go API. Assert its
   // real failure state explicitly; this smoke must not invent a happy path.
@@ -33,5 +39,8 @@ test("real API reads and visible UI contract failure without mock data", async (
   await expect(page.getByRole("heading", { name: "Recommendations", exact: true })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-theme", originalTheme === "dark" ? "light" : "dark");
   expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
+  const viaUI = await page.evaluate(async () => (await fetch("/api/auth/session")).json());
+  expect(viaUI).toMatchObject({ state: "active", kind: "local" });
+  expect(elsewhere).toEqual([]);
   expect(errors).toEqual([]);
 });

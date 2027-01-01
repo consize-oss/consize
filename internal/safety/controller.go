@@ -392,6 +392,30 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 }
 
+// SetClock replaces the controller's clock, so tests outside this package can
+// drive warm-up, windows and deadlines. Call it before any work is submitted.
+func (c *Controller) SetClock(now func() time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = now
+}
+
+// RecoveryBlocker reports why recover and reconcile would refuse the job before
+// looking at the resource. Drift and policy are only checked by the command.
+func (c *Controller) RecoveryBlocker(job store.Job) error {
+	if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
+		return err
+	}
+	action, err := c.capturedRelease(job)
+	if err != nil {
+		return err
+	}
+	if _, ok := action.(plugin.RecoverableActionPlugin); !ok {
+		return errors.New("recovery plugin unavailable")
+	}
+	return matchingRelease(job.Plan, action)
+}
+
 // Recover requires a new operator approval and still refuses external drift.
 func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out store.Job, resultErr error) {
 	c.mu.Lock()

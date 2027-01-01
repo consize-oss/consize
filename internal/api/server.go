@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -26,7 +27,9 @@ import (
 	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
+	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
+	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/evidence/quality"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
@@ -37,20 +40,25 @@ type Server struct {
 	collector          *collection.Collector
 	inventoryKey       [32]byte
 	inventoryNow       func() time.Time
+	verificationNow    func() time.Time
 	controller         *safety.Controller
 	auth               *auth.Authorizer
-	audit              *audit.Writer
-	actionMu           sync.Mutex
-	preflightTTL       time.Duration
-	preflights         *preflight.Manager
-	st                 store.Store
-	plugins            *plugin.Manager
-	policies           *policy.Engine
-	cfg                bootstrap.Config
-	recommendationTTL  time.Duration
-	evaluator          *evaluation.Evaluator
-	runs               store.EvaluationRunStore
-	evaluations        *evaluation.Runner
+	transport          *session.Transport
+	// Set only with the PostgreSQL store. Without it nobody can hold a session.
+	identities        store.IdentityStore
+	sessions          *session.Manager
+	audit             *audit.Writer
+	actionMu          sync.Mutex
+	preflightTTL      time.Duration
+	preflights        *preflight.Manager
+	st                store.Store
+	plugins           *plugin.Manager
+	policies          *policy.Engine
+	cfg               bootstrap.Config
+	recommendationTTL time.Duration
+	evaluator         *evaluation.Evaluator
+	runs              store.EvaluationRunStore
+	evaluations       *evaluation.Runner
 }
 
 var requestSequence atomic.Uint64
@@ -74,6 +82,12 @@ type Stats struct {
 	RollbackRate            float64 `json:"rollback_rate"`
 	OpenRecommendations     int     `json:"open_recommendations"`
 	ExecutedActions         int     `json:"executed_actions"`
+	// The three counts below are distinct jobs, from durable job state.
+	// CompletedChanges were applied and have ended; it is the denominator of
+	// RollbackRate. None of them says anything about billing.
+	CompletedChanges  int `json:"completed_changes"`
+	VerifiedChanges   int `json:"verified_changes"`
+	RolledBackChanges int `json:"rolled_back_changes"`
 }
 
 type PluginStatus struct {
@@ -111,15 +125,26 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
+	transport, err := session.NewTransport(cfg.Auth)
+	if err != nil {
+		return nil, err
+	}
 	preflightTTL, err := cfg.Preflight.Duration()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, recommendationTTL: recommendationTTL}
+	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
+	if identities, ok := st.(interface {
+		store.IdentityStore
+		session.Store
+	}); ok {
+		s.identities, s.sessions = identities, session.NewManager(identities)
+	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
 	s.inventoryNow = time.Now
+	s.verificationNow = time.Now
 	if err := validateRoutes(s.routes()); err != nil {
 		return nil, err
 	}
@@ -628,7 +653,7 @@ func (s *Server) dashboard(ctx context.Context) (Dashboard, error) {
 	return Dashboard{
 		Verification:    s.cfg.Verification,
 		Jobs:            jobs,
-		Stats:           stats(recs, actions),
+		Stats:           stats(recs, actions, jobs),
 		Resources:       resources,
 		Recommendations: recs,
 		Plugins:         plugins,
@@ -659,7 +684,7 @@ func (s *Server) pluginStatuses(ctx context.Context) ([]PluginStatus, error) {
 	return out, nil
 }
 
-func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
+func stats(recs []store.Recommendation, actions []store.ActionEvent, jobs []store.Job) Stats {
 	var out Stats
 	for _, rec := range recs {
 		if !store.RecommendationTerminal(rec.Status) && rec.Status != store.RecommendationExecuting {
@@ -672,20 +697,24 @@ func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
 		}
 	}
 	applied := map[int64]bool{}
-	rolledBack := map[int64]bool{}
 	for _, action := range actions {
 		if action.Result == string(store.ActionExecuting) || action.Result == "waiting_rollout" || action.Result == "verifying" || action.Result == "verified" {
 			applied[action.RecommendationID] = true
 		}
-		if action.Result == "rolled_back" {
-			rolledBack[action.RecommendationID] = true
-		}
 	}
 	out.ExecutedActions = len(applied)
-	if len(applied) > 0 {
-		out.RollbackRate = float64(len(rolledBack)) / float64(len(applied)) * 100
-	}
+	changes := countChanges(jobs)
+	out.CompletedChanges, out.VerifiedChanges = changes.CompletedChanges, changes.VerifiedChanges
+	out.RolledBackChanges, out.RollbackRate = changes.RolledBackChanges, changes.RollbackRate
 	return out
+}
+
+// passedAllChecks is false when a job was accepted despite an advisory warning.
+func passedAllChecks(job store.Job) bool {
+	if run := job.VerificationRun; run != nil {
+		return run.Outcome == verification.OutcomePassed
+	}
+	return job.Result != nil && job.Result.Status == verification.StatusPassed && job.Result.Outcome != verification.OutcomeWarning
 }
 
 func requestActor(ctx context.Context) audit.Actor {
@@ -894,27 +923,25 @@ func auditQuery(r *http.Request) (audit.Query, error) {
 	return query, nil
 }
 
+// withCORS refuses a page from another origin. The UI serves the API on its
+// own origin and needs none of this; the listed origins are for a page that
+// calls the API directly with a bearer token. Credentials are never allowed,
+// so no other origin can use a session.
 func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			allowed := []string{"http://127.0.0.1:3030", "http://localhost:3030", "http://127.0.0.1:3031", "http://localhost:3031", "http://127.0.0.1:3000", "http://localhost:3000"}
-			if len(s.cfg.AllowedOrigins) > 0 {
-				allowed = s.cfg.AllowedOrigins
-			}
-			matched := false
-			for _, candidate := range allowed {
-				if origin == candidate {
-					matched = true
-					break
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Add("Vary", "Origin")
+			if !s.transport.SameOrigin(s.transport.Describe(r), origin) {
+				allowed := []string{"http://127.0.0.1:3030", "http://localhost:3030", "http://127.0.0.1:3031", "http://localhost:3031", "http://127.0.0.1:3000", "http://localhost:3000"}
+				if len(s.cfg.AllowedOrigins) > 0 {
+					allowed = s.cfg.AllowedOrigins
+				}
+				if !slices.Contains(allowed, origin) {
+					writeConflict(w, http.StatusForbidden, "csrf_failed", "browser origin is not allowed")
+					return
 				}
 			}
-			if !matched {
-				writeError(w, http.StatusForbidden, "browser origin is not allowed")
-				return
-			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")

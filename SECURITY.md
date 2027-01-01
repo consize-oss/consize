@@ -19,8 +19,9 @@ and [v0.2 maintenance](docs/maintenance-0.2.md).
 
 Read these before deploying v0.3.
 
-- **No human accounts.** There are no users, passwords, sessions, sign-in page,
-  MFA or OIDC. Access control is a list of static bearer tokens.
+- **No sign-in.** The API can hold a browser session for a person, but there is no
+  sign-in page, password check, MFA or OIDC yet. Access control is a list of
+  static bearer tokens.
 - **Authentication is off unless you enable it.** While it is off, every request
   holds every permission, and the server refuses non-loopback addresses. Any
   local process can reach a loopback listener, and a web page may be able to
@@ -42,7 +43,8 @@ Read these before deploying v0.3.
 - Each token has a `subject` and one role: `viewer`, `operator` or `admin`. A
   role is a set of [permissions](docs/reference/access.md) and is not ranked. An
   `admin` token cannot run a change.
-- The server checks a permission on every route except `GET /api/health`, and
+- The server checks a permission on every route except `GET /api/health` and the
+  [session routes](docs/reference/api.md#session), and
   refuses to start if a route declares none. The
   [API reference](docs/reference/api.md) lists the permission for each route, and
   a test holds that list to the server.

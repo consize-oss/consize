@@ -17,10 +17,11 @@ const (
 	RoleAdmin    = "admin"
 )
 
-// Identity kinds. Local is the loopback mode with authentication off, where
+// Identity kinds. User is a person with a browser session. Local is the loopback mode with authentication off, where
 // the one person at the machine holds every permission.
 const (
 	KindToken = "token"
+	KindUser  = "user"
 	KindLocal = "local"
 )
 
@@ -35,6 +36,10 @@ type TokenConfig struct {
 type Config struct {
 	Enabled bool          `json:"enabled"`
 	Tokens  []TokenConfig `json:"tokens"`
+	// PublicURL is the address people open, such as https://consize.example.com.
+	PublicURL string `json:"public_url,omitempty"`
+	// TrustedProxies lists the addresses whose X-Forwarded-* headers count.
+	TrustedProxies []string `json:"trusted_proxies,omitempty"`
 }
 
 type Identity struct {
@@ -84,6 +89,9 @@ func New(cfg Config) (*Authorizer, error) {
 	}
 	return a, nil
 }
+
+// Enabled reports whether callers must sign in or present a token.
+func (a *Authorizer) Enabled() bool { return a.enabled }
 
 func (a *Authorizer) Authenticate(r *http.Request) (Identity, error) {
 	if !a.enabled {
