@@ -112,6 +112,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how far the first connection has got
+         * @description Requires the integrations.manage permission. Read from provider health and stored discovery runs on every request. A changed discovery scope counts as not yet discovered. Provider credentials and endpoints are not returned.
+         */
+        get: operations["getOnboarding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discovery": {
         parameters: {
             query?: never;
@@ -3512,6 +3532,45 @@ export interface components {
             assessment?: components["schemas"]["EvidenceQualityAssessment"];
             pruned: boolean;
         };
+        Onboarding: {
+            metrics: {
+                /** @description At least one metrics provider is healthy or degraded. */
+                connected: boolean;
+                sources: {
+                    plugin_id: string;
+                    /** @enum {string} */
+                    status: "healthy" | "degraded" | "unavailable";
+                }[];
+            };
+            infrastructure: {
+                /** @description At least one discovery provider is healthy or degraded. */
+                connected: boolean;
+                sources: {
+                    plugin_id: string;
+                    /** @enum {string} */
+                    status: "healthy" | "degraded" | "unavailable";
+                    /** @description Configured scope, not what has been read. */
+                    scope: {
+                        [key: string]: string;
+                    };
+                    scope_digest: string;
+                    /** @description A run completed for this exact scope. */
+                    discovered: boolean;
+                    last_run?: {
+                        id: string;
+                        /** @enum {string} */
+                        state: "pending" | "running" | "retry_wait" | "succeeded" | "failed";
+                        error_code?: string;
+                        /** Format: date-time */
+                        requested_at: string;
+                        /** Format: date-time */
+                        finished_at?: string;
+                        resources: number;
+                    };
+                }[];
+            };
+            first_discovery_completed: boolean;
+        };
         DiscoveryRun: {
             id: string;
             plugin_id: string;
@@ -4500,6 +4559,31 @@ export interface operations {
             403: components["responses"]["ErrorResponse"];
             405: components["responses"]["ErrorResponse"];
             409: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection and first discovery progress. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Onboarding"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };
