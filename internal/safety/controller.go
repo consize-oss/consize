@@ -39,6 +39,9 @@ type Controller struct {
 // cancelled. A new recommendation is needed.
 var ErrCancelled = errors.New("this recommendation's job was cancelled; create a new recommendation")
 
+// ErrReviewRequired reports a submission for a proposal nobody has accepted.
+var ErrReviewRequired = errors.New("accept the recommendation before executing it")
+
 // Reconciliation is an operator-triggered, read-only observation of an
 // unresolved action. Provider state and workload readiness are reported
 // separately: observing the captured original state does not itself prove
@@ -193,6 +196,9 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	}
 	if rec.Confidence != "medium" && rec.Confidence != "high" {
 		return store.Job{}, errors.New("insufficient recommendation confidence for execution")
+	}
+	if !rec.Accepted() {
+		return store.Job{}, ErrReviewRequired
 	}
 	res, err := c.st.GetResource(ctx, rec.ResourceID)
 	if err != nil {
@@ -637,6 +643,11 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 	job.Attempts++
 	job.FailureCode = retryClass(err, job.State)
 	job.LastError = retryMessage(job.FailureCode)
+	var failure *plugin.RuntimeError
+	if errors.As(err, &failure) && failure.Provider != nil {
+		// Only allowlisted codes reach the history, never provider text.
+		job.LastError += " (" + plugin.SafeFailureDetails(*failure.Provider).Code + ")"
+	}
 	job.NextRun = c.now().Add(retryDelay(job.ID, job.Attempts))
 	if job.Attempts >= c.maxAttempts {
 		return c.save(ctx, job, "manual_intervention", "Retry limit reached; reconcile provider state before operator recovery")
@@ -649,7 +660,7 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 	}
 	ctx, cancel := persistContext(ctx)
 	defer cancel()
-	return c.st.SaveJob(ctx, job, "Retry scheduled: "+retryMessage(job.FailureCode))
+	return c.st.SaveJob(ctx, job, "Retry scheduled: "+job.LastError)
 }
 
 // fail records the decision before any restoration starts, so retries and
@@ -816,6 +827,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				}
 				return c.save(ctx, job, "cancelled", "Preflight report expired before dispatch; no mutation performed")
 			}
+			c.extendEnvelope(&job)
 			result, err := action.Execute(ctx, job.Plan)
 			if err != nil {
 				var blocked *plugin.PreflightError
@@ -948,6 +960,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				}
 				return err
 			}
+			c.extendEnvelope(&job)
 			result, err := recovery.Rollback(ctx, job.Plan)
 			if err != nil {
 				return c.retry(ctx, job, err)
@@ -968,6 +981,17 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 	default:
 		return c.save(ctx, job, "manual_intervention", "Unknown action state; execution stopped")
 	}
+}
+
+// extendEnvelope tells the provider about the lease just renewed; the envelope
+// was made when the job was claimed.
+func (c *Controller) extendEnvelope(job *store.Job) {
+	if job.Plan.Execution == nil {
+		return
+	}
+	envelope := *job.Plan.Execution
+	envelope.LeaseUntil = c.now().Add(c.leaseDuration)
+	job.Plan.Execution = &envelope
 }
 
 // maxReplicas bounds a recorded replica count so a malformed value cannot

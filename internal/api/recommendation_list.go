@@ -122,21 +122,30 @@ func (s *Server) rankedRecommendations(ctx context.Context, q recommendationQuer
 		if !q.matches(rec, res) {
 			continue
 		}
-		c := recommendation.Candidate{Recommendation: rec, Resource: res}
-		if res != nil && recommendation.Assessable(rec.Status) {
-			if action, err := s.plugins.ActionPlugin(rec.PluginID, res.Type, rec.ActionType); err == nil {
-				// The decision an approval by this caller would be given.
-				decision := s.policies.Preview(safety.PolicyRequest(rec, *res, action.Manifest(), requestActor(ctx).ID))
-				c.PluginAvailable, c.Policy = true, &decision
-			}
-		}
-		candidates = append(candidates, c)
+		candidates = append(candidates, s.candidate(ctx, rec, res))
 	}
+	return recommendation.Rank(candidates, s.rankOptions(now)), nil
+}
+
+func (s *Server) rankOptions(now time.Time) recommendation.Options {
 	currency := ""
 	if s.cfg.Pricing.Enabled {
 		currency = s.cfg.Pricing.Currency
 	}
-	return recommendation.Rank(candidates, recommendation.Options{Now: now, MaxAge: s.recommendationTTL, Currency: currency}), nil
+	return recommendation.Options{Now: now, MaxAge: s.recommendationTTL, Currency: currency}
+}
+
+// candidate gathers the facts actionability depends on.
+func (s *Server) candidate(ctx context.Context, rec store.Recommendation, res *resource.Resource) recommendation.Candidate {
+	c := recommendation.Candidate{Recommendation: rec, Resource: res}
+	if res != nil && recommendation.Assessable(rec.Status) {
+		if action, err := s.plugins.ActionPlugin(rec.PluginID, res.Type, rec.ActionType); err == nil {
+			// The decision an approval by this caller would be given.
+			decision := s.policies.Preview(safety.PolicyRequest(rec, *res, action.Manifest(), requestActor(ctx).ID))
+			c.PluginAvailable, c.Policy = true, &decision
+		}
+	}
+	return c
 }
 
 func (s *Server) handleRecommendationList(w http.ResponseWriter, r *http.Request) {

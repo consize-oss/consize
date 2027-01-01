@@ -63,6 +63,13 @@ checked, so enable authentication even on loopback.
 | --- | --- | --- | --- |
 | GET | `/api/recommendations` | viewer | List recommendations |
 | POST | `/api/recommendations/generate` | operator | Generate recommendations |
+| GET | `/api/recommendations/{recommendation_id}` | viewer | One recommendation |
+| POST | `/api/recommendations/{recommendation_id}/accept` | operator | Accept a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/reject` | operator | Reject a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/regenerate` | operator | Replace it from current evidence |
+| GET | `/api/evaluation-runs` | viewer | Evaluation run history |
+| POST | `/api/evaluation-runs` | operator | Start an evaluation run |
+| GET | `/api/evaluation-runs/{run_id}` | viewer | One evaluation run |
 | GET | `/api/recommendations/{recommendation_id}/safety` | viewer | Policy and preflight state |
 | POST | `/api/recommendations/{recommendation_id}/evaluate` | operator | Evaluate policy |
 | POST | `/api/recommendations/{recommendation_id}/preflight` | operator | Start a preflight |

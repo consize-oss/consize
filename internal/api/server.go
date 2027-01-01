@@ -20,12 +20,11 @@ import (
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/collection"
-	"github.com/consize-oss/consize/internal/cost"
 	"github.com/consize-oss/consize/internal/discovery"
+	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/preflight"
-	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
@@ -50,6 +49,9 @@ type Server struct {
 	policies           *policy.Engine
 	cfg                bootstrap.Config
 	recommendationTTL  time.Duration
+	evaluator          *evaluation.Evaluator
+	runs               store.EvaluationRunStore
+	evaluations        *evaluation.Runner
 }
 
 var requestSequence atomic.Uint64
@@ -123,6 +125,14 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if auditStore, ok := st.(audit.Store); ok {
 		s.audit = audit.NewWriter(auditStore)
 	}
+	s.evaluator = &evaluation.Evaluator{Store: st, Plugins: plugins, Config: &s.cfg, TTL: recommendationTTL, Audit: s.audit}
+	if runs, ok := st.(store.EvaluationRunStore); ok {
+		s.runs = runs
+		s.evaluations, err = evaluation.NewRunner(runs, s.evaluator)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if durable, ok := st.(store.JobStore); ok {
 		s.controller = safety.New(durable, plugins, policies, cfg.Verification, cfg.Recommender)
 		if err := s.controller.ConfigureWorker(cfg.Worker); err != nil {
@@ -169,6 +179,9 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	if s.collector != nil {
 		workers = append(workers, s.collector.Run)
 	}
+	if s.evaluations != nil {
+		workers = append(workers, s.evaluations.Run)
+	}
 	if s.discoveryScheduler != nil {
 		workers = append(workers, s.discoveryScheduler.Run)
 	}
@@ -201,6 +214,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/plugins", s.protect(auth.RoleViewer, s.handlePlugins))
 	mux.HandleFunc("/api/recommendations", s.protect(auth.RoleViewer, s.handleRecommendationList))
 	mux.HandleFunc("/api/recommendations/generate", s.protect(auth.RoleOperator, s.handleGenerateRecommendation))
+	mux.HandleFunc("/api/recommendations/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleRecommendationDetail)))
+	mux.HandleFunc("/api/recommendations/{id}/accept", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleAccept)))
+	mux.HandleFunc("/api/recommendations/{id}/reject", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleReject)))
+	mux.HandleFunc("/api/recommendations/{id}/regenerate", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleRegenerate)))
+	mux.HandleFunc("/api/evaluation-runs", s.protect(s.evaluationRunRole, s.handleEvaluationRuns))
+	mux.HandleFunc("/api/evaluation-runs/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleEvaluationRun)))
 	mux.HandleFunc("/api/recommendations/", s.protect(s.recommendationRole, s.handleRecommendationAction))
 	mux.HandleFunc("/api/actions", s.protect(auth.RoleViewer, s.handleActions))
 	mux.HandleFunc("/api/action-records", s.protect(auth.RoleViewer, s.handleActionRecords))
@@ -400,71 +419,56 @@ func (s *Server) handleGenerateRecommendation(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusNotFound, err.Error())
 		return
 	}
-	if !s.cfg.Recommender.Enabled {
-		writeError(w, http.StatusServiceUnavailable, "recommendation generation is disabled")
-		return
-	}
-	metricsPluginID := s.cfg.Recommender.MetricsPluginID
-	if metricsPluginID == "" {
-		writeError(w, http.StatusServiceUnavailable, "recommender.metrics_plugin_id is not configured")
-		return
-	}
-	p, err := s.plugins.MetricsPlugin(metricsPluginID, res.Type)
+	result, err := s.evaluator.Assess(r.Context(), res)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeEvaluationError(w, err)
 		return
 	}
-	snapshot, err := p.ReadMetrics(r.Context(), res)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	evaluations, err := recommender.Evaluate(r.Context(), s.plugins, s.cfg.Recommender.AlgorithmPluginID, recommender.Input{Resource: res, Evidence: []plugin.MetricsSnapshot{snapshot}})
-	if err != nil {
-		var blocked *quality.BlockedError
-		if errors.As(err, &blocked) {
-			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": blocked.Error(), "quality": blocked.Assessment})
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := s.auditBlocked(r.Context(), res.ID, evaluations); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "recommendation audit could not be persisted")
-		return
-	}
-	recs := recommender.FromEvaluation(evaluations)
+	snapshot, evaluations, recs := result.Snapshot, result.Evaluations, result.Proposals
 	if len(recs) == 0 {
 		for _, v := range evaluations {
 			if v.Quality != nil && !v.Quality.Eligible || v.Code == "confidence_insufficient" {
+				// Nothing is stored, but the reason for withholding is audited.
+				if _, err := s.evaluator.Save(r.Context(), res, result, correlationFromContext(r.Context())); err != nil {
+					writeEvaluationError(w, err)
+					return
+				}
 				w.Header().Set("Cache-Control", "no-store")
 				writeJSON(w, http.StatusBadRequest, map[string]any{"error": v.Message, "quality": v.Quality, "confidence": v.Details["confidence"], "evaluations": evaluations})
 				return
 			}
 		}
 	}
-	created := make([]store.Recommendation, 0, len(recs))
-	for _, rec := range recs {
-		rec.ResourceID = res.ID
-		costPluginID := ""
-		if s.cfg.Pricing.Enabled {
-			costPluginID = s.cfg.Pricing.EffectivePluginID()
-		}
-		rec, err = cost.Enrich(r.Context(), s.plugins, costPluginID, res, rec)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
-			return
-		}
-		rec = recommendation.Prepare(rec, res, s.recommendationTTL, time.Now())
-		out, err := s.st.CreateRecommendation(audit.WithCorrelation(r.Context(), correlationFromContext(r.Context())), rec)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		created = append(created, out)
+	created, err := s.evaluator.Save(r.Context(), res, result, correlationFromContext(r.Context()))
+	if err != nil {
+		writeEvaluationError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"recommendations": created, "evidence": snapshot, "evaluations": evaluations})
+}
+
+// writeEvaluationError keeps the statuses the generate endpoint has always used.
+func writeEvaluationError(w http.ResponseWriter, err error) {
+	var blocked *quality.BlockedError
+	if errors.As(err, &blocked) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": blocked.Error(), "quality": blocked.Assessment})
+		return
+	}
+	status := http.StatusBadRequest
+	var failed *evaluation.Error
+	if errors.As(err, &failed) {
+		switch failed.Code {
+		case evaluation.CodeDisabled, evaluation.CodeNoMetricsPlugin:
+			status = http.StatusServiceUnavailable
+		case evaluation.CodeMetrics, evaluation.CodePricing:
+			status = http.StatusBadGateway
+		case evaluation.CodeAudit:
+			writeError(w, http.StatusServiceUnavailable, "recommendation audit could not be persisted")
+			return
+		}
+	}
+	writeError(w, status, err.Error())
 }
 
 func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Request) {
@@ -576,6 +580,10 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		job, err := s.controller.Submit(r.Context(), id, actor, r.Header.Get("Idempotency-Key"))
+		if errors.Is(err, safety.ErrReviewRequired) {
+			writeConflict(w, http.StatusConflict, "review_required", err.Error())
+			return
+		}
 		if errors.Is(err, safety.ErrCancelled) {
 			writeError(w, http.StatusConflict, err.Error())
 			return

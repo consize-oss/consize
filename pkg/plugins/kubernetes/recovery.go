@@ -23,9 +23,31 @@ type snapshot struct {
 type snapshotPatcher interface {
 	PrepareSnapshot(context.Context, string, string, PatchDiff) (snapshot, snapshot, error)
 	InspectSnapshot(context.Context, string, string, snapshot, snapshot) (string, error)
-	ApplySnapshot(context.Context, string, string, snapshot, snapshot, bool) error
+	ApplySnapshot(context.Context, string, string, snapshot, snapshot, bool) (applied, error)
 	ReadySnapshot(context.Context, string, string) error
 	PreflightSnapshot(context.Context, string, string, snapshot, snapshot) ([]plugin.PreflightCheck, error)
+}
+
+// applied is what an apply found or left behind.
+type applied struct {
+	outcome         string
+	uid             string
+	resourceVersion string
+	generation      int64
+}
+
+// Outcomes of a successful apply.
+const (
+	outcomeApplied  = "applied"
+	outcomeRestored = "restored"
+	outcomeNoChange = "no_change"
+)
+
+// fieldManager names Consize in the object's managed fields.
+const fieldManager = "consize"
+
+func observed(outcome string, dep *appsv1.Deployment) applied {
+	return applied{outcome: outcome, uid: string(dep.UID), resourceVersion: dep.ResourceVersion, generation: dep.Generation}
 }
 
 func capture(dep *appsv1.Deployment) snapshot {
@@ -44,7 +66,7 @@ func capture(dep *appsv1.Deployment) snapshot {
 func (k *K8sPatcher) PrepareSnapshot(ctx context.Context, ns, name string, diff PatchDiff) (snapshot, snapshot, error) {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return snapshot{}, snapshot{}, err
+		return snapshot{}, snapshot{}, apiError("read", false, err)
 	}
 	if diff.ResourceVersion != "" && dep.ResourceVersion != diff.ResourceVersion || diff.UID != "" && string(dep.UID) != diff.UID {
 		return snapshot{}, snapshot{}, errors.New("deployment identity or version changed since recommendation")
@@ -98,7 +120,7 @@ func equalSnapshot(a, b snapshot) bool {
 func (k *K8sPatcher) InspectSnapshot(ctx context.Context, ns, name string, original, target snapshot) (string, error) {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return "", err
+		return "", apiError("read", false, err)
 	}
 	actual := capture(dep)
 	if equalSnapshot(actual, original) {
@@ -110,50 +132,56 @@ func (k *K8sPatcher) InspectSnapshot(ctx context.Context, ns, name string, origi
 	return plugin.StateDrifted, nil
 }
 
-func (k *K8sPatcher) ApplySnapshot(ctx context.Context, ns, name string, expected, desired snapshot, rollback bool) error {
+func (k *K8sPatcher) ApplySnapshot(ctx context.Context, ns, name string, expected, desired snapshot, rollback bool) (applied, error) {
+	var conflict error
 	for attempt := 0; attempt < 3; attempt++ {
 		dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
-			return err
+			return applied{}, apiError("read", false, err)
 		}
 		actual := capture(dep)
 		if equalSnapshot(actual, desired) {
-			return nil
+			return observed(outcomeNoChange, dep), nil
 		}
 		if !equalSnapshot(actual, expected) {
-			return errors.New("deployment drifted; refusing to overwrite external changes")
+			return applied{}, errors.New("deployment drifted; refusing to overwrite external changes")
 		}
 		if !rollback {
 			checks, err := k.PreflightSnapshot(ctx, ns, name, expected, desired)
 			if err != nil {
-				return err
+				return applied{}, err
 			}
 			if err = plugin.RequirePreflight(checks); err != nil {
-				return err
+				return applied{}, err
 			}
 		}
 		for i := range dep.Spec.Template.Spec.Containers {
 			resources, ok := desired.Resources[dep.Spec.Template.Spec.Containers[i].Name]
 			if !ok {
-				return errors.New("container identity changed")
+				return applied{}, errors.New("container identity changed")
 			}
 			dep.Spec.Template.Spec.Containers[i].Resources = *resources.DeepCopy()
 		}
-		_, err = k.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{})
+		written, err := k.client.AppsV1().Deployments(ns).Update(ctx, dep, metav1.UpdateOptions{FieldManager: fieldManager})
 		if err == nil {
-			return nil
+			outcome := outcomeApplied
+			if rollback {
+				outcome = outcomeRestored
+			}
+			return observed(outcome, written), nil
 		}
 		if !apierrors.IsConflict(err) {
-			return err
+			return applied{}, apiError("apply", true, err)
 		}
+		conflict = err
 	}
-	return errors.New("deployment update conflicted repeatedly")
+	return applied{}, apiError("apply", true, conflict)
 }
 
 func (k *K8sPatcher) ReadySnapshot(ctx context.Context, ns, name string) error {
 	dep, err := k.client.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return err
+		return apiError("read", false, err)
 	}
 	desired := int32(1)
 	if dep.Spec.Replicas != nil {
@@ -216,7 +244,16 @@ func (p *Plugin) Ready(ctx context.Context, plan plugin.ActionPlan) error {
 	}
 	return k.ReadySnapshot(ctx, ns, name)
 }
+
+// Rollback restores the captured resources. It needs no envelope, so a lease
+// that lapsed in transit cannot block recovery, and it accepts unsealed plans.
+// It relies on the live object still matching what was applied.
 func (p *Plugin) Rollback(ctx context.Context, plan plugin.ActionPlan) (plugin.ActionResult, error) {
+	if _, sealed := plan.Diff[changeDigestKey]; sealed {
+		if err := verifySeal(plan); err != nil {
+			return plugin.ActionResult{}, err
+		}
+	}
 	return p.applySnapshot(ctx, plan, true)
 }
 func (p *Plugin) applySnapshot(ctx context.Context, plan plugin.ActionPlan, rollback bool) (plugin.ActionResult, error) {
@@ -227,12 +264,14 @@ func (p *Plugin) applySnapshot(ctx context.Context, plan plugin.ActionPlan, roll
 	if rollback {
 		original, target = target, original
 	}
-	if err := k.ApplySnapshot(ctx, ns, name, original, target, rollback); err != nil {
+	result, err := k.ApplySnapshot(ctx, ns, name, original, target, rollback)
+	if err != nil {
 		return plugin.ActionResult{}, err
 	}
-	verb := "applied"
-	if rollback {
-		verb = "restored"
+	message := fmt.Sprintf("%s resource snapshot for %s/%s", result.outcome, ns, name)
+	if result.outcome == outcomeNoChange {
+		message = fmt.Sprintf("%s/%s already had the requested resources; nothing was written", ns, name)
 	}
-	return plugin.ActionResult{PluginID: ID, ResourceID: plan.ResourceID, ActionType: plan.ActionType, Applied: true, Message: fmt.Sprintf("%s resource snapshot for %s/%s", verb, ns, name)}, nil
+	evidence := map[string]any{"outcome": result.outcome, "uid": result.uid, "resource_version": result.resourceVersion, "generation": result.generation}
+	return plugin.ActionResult{PluginID: ID, ResourceID: plan.ResourceID, ActionType: plan.ActionType, Applied: true, Message: message, Evidence: evidence}, nil
 }
