@@ -93,7 +93,7 @@ func (c *Controller) revalidateDispatch(ctx context.Context, job store.Job, acti
 	if job.DispatchID == "" {
 		return errors.New("dispatch identity missing")
 	}
-	if c.now().Sub(job.Baseline.CollectedAt) > 2*time.Minute {
+	if c.now().Sub(job.Baseline.CollectedAt) > baselineValidity {
 		return errors.New("baseline expired before dispatch")
 	}
 	rec, err := c.st.GetRecommendation(ctx, job.RecommendationID)
@@ -120,7 +120,10 @@ func (c *Controller) revalidateDispatch(ctx context.Context, job store.Job, acti
 	if decision.Decision != policy.DecisionApproved || policy.Stale(job.Policy, decision) {
 		return &policyRefusal{decision}
 	}
-	return matchingRelease(job.Plan, action)
+	if err := matchingRelease(job.Plan, action); err != nil {
+		return err
+	}
+	return c.checkAuthorization(job, rec, res)
 }
 
 func retryClass(err error, state string) string {

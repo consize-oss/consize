@@ -4,6 +4,11 @@ description: Explore Consize's optimization and rollback workflow locally with D
 
 # Interactive Sandbox
 
+!!! warning "This page describes v0.2"
+    It covers the released v0.2 line, not v0.3 on the `main` branch. v0.3 does not
+    read the `CONSIZE_*` settings shown here and has no login. For v0.3, use the
+    [local quickstart](local-quickstart.md).
+
 The Interactive Sandbox lets you explore Consize's optimization workflow without setting up a production Kubernetes environment.
 
 It is the fastest way to understand what Consize does before installing it in your own cluster. No Kubernetes cluster, no cloud account, and no production credentials required, just Docker.

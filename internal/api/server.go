@@ -988,7 +988,9 @@ func (s *Server) resourceRole(r *http.Request) string {
 }
 
 func (s *Server) recommendationRole(r *http.Request) string {
-	if strings.HasSuffix(r.URL.Path, "/recover") {
+	// Decide from the operation the handler will run, not from the raw path,
+	// which the parser normalizes.
+	if _, op, err := parseRecommendationPath(r.URL.Path); err == nil && op == "recover" {
 		return auth.RoleAdmin
 	}
 	return auth.RoleOperator

@@ -336,7 +336,7 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 		Mode:             "approved",
 		IdempotencyKey:   key,
 		RequestedBy:      actor,
-		ApprovedBy:       actor,
+		ApprovedBy:       rec.Review.Actor,
 		PolicyDecision:   decision,
 		Parameters:       rec.Parameters,
 		PlanResult:       &store.PlanResult{Plan: plan, CreatedAt: c.now()},
@@ -346,7 +346,7 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	}
 	if actionRecord.Status == store.ActionRequested {
 		actionRecord, err = c.st.TransitionAction(ctx, actionRecord.ID, store.ActionApproved, func(a *store.Action) error {
-			a.ApprovedBy = actor
+			a.ApprovedBy = rec.Review.Actor
 			return nil
 		})
 		if err != nil {
@@ -363,7 +363,12 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	if err != nil {
 		return store.Job{}, fmt.Errorf("verification plan rejected: %w", err)
 	}
-	return c.st.CreateJob(ctx, store.Job{VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: fmt.Sprintf("action-%d", actionRecord.ID), ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, PreflightReport: &report, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
+	dispatchID := fmt.Sprintf("action-%d", actionRecord.ID)
+	authorization, err := c.authorize(rec, current, plan, decision, report, baseline, dispatchID, actor)
+	if err != nil {
+		return store.Job{}, err
+	}
+	return c.st.CreateJob(ctx, store.Job{Authorization: &authorization, VerificationPlan: &verificationPlan, PlanDigest: digestPlan(plan), DispatchID: dispatchID, ID: id, ActionID: actionRecord.ID, RecommendationID: id, Resource: res, Plan: plan, PreflightReport: &report, Baseline: baseline, Verification: c.cfg, Policy: decision, Actor: actor, Deadline: c.now().Add(10 * time.Minute)})
 }
 
 func (c *Controller) Run(ctx context.Context) error {
@@ -808,6 +813,10 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 					return c.retry(ctx, job, ctx.Err())
 				}
 				message := "Dispatch prerequisites changed; refresh and approve a new recommendation"
+				var unauthorized *authorizationRefusal
+				if errors.As(err, &unauthorized) {
+					message = unauthorized.Error() + "; accept and execute a new recommendation"
+				}
 				var refused *policyRefusal
 				if errors.As(err, &refused) {
 					job.Policy = refused.decision
@@ -828,6 +837,9 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 				return c.save(ctx, job, "cancelled", "Preflight report expired before dispatch; no mutation performed")
 			}
 			c.extendEnvelope(&job)
+			if err := c.consumeAuthorization(ctx, &job); err != nil {
+				return err
+			}
 			result, err := action.Execute(ctx, job.Plan)
 			if err != nil {
 				var blocked *plugin.PreflightError
