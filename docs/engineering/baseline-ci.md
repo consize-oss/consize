@@ -47,7 +47,34 @@ The new tests cover API permission refusal, malformed successful JSON, unavailab
 
 ## Required-check mapping
 
-Keep the existing required checks. Replace `Frontend production build` with `Frontend quality` only after the replacement has emitted successfully. Add `Browser smoke`, `CodeQL (go)` and `CodeQL (javascript-typescript)` using their exact emitted names. Keep `Backend quality` unchanged. A temporary `Frontend production build` compatibility job requires `Frontend quality` to succeed, so the current ruleset remains enforced during the transition. Inspect GitHub ruleset `Protection` (ID 22949336); record its current settings and the intended additions in the PR. Do not change active protection until the checks are verified. Enforcement validation also belongs to CON-61.
+The active ruleset `Protection` (ID 22949336) covers the default branch and `release/0.2`. As of 1 January 2027 it requires these checks from GitHub Actions (app ID 15368). A renamed job stops reporting and blocks every pull request, so update the ruleset together with any rename.
+
+| Required check | Workflow |
+| --- | --- |
+| `API contract`, `Secret scan`, `Security policy`, `Repository security`, `Backend quality`, `Frontend production build`, `Browser smoke`, `Repository hygiene` | `ci.yml` |
+| `CodeQL (go)`, `CodeQL (javascript-typescript)` | `codeql.yml` |
+| `Dependency security` | `dependency-security.yml` |
+
+`Frontend quality` is enforced through `Frontend production build`, which succeeds only when it does.
+
+The ruleset also blocks deletion and force pushes, and requires one approval including code owners, approval of the latest push, and dismissal of stale approvals. It does not require resolved conversations. One repository user can always bypass it.
+
+`release/0.2` has no workflows, so its required checks cannot report.
+
+### Enforcement evidence
+
+Draft pull request [#149](https://github.com/consize-oss/consize/pull/149) added one invalid OpenAPI schema on 1 January 2027 and was closed unmerged. The required check [`API contract` failed](https://github.com/consize-oss/consize/actions/runs/53064518518/job/164317197399) on that schema, and so did the required `Frontend production build`. GitHub reported the pull request as blocked. It was also a draft without approval, so this does not show the failed check blocking on its own.
+
+## Scheduled scans
+
+| Scan | Schedule (UTC) | Failure owner |
+| --- | --- | --- |
+| Secret history | Monday 04:23 | `@TheInvincibleRalph` |
+| Repository posture (Scorecard) | Tuesday 05:41 | `@TheInvincibleRalph` |
+| CodeQL | Tuesday 05:17 | `@TheInvincibleRalph` |
+| Dependencies | Wednesday 04:37 | `@TheInvincibleRalph` |
+
+The owner checks each week's run, and handles a failed or missing run using the escalation route in [the CI security policy](ci-security.md#155-escalation-route). No workflow sends its own alert.
 
 ## Maintenance and reports
 
