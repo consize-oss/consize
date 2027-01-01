@@ -179,6 +179,19 @@ func (p *Postgres) persistJobEffects(ctx context.Context, tx pgx.Tx, job Job, me
 	return nil
 }
 
+// GetJob returns one job, or ErrNotFound.
+func (p *Postgres) GetJob(ctx context.Context, id int64) (Job, error) {
+	var payload []byte
+	err := p.pool.QueryRow(ctx, `SELECT payload FROM jobs WHERE id=$1`, id).Scan(&payload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	return decode[Job](payload)
+}
+
 func (p *Postgres) ListJobs(ctx context.Context) ([]Job, error) {
 	return listJSON[Job](ctx, p.pool, `SELECT payload FROM jobs ORDER BY id`)
 }
