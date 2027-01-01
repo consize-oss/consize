@@ -193,10 +193,11 @@ npm run dev -- --hostname 127.0.0.1 --port 3030
 
 Open [http://127.0.0.1:3030](http://127.0.0.1:3030).
 
-The UI uses `http://127.0.0.1:8080` by default. To use another API address:
+The UI server passes `/api` requests to `http://127.0.0.1:8080` by default. To use
+another API address:
 
 ```bash
-NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://127.0.0.1:8081 npm run dev -- --hostname 127.0.0.1 --port 3030
+CONSIZE_API_URL=http://127.0.0.1:8081 npm run dev -- --hostname 127.0.0.1 --port 3030
 ```
 
 If the dashboard reports that the API is unavailable, check Terminal 2 and the
@@ -333,8 +334,7 @@ evidence must not be treated as a successful safety check.
 curl -i http://127.0.0.1:8080/api/health
 ```
 
-Use the same host form for the UI and configured CORS origin. The default local
-combination is UI `127.0.0.1:3030` and API `127.0.0.1:8080`.
+If the API answers, check `CONSIZE_API_URL` in the terminal running the UI.
 
 ### Port 3030 shows the old v0.2 UI
 

@@ -14,12 +14,11 @@ import {
 // TODO: move into lib/api-client next to apiGet/apiPost. It lives here because
 // the shared apiPost doesn't take a body and this feature needs POST and PUT
 // with one.
-const API_BASE = process.env.NEXT_PUBLIC_CONSIZE_API_BASE_URL ?? "http://127.0.0.1:8080";
 
 async function sendJson<T>(method: "POST" | "PUT", path: string, body: unknown, schema: z.ZodType<T>): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    res = await fetch(path, {
       method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

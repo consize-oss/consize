@@ -676,7 +676,7 @@ func serveHTTP(ctx context.Context, configPath, addr, resourcePath, recommendati
 	}
 	defer listener.Close()
 	fmt.Printf("Consize API ready on http://%s\n", listener.Addr())
-	fmt.Printf("Frontend: start it with NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://%s (see DEVELOPMENT.md); diagnose setup with `consize doctor`\n", listener.Addr())
+	fmt.Printf("Frontend: start it with CONSIZE_API_URL=http://%s (see DEVELOPMENT.md); diagnose setup with `consize doctor`\n", listener.Addr())
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Only the postgres store holds identity records; the others have nothing to clean up.

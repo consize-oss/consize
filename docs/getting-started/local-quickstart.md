@@ -90,7 +90,7 @@ If the address is taken, `up` stops and tells you to choose another with `-addr`
 Start the UI against the printed address:
 
 ```sh
-cd ui && npm ci && NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://127.0.0.1:8080 npm run dev
+cd ui && npm ci && CONSIZE_API_URL=http://127.0.0.1:8080 npm run dev
 ```
 
 Authentication is off by default for local use, so the API accepts only loopback addresses. The bundled UI does not send tokens yet; use `init -auth` only to test the API directly.

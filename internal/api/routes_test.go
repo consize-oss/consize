@@ -18,6 +18,9 @@ import (
 // security decision.
 var routePermissions = []string{
 	"GET /api/health public",
+	"GET /api/auth/status public",
+	"GET /api/auth/session session-or-bearer",
+	"POST /api/auth/sign-out any-session",
 	"GET /api/dashboard read",
 	"GET /api/resources read",
 	"POST /api/resources integrations.manage",
@@ -74,6 +77,13 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 	for _, rt := range s.routes() {
 		if rt.public {
 			got = append(got, "GET "+rt.pattern+" public")
+		}
+		if sr := rt.anySession; sr != nil {
+			level := "any-session"
+			if sr.method == http.MethodGet {
+				level = "session-or-bearer"
+			}
+			got = append(got, sr.method+" "+rt.pattern+" "+level)
 		}
 		for verb, permission := range rt.needs {
 			got = append(got, verb+" "+rt.pattern+" "+string(permission))
@@ -153,7 +163,7 @@ func TestPermissionMatrix(t *testing.T) {
 	s, _, _ := apiFixture(t)
 	withPrincipals(t, s)
 	for _, rt := range s.routes() {
-		if rt.public {
+		if rt.public || rt.anySession != nil {
 			continue
 		}
 		reached := false

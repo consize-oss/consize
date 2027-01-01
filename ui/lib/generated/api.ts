@@ -809,7 +809,7 @@ export interface paths {
         };
         /**
          * Get the public sign-in state
-         * @description Planned in CON-85, not served yet. What an unauthenticated screen needs. It never says whether an account exists. After a lost setup response, read setup_required to learn the outcome.
+         * @description What an unauthenticated screen needs. It never says whether an account exists. After a lost setup response, read setup_required to learn the outcome.
          */
         get: operations["getSignInStatus"];
         put?: never;
@@ -891,7 +891,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Planned in CON-85, not served yet. Revokes this session and clears its cookies.
+         * @description Revokes this session and clears its cookies.
          */
         post: operations["signOut"];
         delete?: never;
@@ -909,7 +909,7 @@ export interface paths {
         };
         /**
          * Get the current user and permissions
-         * @description Planned in CON-85, not served yet. Works in the partial MFA states, where user holds only display_name and permissions is empty.
+         * @description Works in the partial MFA states, where user holds only display_name and permissions is empty.
          */
         get: operations["getCurrentSession"];
         put?: never;
@@ -3963,7 +3963,10 @@ export interface operations {
     upsertResource: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4071,7 +4074,10 @@ export interface operations {
     queueDiscoveryRun: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4104,7 +4110,10 @@ export interface operations {
     runDiscovery: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4163,7 +4172,10 @@ export interface operations {
     collectEvidence: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4336,7 +4348,10 @@ export interface operations {
                 /** @description Stable registry identifier of the resource to evaluate. */
                 resource_id: string;
             };
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4394,7 +4409,10 @@ export interface operations {
     acceptRecommendation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4437,7 +4455,10 @@ export interface operations {
     rejectRecommendation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4480,7 +4501,10 @@ export interface operations {
     regenerateRecommendation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4523,6 +4547,8 @@ export interface operations {
             header?: {
                 /** @description Stable caller key used to return the original action when a request is repeated. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
             };
             path: {
                 /** @description Numeric recommendation identifier. */
@@ -4554,6 +4580,8 @@ export interface operations {
             header?: {
                 /** @description Stable caller key used to return the original action when a request is repeated. */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
             };
             path: {
                 /** @description Numeric recommendation identifier. */
@@ -4574,7 +4602,10 @@ export interface operations {
     cancelRecommendationJob: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4605,7 +4636,10 @@ export interface operations {
     recoverRecommendation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4623,7 +4657,10 @@ export interface operations {
     reconcileRecommendationJob: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4691,7 +4728,10 @@ export interface operations {
     startEvaluationRun: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4810,7 +4850,10 @@ export interface operations {
     validatePolicy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4840,7 +4883,10 @@ export interface operations {
     reloadPolicy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4910,7 +4956,10 @@ export interface operations {
     evaluateRecommendation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -4938,7 +4987,10 @@ export interface operations {
     startPreflight: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 /** @description Numeric recommendation identifier. */
                 recommendation_id: components["parameters"]["RecommendationId"];
@@ -5044,7 +5096,10 @@ export interface operations {
     cancelPreflight: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path: {
                 preflight_id: string;
             };

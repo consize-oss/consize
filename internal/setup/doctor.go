@@ -23,6 +23,7 @@ import (
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/config"
+	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
 )
@@ -171,6 +172,9 @@ func (d *doctor) checkSecrets() {
 }
 
 func (d *doctor) checkAuth() {
+	if _, err := session.NewTransport(d.cfg.Auth); err != nil {
+		d.add("auth.address", LayerAuth, Fail, err.Error(), "correct auth.public_url or auth.trusted_proxies in the configuration")
+	}
 	if !d.cfg.Auth.Enabled {
 		d.add("auth.tokens", LayerAuth, Warn, "API authentication is disabled; the API may only listen on loopback", "enable auth before exposing the API: `consize init -auth -force`")
 		return

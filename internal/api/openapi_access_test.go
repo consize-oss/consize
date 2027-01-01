@@ -24,6 +24,13 @@ type contractOp struct {
 
 func (o contractOp) planned() bool { return o.spec["x-consize-status"] == "planned" }
 
+// access reports whether the operation belongs to the authentication and access
+// contract, whose rules keep applying once it is served.
+func (o contractOp) access() bool {
+	tags, _ := o.spec["tags"].([]any)
+	return slices.Contains(tags, any("Access"))
+}
+
 func (o contractOp) String() string { return o.method + " " + o.path }
 
 func loadContract(t *testing.T) (map[string]any, []contractOp) {
@@ -148,14 +155,14 @@ func TestOpenAPIAccessOperationsDeclareAccess(t *testing.T) {
 	levels := []any{"public", "public-or-session", "mfa-challenge", "mfa-enrolment", "any-session", "session-or-bearer", "signed-in"}
 	levels = append(levels, permissionSchema["enum"].([]any)...)
 	for _, o := range operations {
-		if !o.planned() {
+		if !o.access() {
 			continue
 		}
 		access, _ := o.spec["x-consize-access"].(string)
 		if !slices.Contains(levels, any(access)) {
 			t.Errorf("%s: unknown or missing x-consize-access %q", o, access)
 		}
-		if o.spec["x-stability-level"] != "alpha" || o.spec["x-consize-ticket"] == nil {
+		if o.planned() && (o.spec["x-stability-level"] != "alpha" || o.spec["x-consize-ticket"] == nil) {
 			t.Errorf("%s: planned operations need x-stability-level alpha and an owning ticket", o)
 		}
 		requirements, declared := o.spec["security"].([]any)
@@ -208,7 +215,7 @@ func TestOpenAPIAccessErrorsHaveStableCodesAndExamples(t *testing.T) {
 		declared[code.(string)] = false
 	}
 	for _, o := range operations {
-		if !o.planned() {
+		if !o.access() {
 			continue
 		}
 		for status, value := range o.spec["responses"].(map[string]any) {
@@ -259,7 +266,7 @@ func TestOpenAPIAccessSchemasDoNotReturnSecrets(t *testing.T) {
 				t.Errorf("%s: %s must not travel in the %s", o, name, parameter["in"])
 			}
 		}
-		if !o.planned() {
+		if !o.access() {
 			continue
 		}
 		if body, ok := o.spec["requestBody"].(map[string]any); ok {
@@ -328,7 +335,7 @@ func TestOpenAPIAccessSchemasDoNotReturnSecrets(t *testing.T) {
 
 var bearerOperations = []string{"listApprovals", "getApproval", "requestApproval", "cancelApprovalRequest"}
 
-// accessTable pins who may call each planned operation, and which need recent
+// accessTable pins who may call each Access operation, and which need recent
 // authentication (marked "!"). Changing it is a security decision.
 var accessTable = []string{
 	"getSignInStatus public",
@@ -407,7 +414,7 @@ func TestOpenAPIAccessLevelsAndImpliedErrors(t *testing.T) {
 	}
 	seen := 0
 	for _, o := range operations {
-		if !o.planned() {
+		if !o.access() {
 			continue
 		}
 		seen++
