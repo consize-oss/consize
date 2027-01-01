@@ -17,6 +17,7 @@ tags:
   - name: Access
     description: "Accounts, sign-in, permissions and approvals. Operations marked x-consize-status planned are not served yet."
 security:
+  - cookieAuth: []
   - bearerAuth: []
 paths:
   /api/health:
@@ -74,6 +75,7 @@ paths:
       x-consize-access: integrations.manage
       summary: Register a resource
       description: Creates or updates one provider-neutral resource; administrator authorization is required.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content:
@@ -162,6 +164,7 @@ paths:
       x-consize-access: discovery.run
       summary: Queue a durable manual rescan
       description: Requires the discovery.run permission. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content:
@@ -190,6 +193,7 @@ paths:
       x-consize-access: discovery.run
       summary: Run configured discovery plugins
       description: Collects provider observations and upserts their normalized resources into the registry.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '200':
           description: Discovery completed.
@@ -237,6 +241,7 @@ paths:
       x-consize-access: discovery.run
       summary: Queue a durable evidence collection
       description: Requires operator authorization. Queues reads through the configured provider without invoking it in the request. The authenticated actor is captured. Omit evaluation_at to use the current interval boundary; identical resource, provider configuration, signal set and window deduplicate. Overlapping pending windows return 409. Providers, queries, credentials and attempt budgets cannot be overridden by callers.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content:
@@ -371,6 +376,7 @@ paths:
       summary: Generate recommendations
       description: Reads configured metrics for one resource, returns independent per-target decisions, and atomically reuses or supersedes bound proposals. No-op and blocked targets do not create recommendations.
       parameters:
+        - {$ref: '#/components/parameters/CsrfHeaderWithSession'}
         - name: resource_id
           in: query
           required: true
@@ -421,7 +427,7 @@ paths:
         Requires operator authorization. Accepting records one person's review; it is not a second-person approval and
         changes no infrastructure. Current evidence is read again before the decision is stored. Repeating an accept returns
         the stored decision. Approved execution is refused until the recommendation has been accepted.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: '#/components/schemas/AcceptRequest'}}}
@@ -446,7 +452,7 @@ paths:
       x-consize-access: recommendations.review
       summary: Reject a proposal with a reason
       description: Requires operator authorization. The recommendation becomes rejected and cannot be executed.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: '#/components/schemas/RejectRequest'}}}
@@ -473,7 +479,7 @@ paths:
       description: >-
         Requires operator authorization. Starts an evaluation run for the resource. A run that reaches a different change
         supersedes this proposal; one that reaches the same change keeps it.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '202':
           description: The run was stored and will be evaluated.
@@ -496,7 +502,7 @@ paths:
       x-consize-access: recommendations.review
       summary: Plan a recommendation
       description: Evaluates policy and plugin preflight in dry-run mode without applying infrastructure changes.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody: {$ref: '#/components/requestBodies/ActionRequest'}
       responses:
         '200':
@@ -514,7 +520,7 @@ paths:
       x-consize-access: changes.request
       summary: Execute an approved recommendation
       description: Persists an approved durable job for worker execution, verification, and recovery.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody: {$ref: '#/components/requestBodies/ActionRequest'}
       responses:
         '202': {$ref: '#/components/responses/JobAcceptedResponse'}
@@ -530,7 +536,7 @@ paths:
       x-consize-access: changes.recover
       summary: Cancel a prepared unclaimed job
       description: Atomically cancels before worker ownership. Returns a conflict once a worker has claimed or dispatched the job; it never claims an uncertain mutation was cancelled.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '200':
           description: Job cancelled, or already cancelled.
@@ -548,7 +554,7 @@ paths:
       x-consize-access: changes.recover
       summary: Recover an unresolved recommendation
       description: Explicitly authorizes recovery of an unresolved durable action job.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody: {$ref: '#/components/requestBodies/ActionRequest'}
       responses:
         '202': {$ref: '#/components/responses/JobAcceptedResponse'}
@@ -562,7 +568,7 @@ paths:
       x-consize-access: changes.recover
       summary: Inspect an unresolved action
       description: Performs read-only, targeted provider inspection under a fenced worker lease. Reports captured original or applied state separately from restoration readiness. Does not mutate infrastructure or clear manual intervention; use the approved recovery operation to resume restoration.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '200':
           description: Provider state and restoration readiness observed under a lease.
@@ -609,6 +615,7 @@ paths:
       description: >-
         Requires operator authorization. Runs are asynchronous and change no infrastructure. Omit the body to evaluate every
         eligible resource, up to the configured limit.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: false
         content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRequest'}}}
@@ -684,6 +691,7 @@ paths:
       x-consize-access: policies.manage
       summary: Validate a proposed policy document
       description: Parses the document without activating it. An invalid document is a successful response with valid false.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         description: A complete policy document, at most 1 MiB.
@@ -704,6 +712,7 @@ paths:
       x-consize-access: policies.manage
       summary: Reload the configured policy file
       description: Re-reads the server-side file in this process only; a separate worker reloads on SIGHUP. A rejected file leaves the previous set active.
+      parameters: [{$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '200':
           description: Newly active set.
@@ -742,7 +751,7 @@ paths:
       x-consize-access: recommendations.review
       summary: Evaluate policy for a recommendation
       description: Same view as the safety read, with the evaluations recorded in the audit history.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '200':
           description: Safety view.
@@ -759,7 +768,7 @@ paths:
       x-consize-access: recommendations.review
       summary: Start a preflight
       description: Plans and runs live checks asynchronously without applying anything. The report is evidence only; execution runs its own checks.
-      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       requestBody:
         required: true
         content: {application/json: {schema: {$ref: '#/components/schemas/PreflightRequest'}}}
@@ -820,7 +829,7 @@ paths:
       x-consize-access: recommendations.review
       summary: Cancel a running preflight
       description: Stops the checks. Only the process running the operation can cancel it.
-      parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}]
+      parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}, {$ref: '#/components/parameters/CsrfHeaderWithSession'}]
       responses:
         '202':
           description: Cancellation requested; read the operation for its final state.
@@ -917,10 +926,7 @@ paths:
       tags: [Access]
       operationId: getSignInStatus
       summary: "Get the public sign-in state"
-      description: "Planned in CON-85, not served yet. What an unauthenticated screen needs. It never says whether an account exists. After a lost setup response, read setup_required to learn the outcome."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "What an unauthenticated screen needs. It never says whether an account exists. After a lost setup response, read setup_required to learn the outcome."
       x-consize-access: public
       security: []
       responses:
@@ -993,10 +999,7 @@ paths:
       tags: [Access]
       operationId: signOut
       summary: "Sign out"
-      description: "Planned in CON-85, not served yet. Revokes this session and clears its cookies."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "Revokes this session and clears its cookies."
       x-consize-access: any-session
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1011,10 +1014,7 @@ paths:
       tags: [Access]
       operationId: getCurrentSession
       summary: "Get the current user and permissions"
-      description: "Planned in CON-85, not served yet. Works in the partial MFA states, where user holds only display_name and permissions is empty."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "Works in the partial MFA states, where user holds only display_name and permissions is empty."
       x-consize-access: session-or-bearer
       security: [{cookieAuth: []}, {bearerAuth: []}]
       responses:
@@ -2181,7 +2181,7 @@ paths:
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
-    cookieAuth: {type: apiKey, in: cookie, name: consize_session, description: "Session cookie for a signed-in person, used by planned operations. It is HttpOnly, SameSite=Lax, Path=/ and Secure on HTTPS, so the UI and API must be on the same host or behind one origin, and the UI must send credentials. Existing operations accept only bearerAuth until CON-85 adds this scheme to them. Partial sessions (mfa_required, mfa_enrolment_required) expire after 10 minutes and reach only the operations whose x-consize-access allows them."}
+    cookieAuth: {type: apiKey, in: cookie, name: consize_session, description: "Session cookie for a signed-in person. On HTTPS its name is __Host-consize_session. It is HttpOnly, SameSite=Lax and Path=/, and Secure on HTTPS. Consize issues it only on HTTPS or loopback, and the UI reaches the API through its own origin. If a request carries this cookie, it decides who is calling and any bearer token is ignored. Partial sessions (mfa_required, mfa_enrolment_required) expire after 10 minutes and reach only the operations whose x-consize-access allows them."}
   headers:
     RetryAfter: {description: Seconds to wait before trying again., schema: {type: integer, minimum: 1}}
     RequestId:

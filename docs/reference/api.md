@@ -22,8 +22,9 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/jobs
 ```
 
 See [Authentication](configuration.md#authentication) for how tokens are
-configured and the current limits. There is no sign-in route, session, cookie,
-user account or OIDC support, and the bundled UI does not send a token.
+configured and the current limits. The API also accepts a
+[browser session](access.md#browser-sessions), but there is no way to sign in and
+get one yet, and the bundled UI does not send a token.
 
 A missing or unknown token gets `401`; a token without the permission for a route
 gets `403`. Each role is a set of permissions, listed in
@@ -32,9 +33,18 @@ run a change.
 
 The server does not terminate TLS and does not rate limit. Put a TLS-terminating
 proxy in front of any listener that leaves the machine. Browser requests are
-accepted only from allowed origins (`allowed_origins`; by default the local UI
-ports). A request without an `Origin` header is accepted and `Host` is not
+accepted only from Consize's own address (`auth.public_url`, or loopback) and from
+`allowed_origins`, by default the local UI ports. Only Consize's own address can
+use a session. A request without an `Origin` header is accepted and `Host` is not
 checked, so enable authentication even on loopback.
+
+## Session
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/auth/status` | public | What a sign-in page needs to show |
+| GET | `/api/auth/session` | any caller | Who is calling and their permissions |
+| POST | `/api/auth/sign-out` | any session | End the browser session |
 
 ## Health and overview
 

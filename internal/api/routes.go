@@ -9,19 +9,29 @@ import (
 
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/pkg/plugin"
 )
 
 // needs maps each method a route serves to the permission it requires.
 type needs map[string]auth.Permission
 
-// route is one API path. It is either public or declares a permission for
-// every method it serves; validateRoutes refuses anything else at startup.
+// route is one API path. It is public, open to any session, or declares a
+// permission for every method it serves; validateRoutes refuses anything else
+// at startup.
 type route struct {
 	pattern string
 	needs   needs
 	public  bool
 	handler http.HandlerFunc
+	// anySession serves one method to every caller who has signed in, even
+	// before MFA. Only the session operations use it.
+	anySession *sessionRoute
+}
+
+type sessionRoute struct {
+	method  string
+	handler func(http.ResponseWriter, *http.Request, caller)
 }
 
 func get(p auth.Permission) needs  { return needs{http.MethodGet: p} }
@@ -43,6 +53,9 @@ func (s *Server) routes() []route {
 	write := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodPost, h) }
 	return []route{
 		{pattern: "/api/health", public: true, handler: s.handleHealth},
+		{pattern: "/api/auth/status", public: true, handler: readOnly(s.handleSignInStatus)},
+		{pattern: "/api/auth/session", anySession: &sessionRoute{http.MethodGet, s.handleCurrentSession}},
+		{pattern: "/api/auth/sign-out", anySession: &sessionRoute{http.MethodPost, s.handleSignOut}},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
@@ -97,6 +110,13 @@ func (s *Server) routes() []route {
 func validateRoutes(routes []route) error {
 	seen := map[string]bool{}
 	for _, rt := range routes {
+		if sr := rt.anySession; sr != nil {
+			if rt.pattern == "" || sr.method == "" || sr.handler == nil || rt.public || len(rt.needs) > 0 || rt.handler != nil || seen[rt.pattern] {
+				return fmt.Errorf("route %q for any session must declare only that", rt.pattern)
+			}
+			seen[rt.pattern] = true
+			continue
+		}
 		switch {
 		case rt.pattern == "" || rt.handler == nil:
 			return fmt.Errorf("route %q needs a pattern and a handler", rt.pattern)
@@ -120,28 +140,45 @@ func validateRoutes(routes []route) error {
 	return nil
 }
 
-// protect authenticates the caller, then checks the permission the route
-// declares for this method. Identity comes only from the credential.
+// protect identifies the caller, then checks what the route declares for this
+// method. Identity comes only from the credential. Everything except a
+// session route refuses a session that has not finished MFA.
 func (s *Server) protect(rt route) http.HandlerFunc {
 	methods := make([]string, 0, len(rt.needs))
 	for verb := range rt.needs {
 		methods = append(methods, verb)
 	}
+	if rt.anySession != nil {
+		methods = append(methods, rt.anySession.method)
+	}
 	slices.Sort(methods)
 	allow := strings.Join(methods, ", ")
 	return s.withCORS(func(w http.ResponseWriter, r *http.Request) {
-		identity, err := s.auth.Authenticate(r)
-		if err != nil {
-			writeConflict(w, http.StatusUnauthorized, "not_signed_in", err.Error())
+		// A signed-in page must not be readable from a cache after sign-out.
+		w.Header().Set("Cache-Control", "no-store")
+		c, refused := s.identify(r)
+		if refused != nil {
+			refused.write(w)
 			return
 		}
+		identity := c.identity
+		if c.session != nil && rt.anySession == nil {
+			if partial := partialRefusals[c.session.State]; c.session.State != session.Active {
+				partial.write(w)
+				return
+			}
+		}
 		ctx := auth.WithIdentity(r.Context(), identity)
-		permission, served := rt.needs[r.Method]
-		if !served {
+		if !slices.Contains(methods, r.Method) {
 			w.Header().Set("Allow", allow)
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
+		if rt.anySession != nil {
+			rt.anySession.handler(w, r.WithContext(audit.WithActor(ctx, requestActor(ctx))), c)
+			return
+		}
+		permission := rt.needs[r.Method]
 		if !identity.Can(permission) {
 			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
 			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))

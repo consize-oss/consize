@@ -201,6 +201,13 @@ func (p *Plugin) ReadMetricsBetween(ctx context.Context, res resource.Resource, 
 	if err != nil {
 		return plugin.MetricsSnapshot{}, err
 	}
+	var topology []deploymentState
+	if len(p.sourceTimestampQueries) > 0 {
+		topology, err = p.deploymentHistory(ctx, res, scope, queryStart, evaluationAt)
+		if err != nil {
+			return plugin.MetricsSnapshot{}, err
+		}
+	}
 	collectedAt := p.now().UTC()
 	signals := map[string]any{
 		"namespace": namespace,
@@ -336,7 +343,7 @@ func (p *Plugin) ReadMetricsBetween(ctx context.Context, res resource.Resource, 
 		if mapping.Status != "mapped" {
 			quality = evidence.Unavailable
 		}
-		sourceContext, sourceQueryID, sourceErr := p.sourceQuality(ctx, res, key, scope, start, end, historical, mapping)
+		sourceContext, sourceQueryID, sourceErr := p.sourceQuality(ctx, res, key, scope, start, end, historical, mapping, topology)
 		if sourceErr != nil {
 			return plugin.MetricsSnapshot{}, sourceErr
 		}

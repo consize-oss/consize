@@ -30,7 +30,7 @@ scripts/api/check-generated.sh
 npm --prefix ui run lint
 npm --prefix ui run typecheck
 npm --prefix ui test
-NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://127.0.0.1:18080 NEXT_PUBLIC_USE_MOCKS=false npm --prefix ui run build
+NEXT_PUBLIC_USE_MOCKS=false npm --prefix ui run build
 go build -mod=readonly -o bin/consize-smoke ./cmd/consize
 cd ui
 node ../tools/ci/node_modules/@playwright/test/cli.js install chromium

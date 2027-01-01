@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -26,6 +27,7 @@ import (
 	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
+	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/evidence/quality"
 	"github.com/consize-oss/consize/pkg/plugin"
@@ -39,18 +41,22 @@ type Server struct {
 	inventoryNow       func() time.Time
 	controller         *safety.Controller
 	auth               *auth.Authorizer
-	audit              *audit.Writer
-	actionMu           sync.Mutex
-	preflightTTL       time.Duration
-	preflights         *preflight.Manager
-	st                 store.Store
-	plugins            *plugin.Manager
-	policies           *policy.Engine
-	cfg                bootstrap.Config
-	recommendationTTL  time.Duration
-	evaluator          *evaluation.Evaluator
-	runs               store.EvaluationRunStore
-	evaluations        *evaluation.Runner
+	transport          *session.Transport
+	// Set only with the PostgreSQL store. Without it nobody can hold a session.
+	identities        store.IdentityStore
+	sessions          *session.Manager
+	audit             *audit.Writer
+	actionMu          sync.Mutex
+	preflightTTL      time.Duration
+	preflights        *preflight.Manager
+	st                store.Store
+	plugins           *plugin.Manager
+	policies          *policy.Engine
+	cfg               bootstrap.Config
+	recommendationTTL time.Duration
+	evaluator         *evaluation.Evaluator
+	runs              store.EvaluationRunStore
+	evaluations       *evaluation.Runner
 }
 
 var requestSequence atomic.Uint64
@@ -111,11 +117,21 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
+	transport, err := session.NewTransport(cfg.Auth)
+	if err != nil {
+		return nil, err
+	}
 	preflightTTL, err := cfg.Preflight.Duration()
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, recommendationTTL: recommendationTTL}
+	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
+	if identities, ok := st.(interface {
+		store.IdentityStore
+		session.Store
+	}); ok {
+		s.identities, s.sessions = identities, session.NewManager(identities)
+	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
@@ -894,27 +910,25 @@ func auditQuery(r *http.Request) (audit.Query, error) {
 	return query, nil
 }
 
+// withCORS refuses a page from another origin. The UI serves the API on its
+// own origin and needs none of this; the listed origins are for a page that
+// calls the API directly with a bearer token. Credentials are never allowed,
+// so no other origin can use a session.
 func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			allowed := []string{"http://127.0.0.1:3030", "http://localhost:3030", "http://127.0.0.1:3031", "http://localhost:3031", "http://127.0.0.1:3000", "http://localhost:3000"}
-			if len(s.cfg.AllowedOrigins) > 0 {
-				allowed = s.cfg.AllowedOrigins
-			}
-			matched := false
-			for _, candidate := range allowed {
-				if origin == candidate {
-					matched = true
-					break
+		if origin := r.Header.Get("Origin"); origin != "" {
+			w.Header().Add("Vary", "Origin")
+			if !s.transport.SameOrigin(s.transport.Describe(r), origin) {
+				allowed := []string{"http://127.0.0.1:3030", "http://localhost:3030", "http://127.0.0.1:3031", "http://localhost:3031", "http://127.0.0.1:3000", "http://localhost:3000"}
+				if len(s.cfg.AllowedOrigins) > 0 {
+					allowed = s.cfg.AllowedOrigins
+				}
+				if !slices.Contains(allowed, origin) {
+					writeConflict(w, http.StatusForbidden, "csrf_failed", "browser origin is not allowed")
+					return
 				}
 			}
-			if !matched {
-				writeError(w, http.StatusForbidden, "browser origin is not allowed")
-				return
-			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Vary", "Origin")
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")

@@ -4,13 +4,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/consize-oss/consize/internal/session"
 )
 
 func TestLocalFrontendOrigins(t *testing.T) {
 	for _, origin := range []string{"http://127.0.0.1:3030", "http://localhost:3030", "http://127.0.0.1:3031", "http://localhost:3031"} {
 		for _, method := range []string{http.MethodGet, http.MethodOptions} {
 			t.Run(origin+method, func(t *testing.T) {
-				s := &Server{}
+				s := &Server{transport: &session.Transport{}}
 				called := false
 				handler := s.withCORS(func(w http.ResponseWriter, r *http.Request) {
 					called = true
