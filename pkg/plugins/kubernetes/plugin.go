@@ -20,7 +20,15 @@ type DiscoveryAuthConfig struct {
 	Context    string `json:"context,omitempty"`
 }
 
+// WriteAuthConfig is the only way to give a connection an identity that may
+// change infrastructure.
+type WriteAuthConfig struct {
+	Kubeconfig string `json:"kubeconfig"`
+	Context    string `json:"context,omitempty"`
+}
+
 type Config struct {
+	WriteAuth     *WriteAuthConfig `json:",omitempty"`
 	DiscoveryAuth *DiscoveryAuthConfig
 	Context       string
 	Discovery     DiscoveryConfig
@@ -63,7 +71,7 @@ func New(cfg Config) (*Plugin, error) {
 	if _, err := discoveryDefaults(cfg.Discovery); err != nil {
 		return nil, err
 	}
-	patcher, err := newK8sPatcher(cfg.Kubeconfig, cfg.Context, cfg.DiscoveryAuth)
+	patcher, err := newK8sPatcher(cfg.Kubeconfig, cfg.Context, cfg.DiscoveryAuth, cfg.WriteAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +248,9 @@ func (p *Plugin) Plan(ctx context.Context, input plugin.ActionInput) (plugin.Act
 func (p *Plugin) Execute(ctx context.Context, plan plugin.ActionPlan) (plugin.ActionResult, error) {
 	if p.patcher == nil {
 		return plugin.ActionResult{}, errors.New("kubernetes patcher is not configured")
+	}
+	if err := p.requireWriteIdentity(); err != nil {
+		return plugin.ActionResult{}, err
 	}
 	ns, _ := plan.Diff["namespace"].(string)
 	name, _ := plan.Diff["name"].(string)

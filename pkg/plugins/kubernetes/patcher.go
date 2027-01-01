@@ -21,9 +21,12 @@ import (
 
 type K8sPatcher struct {
 	discoveryClient kubernetes.Interface
-	client          kubernetes.Interface
-	dynamic         dynamic.Interface
-	recentChange    time.Duration
+	// client is the read identity. writer is nil on a read-only connection.
+	client       kubernetes.Interface
+	writer       kubernetes.Interface
+	identities   Identities
+	dynamic      dynamic.Interface
+	recentChange time.Duration
 }
 
 func NewK8sPatcher(kubeconfig string) (*K8sPatcher, error) {
@@ -74,9 +77,17 @@ func newDiscoveryClient(cfg *rest.Config) (kubernetes.Interface, error) {
 	return client, nil
 }
 func NewK8sPatcherForContext(kubeconfig, contextName string) (*K8sPatcher, error) {
-	return newK8sPatcher(kubeconfig, contextName, nil)
+	// A caller building a patcher from one kubeconfig asks for a client that
+	// both reads and writes. Configured connections go through New.
+	k, err := newK8sPatcher(kubeconfig, contextName, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	k.writer = k.client
+	k.identities.Write = k.identities.Read
+	return k, nil
 }
-func newK8sPatcher(kubeconfig, contextName string, discoveryAuth *DiscoveryAuthConfig) (*K8sPatcher, error) {
+func newK8sPatcher(kubeconfig, contextName string, discoveryAuth *DiscoveryAuthConfig, writeAuth *WriteAuthConfig) (*K8sPatcher, error) {
 	cfg, err := loadK8sConfig(kubeconfig, contextName)
 	if err != nil {
 		return nil, err
@@ -107,15 +118,45 @@ func newK8sPatcher(kubeconfig, contextName string, discoveryAuth *DiscoveryAuthC
 	if err != nil {
 		return nil, err
 	}
-	return &K8sPatcher{client: clientset, discoveryClient: reader, dynamic: dynamicClient}, nil
+	k := &K8sPatcher{client: clientset, discoveryClient: reader, dynamic: dynamicClient}
+	k.identities.Read = identityName(kubeconfig, contextName)
+	if discoveryAuth != nil {
+		k.identities.Discovery = identityName(discoveryAuth.Kubeconfig, discoveryAuth.Context)
+	}
+	switch {
+	case writeAuth != nil:
+		// An empty path would reuse the in-cluster identity that also reads.
+		if writeAuth.Kubeconfig == "" {
+			return nil, scanFailure("configuration")
+		}
+		writeConfig, err := loadK8sConfig(writeAuth.Kubeconfig, writeAuth.Context)
+		if err != nil {
+			return nil, err
+		}
+		if writeConfig.Host != cfg.Host {
+			return nil, scanFailure("configuration")
+		}
+		writeConfig.QPS, writeConfig.Burst = actionConfig.QPS, actionConfig.Burst
+		if k.writer, err = kubernetes.NewForConfig(writeConfig); err != nil {
+			return nil, scanFailure("configuration")
+		}
+		k.identities.Write = identityName(writeAuth.Kubeconfig, writeAuth.Context)
+	case discoveryAuth != nil:
+		// A connection that already named a separate discovery reader declared
+		// its main identity as the one that acts.
+		k.writer = clientset
+		k.identities.Write = k.identities.Read
+		k.identities.SharedAction = true
+	}
+	return k, nil
 }
 
 func NewK8sPatcherFromClients(client kubernetes.Interface, dynamicClient dynamic.Interface) *K8sPatcher {
-	return &K8sPatcher{client: client, dynamic: dynamicClient}
+	return &K8sPatcher{client: client, writer: client, dynamic: dynamicClient}
 }
 
 func NewK8sPatcherFromClient(client kubernetes.Interface) *K8sPatcher {
-	return &K8sPatcher{client: client}
+	return &K8sPatcher{client: client, writer: client}
 }
 
 func (k *K8sPatcher) Health(ctx context.Context) error {
@@ -143,6 +184,9 @@ func (k *K8sPatcher) ReadDeploymentResources(ctx context.Context, namespace, nam
 }
 
 func (k *K8sPatcher) PatchDeployment(ctx context.Context, namespace, name string, diff PatchDiff) error {
+	if k.writer == nil {
+		return plugin.RequirePreflight([]plugin.PreflightCheck{readOnlyCheck(checkPermissions)})
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		dep, err := k.client.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
@@ -151,7 +195,7 @@ func (k *K8sPatcher) PatchDeployment(ctx context.Context, namespace, name string
 		if !mutateResources(dep.Spec.Template.Spec.Containers, diff) {
 			return fmt.Errorf("no container resources to patch in %s/%s", namespace, name)
 		}
-		_, err = k.client.AppsV1().Deployments(namespace).Update(ctx, dep, metav1.UpdateOptions{})
+		_, err = k.writer.AppsV1().Deployments(namespace).Update(ctx, dep, metav1.UpdateOptions{})
 		if err == nil {
 			return nil
 		}

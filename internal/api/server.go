@@ -23,6 +23,7 @@ import (
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/orchestrator"
+	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/preflight"
 	"github.com/consize-oss/consize/internal/recommender"
@@ -47,6 +48,7 @@ type Server struct {
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
 	identities        store.IdentityStore
 	sessions          *session.Manager
+	hasher            *password.Hasher
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -140,6 +142,9 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		session.Store
 	}); ok {
 		s.identities, s.sessions = identities, session.NewManager(identities)
+		if s.hasher, err = password.NewHasher(password.Default, password.DefaultConcurrency, password.DefaultWait); err != nil {
+			return nil, fmt.Errorf("prepare password hashing: %w", err)
+		}
 	}
 	if err := s.configureSSO(st); err != nil {
 		return nil, err

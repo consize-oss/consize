@@ -3,6 +3,7 @@
   "kubernetes": {
     "enabled": true,
     "kubeconfig": "/Users/Apple/.kube/config",
+    "write_auth": {"kubeconfig": "/Users/Apple/.kube/config"},
     "cluster_id": "docker-desktop",
     "location": "local"
   },

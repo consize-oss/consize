@@ -31,6 +31,7 @@ var (
 	refuseExpired     = &refusal{http.StatusUnauthorized, "session_expired", "your session ended, sign in again"}
 	refuseCSRF        = &refusal{http.StatusForbidden, "csrf_failed", "the request could not be verified, reload and try again"}
 	refuseInsecure    = &refusal{http.StatusForbidden, "insecure_transport", session.ErrInsecureTransport.Error()}
+	refuseNotRecent   = &refusal{http.StatusForbidden, "recent_authentication_required", "confirm your identity to make this change"}
 	refuseUnavailable = &refusal{http.StatusServiceUnavailable, "unavailable", "the service is temporarily unavailable"}
 )
 

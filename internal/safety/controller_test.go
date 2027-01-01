@@ -77,12 +77,28 @@ func TestProviderReceivesRenewedLease(t *testing.T) {
 func TestRetryRecordsOnlyTheSafeProviderCode(t *testing.T) {
 	h := newHarness(t)
 	h.submit(t)
-	h.action.executeError = &plugin.RuntimeError{Code: plugin.FailureInvalidRequest, Provider: &plugin.FailureDetails{Code: "forbidden"}}
+	h.action.executeError = &plugin.RuntimeError{Code: plugin.FailureInvalidRequest, Provider: &plugin.FailureDetails{Code: "server"}}
 	for i := 0; i < 4 && h.job(t).LastError == ""; i++ {
 		h.tick(t)
 	}
-	if job := h.job(t); job.FailureCode != "unknown_outcome" || !strings.HasSuffix(job.LastError, "(forbidden)") {
+	if job := h.job(t); job.FailureCode != "unknown_outcome" || !strings.HasSuffix(job.LastError, "(server)") {
 		t.Fatalf("%q %q", job.FailureCode, job.LastError)
+	}
+}
+
+func TestProviderDenialEndsTheAttempt(t *testing.T) {
+	h := newHarness(t)
+	h.submit(t)
+	h.action.executeError = &plugin.RuntimeError{Code: plugin.FailureInvalidRequest, Provider: &plugin.FailureDetails{Code: "forbidden", Identity: "writer-context"}}
+	for range 8 {
+		h.tick(t)
+	}
+	job := h.job(t)
+	if job.State != "cancelled" || job.FailureCode != "provider_denied" || h.action.applies != 1 {
+		t.Fatalf("%s %q after %d applies", job.State, job.FailureCode, h.action.applies)
+	}
+	if want := "Provider denied apply (connection test-action, identity writer-context); no change made"; job.LastError != want {
+		t.Fatalf("%q", job.LastError)
 	}
 }
 

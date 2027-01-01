@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -9,17 +10,19 @@ import (
 )
 
 type AccessCheck struct {
-	CheckedAt           time.Time `json:"checked_at"`
-	Status              string    `json:"status"`
-	APIReachable        *bool     `json:"api_reachable,omitempty"`
-	Verb                string    `json:"verb"`
-	APIGroup            string    `json:"api_group"`
-	Resource            string    `json:"resource"`
-	Namespace           string    `json:"namespace"`
-	Code                string    `json:"code,omitempty"`
-	Retryable           bool      `json:"retryable"`
-	Guidance            string    `json:"guidance,omitempty"`
-	NeedsSuccessfulScan bool      `json:"needs_successful_scan"`
+	CheckedAt    time.Time `json:"checked_at"`
+	Status       string    `json:"status"`
+	APIReachable *bool     `json:"api_reachable,omitempty"`
+	Verb         string    `json:"verb"`
+	APIGroup     string    `json:"api_group"`
+	Resource     string    `json:"resource"`
+	Namespace    string    `json:"namespace"`
+	Code         string    `json:"code,omitempty"`
+	Retryable    bool      `json:"retryable"`
+	// Identity names which configured identity the provider refused.
+	Identity            string `json:"identity,omitempty"`
+	Guidance            string `json:"guidance,omitempty"`
+	NeedsSuccessfulScan bool   `json:"needs_successful_scan"`
 }
 
 func accessCheck(err error, namespace string, now time.Time) AccessCheck {
@@ -54,6 +57,9 @@ func accessCheck(err error, namespace string, now time.Time) AccessCheck {
 func (p *Plugin) recordAccess(check AccessCheck, completedScan bool) {
 	p.scans.mu.Lock()
 	defer p.scans.mu.Unlock()
+	if k, ok := p.patcher.(*K8sPatcher); ok && (check.Status == "forbidden" || check.Status == "unauthorized") {
+		check.Identity = cmp.Or(k.identities.Discovery, k.identities.Read)
+	}
 	if !completedScan && p.scans.diagnostics.Access != nil && p.scans.diagnostics.Access.NeedsSuccessfulScan {
 		check.NeedsSuccessfulScan = true
 	}
@@ -100,5 +106,17 @@ func (p *Plugin) discoveryHealth(ctx context.Context) plugin.Health {
 		message = "Configured Deployment list access verified; last discovery scan complete."
 	}
 	ready := err == nil
-	return plugin.Health{Ready: &ready, Status: status, Message: message, CheckedAt: time.Now().UTC(), Details: map[string]any{"discovery": diagnostics}}
+	details := map[string]any{"discovery": diagnostics}
+	if k, ok := p.patcher.(*K8sPatcher); ok {
+		mode := "read_write"
+		if k.writer == nil {
+			mode = "read_only"
+		}
+		details["mode"], details["identities"] = mode, k.identities
+		if warnings := k.identityWarnings(ctx, p.discovery.namespaces); len(warnings) > 0 {
+			details["warnings"] = warnings
+			message += " Identity warning: " + warnings[0] + "."
+		}
+	}
+	return plugin.Health{Ready: &ready, Status: status, Message: message, CheckedAt: time.Now().UTC(), Details: details}
 }

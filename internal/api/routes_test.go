@@ -21,11 +21,14 @@ var routePermissions = []string{
 	"GET /api/auth/status public",
 	"GET /api/auth/sso/callback public",
 	"GET /api/settings/sso access.manage",
-	"PUT /api/settings/sso access.manage",
-	"POST /api/settings/sso/test access.manage",
-	"POST /api/settings/sso/test-sign-in access.manage",
+	"PUT /api/settings/sso access.manage recent",
+	"POST /api/settings/sso/test access.manage recent",
+	"POST /api/settings/sso/test-sign-in access.manage recent",
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
+	"POST /api/auth/sign-in public",
+	"POST /api/auth/reauthenticate signed-in",
+	"POST /api/account/password signed-in recent",
 	"GET /api/dashboard read",
 	"GET /api/resources read",
 	"POST /api/resources integrations.manage",
@@ -86,17 +89,32 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 	var got []string
 	for _, rt := range s.routes() {
 		if rt.public {
-			got = append(got, "GET "+rt.pattern+" public")
+			verb := http.MethodGet
+			w := httptest.NewRecorder()
+			if rt.handler(w, httptest.NewRequest(verb, rt.pattern, nil)); w.Code == http.StatusMethodNotAllowed {
+				verb = http.MethodPost
+			}
+			got = append(got, verb+" "+rt.pattern+" public")
 		}
-		if sr := rt.anySession; sr != nil {
+		if sr := rt.session; sr != nil {
 			level := "any-session"
 			if sr.method == http.MethodGet {
 				level = "session-or-bearer"
 			}
+			if !sr.partial {
+				level = "signed-in"
+			}
+			if sr.recent {
+				level += " recent"
+			}
 			got = append(got, sr.method+" "+rt.pattern+" "+level)
 		}
 		for verb, permission := range rt.needs {
-			got = append(got, verb+" "+rt.pattern+" "+string(permission))
+			entry := verb + " " + rt.pattern + " " + string(permission)
+			if slices.Contains(rt.recent, verb) {
+				entry += " recent"
+			}
+			got = append(got, entry)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
@@ -111,6 +129,9 @@ func TestContractStatesTheServedPermissions(t *testing.T) {
 	for _, o := range operations {
 		if !o.planned() {
 			access, _ := o.spec["x-consize-access"].(string)
+			if o.spec["x-consize-recent-authentication"] == true {
+				access += " recent"
+			}
 			got = append(got, o.method+" "+parameter.ReplaceAllString(o.path, "{id}")+" "+access)
 		}
 	}
@@ -173,7 +194,7 @@ func TestPermissionMatrix(t *testing.T) {
 	s, _, _ := apiFixture(t)
 	withPrincipals(t, s)
 	for _, rt := range s.routes() {
-		if rt.public || rt.anySession != nil {
+		if rt.public || rt.session != nil {
 			continue
 		}
 		reached := false

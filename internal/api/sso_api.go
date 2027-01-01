@@ -6,11 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -264,11 +262,6 @@ type ssoSettingsUpdate struct {
 	DefaultRole       string   `json:"default_role"`
 }
 
-type violation struct {
-	Field   string `json:"field"`
-	Message string `json:"message"`
-}
-
 func printable(value string, max int) bool {
 	return utf8.ValidString(value) && utf8.RuneCountInString(value) <= max && !strings.ContainsFunc(value, unicode.IsControl)
 }
@@ -318,19 +311,12 @@ var (
 
 func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 	var u ssoSettingsUpdate
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&u); err != nil {
-		writeConflict(w, http.StatusBadRequest, "invalid_request", "invalid request body")
-		return
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		writeConflict(w, http.StatusBadRequest, "invalid_request", "expected one JSON object")
+	if !decodeAccess(w, r, &u) {
 		return
 	}
 	u.DisplayName = strings.TrimSpace(u.DisplayName)
 	if violations := s.validateSSOUpdate(u); len(violations) > 0 {
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "check the highlighted settings", "code": "validation_failed", "violations": violations})
+		writeJSON(w, http.StatusUnprocessableEntity, validationError{"check the highlighted settings", "validation_failed", violations})
 		return
 	}
 	var changed []string

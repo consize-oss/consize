@@ -72,6 +72,7 @@ var (
 	ErrSingleUseInvalid       = &identityFault{"token is invalid, expired or already used"}
 	ErrExternalIdentityLinked = &identityFault{"external identity is already linked"}
 	ErrRecoveryCodeUsed       = &identityFault{"recovery code is already used or revoked"}
+	ErrCredentialChanged      = &identityFault{"the password changed while it was being checked"}
 	ErrSessionInactive        = &identityFault{"session is revoked or expired"}
 	ErrSignInGuard            = &identityFault{"local sign-in can be disabled only after a successful SSO administrator sign-in"}
 	ErrInvitationUnavailable  = &identityFault{"invitation is not pending"}
@@ -178,6 +179,9 @@ type NewSession struct {
 	IdleExpiresAt     time.Time
 	AbsoluteExpiresAt time.Time
 	StrongAuth        bool
+	// CredentialChangedAt is set for a password sign-in. The session starts only
+	// if the password has not changed since it was checked.
+	CredentialChangedAt *time.Time
 }
 
 type ExternalIdentity struct {
@@ -278,6 +282,9 @@ type IdentityStore interface {
 
 	SetPasswordHash(ctx context.Context, userID, hash string) error
 	GetPasswordCredential(ctx context.Context, userID string) (PasswordCredential, error)
+	// UpgradePasswordHash replaces the hash of an unchanged password. It does
+	// nothing if the stored hash is no longer old.
+	UpgradePasswordHash(ctx context.Context, userID, old, hash string) error
 
 	AddTOTPFactor(ctx context.Context, userID, label string, secret []byte) (MFAFactor, error)
 	AddPasskeyFactor(ctx context.Context, userID, label string, credentialID, publicKey []byte, signCount uint32) (MFAFactor, error)

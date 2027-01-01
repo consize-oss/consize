@@ -971,7 +971,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in with a password
-         * @description Planned in CON-93, not served yet. Sets the session and CSRF cookies. The state says what comes next: active, mfa_required or mfa_enrolment_required. Unknown account, wrong password and disabled account give the same response.
+         * @description Sets the session and CSRF cookies. The state says what comes next: active, mfa_required or mfa_enrolment_required. Unknown account, wrong password and disabled account give the same response.
          */
         post: operations["signIn"];
         delete?: never;
@@ -1031,7 +1031,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm your identity
-         * @description Planned in CON-93, not served yet. Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Accounts that use only SSO call startSso with purpose reauthenticate.
+         * @description Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-104 (totp) and CON-114 (passkey) land, those methods return invalid_request. Accounts that use only SSO call startSso with purpose reauthenticate.
          */
         post: operations["reauthenticate"];
         delete?: never;
@@ -1355,7 +1355,7 @@ export interface paths {
         put?: never;
         /**
          * Change your password
-         * @description Planned in CON-93, not served yet. Revokes your other sessions and reset links. Accounts that use only SSO receive feature_not_configured.
+         * @description Revokes your other sessions and reset links. Accounts that use only SSO receive feature_not_configured.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -3615,6 +3615,8 @@ export interface components {
             code: string;
             retryable: boolean;
             retry_after_seconds: number;
+            /** @description Name of the configured identity a provider refused. Never a credential. */
+            identity?: string;
         };
         PluginInstanceStatus: {
             provider_failure?: components["schemas"]["ProviderFailureDetails"];

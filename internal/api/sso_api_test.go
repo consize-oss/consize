@@ -108,6 +108,7 @@ func (h *ssoHarness) send(method, path, token, body string) *httptest.ResponseRe
 	r := browser(method, path, token)
 	if body != "" {
 		r.Body, r.ContentLength = nopBody(body), int64(len(body))
+		r.Header.Set("Content-Type", "application/json")
 	}
 	return do(h.s, r)
 }
