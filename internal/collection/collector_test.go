@@ -386,3 +386,38 @@ func TestRetryDelayAndUpstreamHintAreBounded(t *testing.T) {
 		t.Fatal("ignored Retry-After", delay)
 	}
 }
+
+// A later scheduled window can still be pending after an earlier collection has
+// finished, and it then refuses an overlapping manual request (CON-127).
+func TestPendingScheduledWindowRefusesOverlappingRequest(t *testing.T) {
+	c, st, r := fixture(t, &fixtureProvider{}, Config{Enabled: true})
+	ctx := context.Background()
+	start := time.Now().UTC()
+	c.now = func() time.Time { return start.Add(-time.Hour) }
+	if err := c.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// What a tick does at the next schedule boundary before its window is due.
+	c.now = time.Now
+	if err := c.schedule(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	end := start.Add(-time.Second).Truncate(time.Millisecond)
+	if _, err := c.Request(ctx, r.ID, "operator", end); !errors.Is(err, store.ErrCollectionOverlap) {
+		t.Fatal("expected the pending scheduled window to refuse the request", err)
+	}
+	jobs, err := st.ListCollections(ctx, store.CollectionQuery{ResourceID: r.ID, Limit: 10})
+	if err != nil || len(jobs) != 2 {
+		t.Fatal("expected one finished and one pending collection", len(jobs), err)
+	}
+
+	// A collector with scheduling off, as the live test uses to settle, adds none.
+	c.cfg.Enabled = false
+	c.now = func() time.Time { return start.Add(time.Hour) }
+	if err := c.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := st.ListCollections(ctx, store.CollectionQuery{ResourceID: r.ID, Limit: 10}); err != nil || len(after) != 2 {
+		t.Fatal("a disabled scheduler queued work", len(after), err)
+	}
+}
