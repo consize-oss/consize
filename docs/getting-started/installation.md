@@ -4,6 +4,11 @@ description: Install Consize on a Kubernetes cluster with Helm and configure it 
 
 # Production Installation
 
+!!! warning "This page describes v0.2"
+    It covers the released v0.2 line, not v0.3 on the `main` branch. v0.3 does not
+    read the `CONSIZE_*` settings shown here and has no login. For v0.3, use the
+    [local quickstart](local-quickstart.md).
+
 This guide walks you through installing Consize on a Kubernetes cluster using Helm.
 
 ## Prerequisites

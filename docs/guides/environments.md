@@ -1,5 +1,10 @@
 # Environments
 
+!!! warning "This page describes v0.2"
+    It covers the released v0.2 line, not v0.3 on the `main` branch. v0.3 does not
+    read the `CONSIZE_*` settings shown here and has no login. For v0.3, use the
+    [local quickstart](../getting-started/local-quickstart.md).
+
 Consize lets you control the scope of infrastructure it can observe and modify.
 
 This is useful when you want to start with a small environment and gradually expand automation.

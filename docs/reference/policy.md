@@ -102,4 +102,4 @@ Send `SIGHUP` to the running `serve` or `worker` process. The new file is valida
 
 ## Limits
 
-There is no policy editor, remote policy service, expression language, role-based access or multi-person approval.
+There is no policy editor, remote policy service or expression language. Policy rules are not role-based, and there is no multi-person approval.

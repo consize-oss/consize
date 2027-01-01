@@ -2,7 +2,10 @@
 
 Consize can be configured to control what it observes, what it can change, and how it operates in your environment.
 
-This page is the reference list of configuration options. For task-based walkthroughs, see [Production Installation](../getting-started/installation.md) and [Environments](../guides/environments.md).
+This page covers v0.3 on the `main` branch, which is configured with a JSON file.
+See the [local quickstart](../getting-started/local-quickstart.md) to generate
+one. Settings for the released v0.2 line are listed separately under
+[v0.2 settings](#v02-settings); **v0.3 does not read them**.
 
 ## Plugin instances
 
@@ -30,35 +33,9 @@ The JSON `state_path` configuration is limited to the single-process local lab. 
 
 The `worker` object in local JSON configuration controls polling, claim leases, heartbeat intervals, phase timeouts and retry limits. See [Durable workers](../engineering/durable-workers.md) for defaults, validation and upgrade procedures. These settings do not change verification thresholds or permit automatic approval.
 
-## Collection
+## Verification settings
 
-| Variable | Default | Description |
-|---|---|---|
-| `CONSIZE_NAMESPACES` | empty (cluster-wide) | Comma-separated namespaces to scope collection to, e.g. `boutique,payments,checkout` |
-| `CONSIZE_MIN_DATA_DAYS` | `5` | Minimum distinct days of data required before a recommendation is generated. Confidence scores scale with data volume regardless of this setting. |
-
-## Verification
-
-| Variable | Default | Description |
-|---|---|---|
-| `CONSIZE_SUSTAINED_MINUTES` | `5` | How long a signal must stay past its regression threshold before it counts as a breach and triggers rollback |
-| `CONSIZE_SLI_ERROR_EXPR` | unset (off) | Optional PromQL expression for an app-level error-rate signal. Off by default until you provide app-level labels. |
-| `CONSIZE_SLI_P99_EXPR` | unset (off) | Optional PromQL expression for an app-level p99 latency signal |
-
-The `verification` object in local JSON configuration also accepts optional rule settings: `max_memory_p95_increase_bytes`, `max_cpu_p95_increase_cores`, `min_available_ratio`, `warning_policy` (`complete` or `review`) and `advisory_checks`. Omitted values use conservative defaults and unsafe or contradictory values are rejected. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are applied by the verification worker. See [Verification model](verification.md).
-
-Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttling), verification still runs, see [The Safety Net](../concepts/safety-net.md) for the default signal set and verdict logic.
-
-## Cloud database metrics
-
-| Variable | Default | Description |
-|---|---|---|
-| `CONSIZE_DBMETRICS` | `none` (Kubernetes-only) | Selects the DB metrics source: `none`, `cloudwatch` (AWS RDS), or `cloudmonitoring` (GCP Cloud SQL) |
-| `CONSIZE_AWS_REGION` | `us-east-1` | AWS region, used when `CONSIZE_DBMETRICS=cloudwatch` |
-| `CONSIZE_GCP_PROJECT` | inferred from service account key | GCP project, used when `CONSIZE_DBMETRICS=cloudmonitoring` |
-| `CONSIZE_DB_FILTER` | unset | Optional filter limiting which DB instances are collected |
-
-For the exact IAM permissions these require, see [Production Installation](../getting-started/installation.md#cloud-provider-credentials). For which providers and services are supported at all, see [Supported Platforms](supported-platforms.md).
+The `verification` object in local JSON configuration accepts optional rule settings: `max_memory_p95_increase_bytes`, `max_cpu_p95_increase_cores`, `min_available_ratio`, `warning_policy` (`complete` or `review`) and `advisory_checks`. Omitted values use conservative defaults and unsafe or contradictory values are rejected. `warm_up`, `query_step`, `consecutive_pass` and `consecutive_fail` are applied by the verification worker. See [Verification model](verification.md).
 
 ## Recommendation lifetime
 
@@ -83,39 +60,43 @@ resources out reports `truncated`. Each run reads metrics for every selected
 resource, so set the interval with the metrics provider's limits in mind. See
 [Evaluation runs](recommendation-lifecycle.md#evaluation-runs).
 
-## Recommendation retention
-
-| Variable | Default | Description |
-|---|---|---|
-| `CONSIZE_REC_RETENTION` | `168h` (7 days) | How long superseded recommendations are kept before pruning. Applied, verified, rolled-back, and pending recommendations are never pruned. |
-
 ## Authentication
 
-| Variable | Default | Description |
-|---|---|---|
-| `CONSIZE_AUTH_REQUIRED` | `false` | Whether login is enforced on the API/UI |
-| `CONSIZE_BOOTSTRAP_ADMIN` | unset | `"email:password"`, creates the first admin account, and only while the users table is empty |
+Authentication is off unless the configuration file enables it. While it is off,
+every request acts as an administrator and the server listens only on loopback.
 
-## Namespace and RBAC scoping
+```json
+{
+  "auth": {
+    "enabled": true,
+    "tokens": [
+      { "subject": "alice", "role": "operator", "token_env": "CONSIZE_ALICE_TOKEN" }
+    ]
+  }
+}
+```
 
-Collection scope, write scope, and automatic-application eligibility are configured through Helm values and Kubernetes labels rather than environment variables, see [Environments](../guides/environments.md) for the `collector.namespaces` / `rbac.writer.namespaces` values and the `consize.savings.dev/auto-apply` label.
+| Field | Meaning |
+| --- | --- |
+| `subject` | Name recorded as the actor. Must be unique |
+| `role` | `viewer`, `operator` or `admin`; see the [API reference](api.md) |
+| `token_env` | Environment variable holding the token, at least 24 characters |
 
-## Secrets
+Give every entry a different token. Duplicate values are not rejected, and the
+first match decides the identity and role.
 
-Metrics connection, Slack notifications, and GitHub integration are configured through Kubernetes secrets (`consize-store`, `consize-alerts`, `consize-github`), see [Production Installation](../getting-started/installation.md#2-configure-your-metrics-connection) for the exact commands.
+Startup fails if authentication is enabled and a variable is missing or short.
+Tokens are read once; restart to change or revoke one. `consize init -auth`
+writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. It leaves a different
+existing file untouched unless you add `-force`, so check that `auth.enabled` is
+really set.
 
-## Helm values
+There are no user accounts, passwords, sessions or OIDC, the bundled UI does not
+send a token, and one person can both request and approve a change. See
+[SECURITY.md](https://github.com/consize-oss/consize/blob/main/SECURITY.md).
 
-Production installations use Helm values to configure Consize. See [Production Installation](../getting-started/installation.md#6-install-consize-with-helm) for the install commands.
-
-## Next steps
-
-* [Production Installation](../getting-started/installation.md)
-* [Supported Platforms](supported-platforms.md)
-* [API Reference](api.md)
-* [The Safety Net](../concepts/safety-net.md)
-* [Environments](../guides/environments.md)
-* [Kubernetes Rightsizing](../guides/rightsizing.md)
+`allowed_origins` lists the browser origins the API accepts, replacing the
+default local UI ports.
 
 ## v0.3 Prometheus client
 
@@ -157,3 +138,71 @@ Prometheus `source_scrape_interval` and `source_timestamp_queries` bind actual
 upstream scrape facts into evidence quality context. See
 [Real-source evidence qualification](evidence-qualification.md) for the contract,
 setup and the distinction between scrape observations and query evaluation points.
+
+## Next steps
+
+* [Local quickstart](../getting-started/local-quickstart.md)
+* [Supported Platforms](supported-platforms.md)
+* [API Reference](api.md)
+* [The Safety Net](../concepts/safety-net.md)
+* [Kubernetes Rightsizing](../guides/rightsizing.md)
+
+## v0.2 settings
+
+!!! warning "v0.2 only"
+    Everything below configures the released v0.2 Helm installation. The v0.3
+    runtime ignores these variables. In particular, `CONSIZE_AUTH_REQUIRED` does
+    **not** protect a v0.3 server.
+
+### Collection
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONSIZE_NAMESPACES` | empty (cluster-wide) | Comma-separated namespaces to scope collection to, e.g. `boutique,payments,checkout` |
+| `CONSIZE_MIN_DATA_DAYS` | `5` | Minimum distinct days of data required before a recommendation is generated. Confidence scores scale with data volume regardless of this setting. |
+
+### Verification
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONSIZE_SUSTAINED_MINUTES` | `5` | How long a signal must stay past its regression threshold before it counts as a breach and triggers rollback |
+| `CONSIZE_SLI_ERROR_EXPR` | unset (off) | Optional PromQL expression for an app-level error-rate signal. Off by default until you provide app-level labels. |
+| `CONSIZE_SLI_P99_EXPR` | unset (off) | Optional PromQL expression for an app-level p99 latency signal |
+
+Without zero-instrumentation SLIs (restarts, OOM kills, evictions, CPU throttling), verification still runs, see [The Safety Net](../concepts/safety-net.md) for the default signal set and verdict logic.
+
+### Cloud database metrics
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONSIZE_DBMETRICS` | `none` (Kubernetes-only) | Selects the DB metrics source: `none`, `cloudwatch` (AWS RDS), or `cloudmonitoring` (GCP Cloud SQL) |
+| `CONSIZE_AWS_REGION` | `us-east-1` | AWS region, used when `CONSIZE_DBMETRICS=cloudwatch` |
+| `CONSIZE_GCP_PROJECT` | inferred from service account key | GCP project, used when `CONSIZE_DBMETRICS=cloudmonitoring` |
+| `CONSIZE_DB_FILTER` | unset | Optional filter limiting which DB instances are collected |
+
+For the exact IAM permissions these require, see [Production Installation](../getting-started/installation.md#cloud-provider-credentials). For which providers and services are supported at all, see [Supported Platforms](supported-platforms.md).
+
+### Recommendation retention
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONSIZE_REC_RETENTION` | `168h` (7 days) | How long superseded recommendations are kept before pruning. Applied, verified, rolled-back, and pending recommendations are never pruned. |
+
+### Authentication
+
+| Variable | Default | Description |
+|---|---|---|
+| `CONSIZE_AUTH_REQUIRED` | `false` | Whether login is enforced on the API/UI |
+| `CONSIZE_BOOTSTRAP_ADMIN` | unset | `"email:password"`, creates the first admin account, and only while the users table is empty |
+
+### Namespace and RBAC scoping
+
+Collection scope, write scope, and automatic-application eligibility are configured through Helm values and Kubernetes labels rather than environment variables, see [Environments](../guides/environments.md) for the `collector.namespaces` / `rbac.writer.namespaces` values and the `consize.savings.dev/auto-apply` label.
+
+### Secrets
+
+Metrics connection, Slack notifications, and GitHub integration are configured through Kubernetes secrets (`consize-store`, `consize-alerts`, `consize-github`), see [Production Installation](../getting-started/installation.md#2-configure-your-metrics-connection) for the exact commands.
+
+### Helm values
+
+Production installations use Helm values to configure Consize. See [Production Installation](../getting-started/installation.md#6-install-consize-with-helm) for the install commands.

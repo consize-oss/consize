@@ -65,6 +65,9 @@ The sandbox comes pre-seeded with historical data and a simulated workload (`che
 
 ## Current State
 
+> This section describes the released v0.2 line. v0.3 on `main` has no user
+> accounts and no published Helm chart; see [SECURITY.md](SECURITY.md).
+
 Consize is **production-ready**; it can be installed via Helm chart in the cluster, and only supports AWS and GCP for now. The core safety engine is fully implemented, tested, and battle-tested with real workloads including deliberate regression scenarios and live rollback verification.
 
 | Surface | Status |
