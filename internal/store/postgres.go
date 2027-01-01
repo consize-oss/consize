@@ -126,7 +126,12 @@ func InspectPostgres(ctx context.Context, databaseURL string) (StorageDiagnostic
 	return diagnostics, nil
 }
 
-func (p *Postgres) Close() error                     { p.pool.Close(); return nil }
+func (p *Postgres) Close() error { p.pool.Close(); return nil }
+
+// SetClock replaces the clock the identity records use. It is for tests that
+// must move through time, such as one-time codes that last 30 seconds. Call it
+// before the store is shared.
+func (p *Postgres) SetClock(now func() time.Time)    { p.now = now }
 func (p *Postgres) Durable() bool                    { return true }
 func (p *Postgres) Health(ctx context.Context) error { return p.pool.Ping(ctx) }
 

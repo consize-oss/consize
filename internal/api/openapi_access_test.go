@@ -344,7 +344,7 @@ var accessTable = []string{
 	"signIn public",
 	"signOut any-session",
 	"getCurrentSession session-or-bearer",
-	"reauthenticate signed-in",
+	"reauthenticate mfa-enrolment",
 	"getReauthenticationPasskeyOptions signed-in",
 	"listMfaFactors mfa-enrolment",
 	"startTotpEnrolment mfa-enrolment!",

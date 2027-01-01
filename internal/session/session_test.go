@@ -57,7 +57,9 @@ func TestStartDecidesWhetherMFAIsNeeded(t *testing.T) {
 		if resolved, err := m.Resolve(context.Background(), token); err != nil || resolved.State != c.want {
 			t.Errorf("%s by %s resolved: %s %v", c.user, c.method, resolved.State, err)
 		}
-		if recent := !current.RecentAuthUntil().IsZero(); recent != (c.want == Active) {
+		// Someone with no factor has just typed their password, so enrolling is not
+		// held up by a second prompt. Someone with a factor has proven nothing yet.
+		if recent := !current.RecentAuthUntil().IsZero(); recent != (c.want != MFARequired) {
 			t.Errorf("%s by %s: recent authentication %t", c.user, c.method, recent)
 		}
 	}
@@ -205,9 +207,21 @@ func TestConfirmingIdentityReplacesTheTokenButNotTheLimit(t *testing.T) {
 		t.Fatalf("old token: %v", err)
 	}
 	// It must not be a way around MFA.
+	st.AddFactor("admin", store.FactorTOTP, true)
 	partial, _ := start(t, m, "admin", store.AuthLocal)
-	if _, err := m.Reauthenticated(ctx, partial); err == nil {
-		t.Fatal("a session waiting for MFA was confirmed")
+	if _, err := m.Reauthenticated(ctx, partial); !errors.Is(err, ErrMFAIncomplete) {
+		t.Fatalf("a session waiting for MFA was confirmed: %v", err)
+	}
+	// Someone who has no factor yet may confirm their identity to set one up,
+	// and stays limited while they do.
+	setup, _ := start(t, m, "approver", store.AuthLocal)
+	st.Advance(5 * time.Minute)
+	renewed, err := m.Reauthenticated(ctx, setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := m.Resolve(ctx, renewed); err != nil || c.State != MFAEnrolmentRequired || !c.RecentAuthUntil().Equal(st.Now.Add(RecentAuth)) {
+		t.Fatalf("after confirming while setting up: %s %v", c.State, err)
 	}
 }
 
@@ -251,5 +265,175 @@ func TestStorageFailureIsNotASignOut(t *testing.T) {
 	st.Err = errors.New("database unavailable")
 	if _, err := m.Resolve(context.Background(), token); err == nil || errors.Is(err, ErrUnknown) || errors.Is(err, ErrEnded) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestAVerifiedSessionFallsBackWhenTheFactorIsGoneForSomeoneWhoNeedsOne(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	st.AddFactor("admin", store.FactorTOTP, true)
+	token, _ := start(t, m, "admin", store.AuthLocal)
+	next, err := m.CompleteMFA(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := m.Resolve(ctx, next); c.State != Active {
+		t.Fatalf("before: %s", c.State)
+	}
+	st.Factors["admin"] = nil
+	if c, err := m.Resolve(ctx, next); err != nil || c.State != MFAEnrolmentRequired {
+		t.Fatalf("after the factor went: %s %v", c.State, err)
+	}
+	// Someone who does not need one keeps their session.
+	st.AddFactor("viewer", store.FactorTOTP, true)
+	vt, _ := start(t, m, "viewer", store.AuthLocal)
+	vn, _ := m.CompleteMFA(ctx, vt)
+	st.Factors["viewer"] = nil
+	if c, _ := m.Resolve(ctx, vn); c.State != Active {
+		t.Fatalf("a person who does not need MFA: %s", c.State)
+	}
+	// ...until they are given a role that does.
+	st.SetUser("viewer", func(u *store.User) { u.CanApprove = true })
+	if c, _ := m.Resolve(ctx, vn); c.State != MFAEnrolmentRequired {
+		t.Fatalf("after gaining approval: %s", c.State)
+	}
+}
+
+func TestASessionWithoutMFAMustPassOnceAFactorExists(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	token, current := start(t, m, "viewer", store.AuthLocal)
+	if current.State != Active {
+		t.Fatal(current.State)
+	}
+	st.AddFactor("viewer", store.FactorTOTP, true)
+	if c, _ := m.Resolve(ctx, token); c.State != MFARequired {
+		t.Fatalf("a session begun before the factor existed: %s", c.State)
+	}
+	// An unconfirmed factor changes nothing.
+	m2, st2 := fixture(t)
+	t2, _ := start(t, m2, "viewer", store.AuthLocal)
+	st2.AddFactor("viewer", store.FactorTOTP, false)
+	if c, _ := m2.Resolve(ctx, t2); c.State != Active {
+		t.Fatalf("with an unconfirmed factor: %s", c.State)
+	}
+}
+
+func TestRecoverySessionIsLimitedUntilTheFactorIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	st.AddFactor("admin", store.FactorTOTP, true)
+	token, _ := start(t, m, "admin", store.AuthLocal)
+	recovered, err := m.RecoveryUsed(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.Resolve(ctx, recovered)
+	if err != nil || c.State != MFAEnrolmentRequired || !c.Recovered {
+		t.Fatalf("after recovery: %s recovered=%t %v", c.State, c.Recovered, err)
+	}
+	if c.RecentAuthUntil().IsZero() {
+		t.Fatal("a recovery sign-in includes the password, so it is recent")
+	}
+	// It is short, like a partial session, even when used.
+	st.Advance(PartialLifetime - time.Second)
+	if _, err := m.Resolve(ctx, recovered); err != nil {
+		t.Fatal(err)
+	}
+	st.Advance(2 * time.Second)
+	if _, err := m.Resolve(ctx, recovered); !errors.Is(err, ErrEnded) {
+		t.Fatalf("a recovery session outlived its limit: %v", err)
+	}
+}
+
+func TestRecoverySessionBecomesFullOnlyWhenTheReplacementIsConfirmed(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	st.AddFactor("admin", store.FactorTOTP, true)
+	token, _ := start(t, m, "admin", store.AuthLocal)
+	recovered, _ := m.RecoveryUsed(ctx, token)
+	full, err := m.EnrolmentConfirmed(ctx, recovered)
+	if err != nil || full == recovered {
+		t.Fatalf("new token: %v", err)
+	}
+	if _, err := m.Resolve(ctx, recovered); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("the restricted token still works: %v", err)
+	}
+	c, err := m.Resolve(ctx, full)
+	if err != nil || c.State != Active || c.Recovered {
+		t.Fatalf("after replacing: %s recovered=%t %v", c.State, c.Recovered, err)
+	}
+	if want := st.Now.Add(AbsoluteLifetime); !c.Session.AbsoluteExpiresAt.Equal(want) {
+		t.Fatalf("absolute expiry %s, want %s", c.Session.AbsoluteExpiresAt, want)
+	}
+}
+
+func TestARecoverySessionOfSomeoneWhoNeedsNothingEndsUpActiveWithoutFactors(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	st.AddFactor("viewer", store.FactorTOTP, true)
+	token, _ := start(t, m, "viewer", store.AuthLocal)
+	recovered, _ := m.RecoveryUsed(ctx, token)
+	if c, _ := m.Resolve(ctx, recovered); c.State != MFAEnrolmentRequired {
+		t.Fatalf("with the lost factor still registered: %s", c.State)
+	}
+	// Removing the lost factor leaves nothing to replace.
+	st.Factors["viewer"] = nil
+	if c, _ := m.Resolve(ctx, recovered); c.State != Active {
+		t.Fatalf("with no factor and none needed: %s", c.State)
+	}
+}
+
+func TestEnrolmentByAnActiveSessionKeepsItsExpiry(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	token, _ := start(t, m, "viewer", store.AuthLocal)
+	st.Advance(30 * time.Minute)
+	before, _ := m.Resolve(ctx, token)
+	next, err := m.EnrolmentConfirmed(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := m.Resolve(ctx, next)
+	if !after.Session.AbsoluteExpiresAt.Equal(before.Session.AbsoluteExpiresAt) {
+		t.Fatal("enrolling extended the absolute expiry")
+	}
+}
+
+func TestAPendingSessionCannotBeTurnedIntoARecoveredOneTwice(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	st.AddFactor("admin", store.FactorTOTP, true)
+	token, _ := start(t, m, "admin", store.AuthLocal)
+	if _, err := m.RecoveryUsed(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RecoveryUsed(ctx, token); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("the same token recovered twice: %v", err)
+	}
+}
+
+func TestSingleSignOnSessionIsNeverHeldForALocalFactor(t *testing.T) {
+	ctx := context.Background()
+	m, st := fixture(t)
+	token, current := start(t, m, "admin", store.AuthOIDC)
+	if current.State != Active {
+		t.Fatal(current.State)
+	}
+	// Setting up a local factor moves the session to verified. It stays active,
+	// and stays active if that factor is later removed.
+	next, err := m.EnrolmentConfirmed(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, factors := range []bool{true, false} {
+		if factors {
+			st.AddFactor("admin", store.FactorTOTP, true)
+		} else {
+			st.Factors["admin"] = nil
+		}
+		if c, err := m.Resolve(ctx, next); err != nil || c.State != Active {
+			t.Fatalf("with factors=%t: %s %v", factors, c.State, err)
+		}
 	}
 }

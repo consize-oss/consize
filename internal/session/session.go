@@ -43,6 +43,8 @@ var (
 	ErrUnknown = errors.New("session is not recognized")
 	// ErrEnded means the session expired or was revoked.
 	ErrEnded = errors.New("session has ended")
+	// ErrMFAIncomplete means the session has not passed its second factor.
+	ErrMFAIncomplete = errors.New("session has not completed multi-factor authentication")
 )
 
 // Store is the part of the identity store that sessions use.
@@ -75,6 +77,10 @@ type Current struct {
 	Session store.Session
 	User    store.User
 	State   State
+	// Recovered is set when the person signed in with a recovery code and has
+	// not yet set up a replacement factor. Such a session reaches only the
+	// routes that manage factors.
+	Recovered bool
 }
 
 // Identity is who the session acts as. It carries the role as stored now, so a
@@ -99,6 +105,10 @@ func (m *Manager) Recent(c Current) bool { return m.now().Before(c.RecentAuthUnt
 // needsMFA reports whether a person must use MFA to sign in with a password.
 // SSO relies on the provider's MFA.
 func needsMFA(user store.User) bool { return user.Role == store.RoleAdmin || user.CanApprove }
+
+// NeedsMFA reports whether a person must use a second factor to sign in with a
+// password: an Instance administrator, or anyone who can approve changes.
+func NeedsMFA(user store.User) bool { return needsMFA(user) }
 
 // Start begins a session after a correct password or SSO sign-in, and returns
 // its token. Nothing about an earlier session is reused. A password session
@@ -129,6 +139,10 @@ func (m *Manager) start(ctx context.Context, userID, method string, passwordChan
 	if method == store.AuthLocal && (enrolled || needsMFA(user)) {
 		input.MFAState, input.StrongAuth = store.MFAPending, false
 		input.IdleExpiresAt, input.AbsoluteExpiresAt = now.Add(PartialLifetime), now.Add(PartialLifetime)
+		// A person with no factor yet has only just typed their password, which
+		// is what lets them start enrolment without a second prompt. A person
+		// with a factor has not finished signing in, so nothing is recent.
+		input.StrongAuth = !enrolled
 	}
 	token, hash, err := store.NewOneTimeSecret()
 	if err != nil {
@@ -157,13 +171,16 @@ func (m *Manager) Resolve(ctx context.Context, token string) (Current, error) {
 	if user.Status != store.UserActive {
 		return Current{}, ErrEnded
 	}
+	// Every request looks at the person's factors, so a session that was fully
+	// signed in cannot outlive the removal of the factor that made it so, for a
+	// person who must have one.
 	enrolled := false
-	if session.MFAState != store.MFAVerified {
+	if session.AuthMethod == store.AuthLocal {
 		if enrolled, err = m.enrolled(ctx, user.ID); err != nil {
 			return Current{}, err
 		}
 	}
-	current := Current{Session: session, User: user, State: state(session, user, enrolled)}
+	current := Current{Session: session, User: user, State: state(session, user, enrolled), Recovered: session.MFAState == store.MFARecovered}
 	// Activity extends only a full session; a partial one has a fixed limit.
 	if now := m.now(); current.State == Active && now.Sub(session.LastSeenAt) >= touchInterval {
 		if current.Session, err = m.store.TouchSession(ctx, session.ID, now.Add(IdleLifetime)); err != nil {
@@ -182,10 +199,50 @@ func (m *Manager) CompleteMFA(ctx context.Context, token string) (string, error)
 	}, store.MFAVerified)
 }
 
+// EnrolmentConfirmed makes a session that has just activated a factor a fully
+// verified one, under a new token. A session that was limited for lack of a
+// factor gets the full lifetimes; one that was already active keeps its own.
+func (m *Manager) EnrolmentConfirmed(ctx context.Context, token string) (string, error) {
+	now := m.now()
+	return m.rotate(ctx, token, func(s store.Session) (time.Time, time.Time) {
+		if s.MFAState == store.MFAPending || s.MFAState == store.MFARecovered {
+			return now.Add(IdleLifetime), now.Add(AbsoluteLifetime)
+		}
+		return m.sameExpiry(s)
+	}, store.MFAVerified)
+}
+
+// RecoveryUsed turns a partial session into a restricted one after a recovery
+// code. The session reaches only what is needed to set up a replacement factor,
+// and for no longer than a partial session does.
+func (m *Manager) RecoveryUsed(ctx context.Context, token string) (string, error) {
+	now := m.now()
+	return m.rotate(ctx, token, func(store.Session) (time.Time, time.Time) {
+		return now.Add(PartialLifetime), now.Add(PartialLifetime)
+	}, store.MFARecovered)
+}
+
 // Reauthenticated records that the person confirmed their identity again, and
 // replaces the token. It never extends the absolute expiry.
+//
+// A session that still owes its second factor cannot be confirmed: that would
+// open the recent-authentication window without the factor.
 func (m *Manager) Reauthenticated(ctx context.Context, token string) (string, error) {
-	return m.rotate(ctx, token, m.sameExpiry, "")
+	current, err := m.Resolve(ctx, token)
+	if err != nil {
+		return "", err
+	}
+	if current.State == MFARequired {
+		return "", ErrMFAIncomplete
+	}
+	next, _, rotation, err := m.rotation(ctx, token, m.sameExpiry, current.Session.MFAState)
+	if err != nil {
+		return "", err
+	}
+	if _, err = m.store.RotateSession(ctx, rotation); err != nil {
+		return "", lookupError(err)
+	}
+	return next, nil
 }
 
 // ChangePassword stores a new password hash, ends the person's other sessions
@@ -234,7 +291,7 @@ func (m *Manager) rotation(ctx context.Context, token string, expiry func(store.
 	if mfaState == "" {
 		mfaState = session.MFAState
 		if mfaState == store.MFAPending {
-			return fail(errors.New("a session waiting for MFA cannot be confirmed without it"))
+			return fail(ErrMFAIncomplete)
 		}
 	}
 	next, hash, err := store.NewOneTimeSecret()
@@ -267,14 +324,45 @@ func (m *Manager) enrolled(ctx context.Context, userID string) (bool, error) {
 // state is decided on every request. A person who gains a role that needs MFA
 // is held back even if their session began without it.
 func state(session store.Session, user store.User, enrolled bool) State {
-	switch {
-	case session.MFAState == store.MFAVerified,
-		session.MFAState == store.MFANotRequired && (session.AuthMethod == store.AuthOIDC || !needsMFA(user)):
+	// A provider's sign-in carries the provider's MFA. The person's local
+	// factors are not looked up for it, so they must not decide anything here.
+	if session.AuthMethod == store.AuthOIDC {
 		return Active
+	}
+	required := needsMFA(user)
+	switch session.MFAState {
+	case store.MFAVerified:
+		if required && !enrolled {
+			return MFAEnrolmentRequired
+		}
+		return Active
+	case store.MFARecovered:
+		// Limited until the lost factor is replaced. A person who has no factor
+		// and does not need one has nothing to replace.
+		if required || enrolled {
+			return MFAEnrolmentRequired
+		}
+		return Active
+	case store.MFANotRequired:
+		switch {
+		case enrolled:
+			// A factor was added after this session began, so it must pass it.
+			return MFARequired
+		case required:
+			return MFAEnrolmentRequired
+		}
+		return Active
+	}
+	// Pending: the password is checked and the second factor is not.
+	switch {
 	case enrolled:
 		return MFARequired
+	case required:
+		return MFAEnrolmentRequired
 	}
-	return MFAEnrolmentRequired
+	// The role that needed MFA was taken away before it was done, and there is no
+	// factor to ask for.
+	return Active
 }
 
 func lookupError(err error) error {

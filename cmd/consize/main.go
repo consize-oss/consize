@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -331,10 +332,20 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 	}
 	var st store.RuntimeStore = store.NewMemory()
 	if cfg.DatabaseURL != "" {
-		st, err = store.OpenPostgres(ctx, cfg.DatabaseURL)
-		if err != nil {
-			return nil, nil, nil, bootstrap.Config{}, err
+		pg, openErr := store.OpenPostgres(ctx, cfg.DatabaseURL)
+		if openErr != nil {
+			return nil, nil, nil, bootstrap.Config{}, openErr
 		}
+		ring, keyErr := identityKeyring(os.Getenv)
+		if keyErr != nil {
+			_ = pg.Close()
+			return nil, nil, nil, bootstrap.Config{}, keyErr
+		}
+		if ring == nil && cfg.Auth.Enabled {
+			slog.Warn("no identity secret key is set, so nobody can set up TOTP and an administrator cannot finish signing in with a password", "set", identityKeyEnv)
+		}
+		pg.SetIdentityKeyring(ring)
+		st = pg
 	} else if cfg.StatePath != "" {
 		st, err = store.OpenDurable(cfg.StatePath)
 		if err != nil {

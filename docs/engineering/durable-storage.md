@@ -69,7 +69,7 @@ The memory and JSON-file backends do not hold identity records. `store.RequireId
 
 TOTP secrets are sealed with AES-256-GCM. The key lives outside the database and is bound to a key ID that is stored beside each sealed secret. The store reports a missing key, a key ID that is not in the keyring, and a key that cannot decrypt as three different errors, so the fix is clear. A sealed secret is also bound to its factor and user, so copying it onto another row makes it unreadable.
 
-Until the first-administrator work (CON-103) adds the configuration setting that supplies the key, the store takes a `Keyring` from code through `SetIdentityKeyring`.
+The server reads the key from `CONSIZE_IDENTITY_SECRET_KEY` (32 random bytes in base64), names it with `CONSIZE_IDENTITY_SECRET_KEY_ID` (default `primary`), and reads older keys from `CONSIZE_IDENTITY_PREVIOUS_SECRET_KEYS` as `id=base64` pairs separated by commas. See [Multi-factor authentication](multi-factor-authentication.md).
 
 To rotate the key:
 

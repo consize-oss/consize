@@ -23,7 +23,8 @@ Some existing reference pages and `SECURITY.md` describe password accounts, setu
 | Human accounts, identity store and migrations | Proposed | CON-79 |
 | One-time setup token and first-administrator API | Proposed | CON-103 |
 | Password sign-in, sessions, secure cookies and CSRF protection | Proposed | CON-93, CON-85 |
-| TOTP, recovery codes and passkeys | Proposed | CON-104, CON-114 |
+| TOTP and recovery codes | Implemented | CON-104 |
+| Passkeys | Proposed | CON-114 |
 | OIDC sign-in, account linking and group mapping | Proposed | CON-89, CON-96, CON-106 |
 | Invitations and the user directory | Proposed | CON-116, CON-95 |
 | Named, deny-by-default permissions on every request | Proposed | CON-86 |
