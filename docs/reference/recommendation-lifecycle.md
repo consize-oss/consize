@@ -22,6 +22,79 @@ transaction. The actor is the signed-in caller, the job's requester, or
 A check that produces no proposal because it is unsafe or lacks evidence writes
 `recommendation.blocked`. A result of "no change needed" writes nothing.
 
+## Review
+
+Approved execution needs an accepted recommendation. The API answers `409` with
+`review_required` until then. A dry-run plan and preflight do not need it.
+
+Accepting records one operator's review. It is not a second-person approval, it
+changes nothing in the cluster, and the status stays `pending` or `planned`.
+`approved` means a job exists. Policy, preflight and evidence checks run again at
+execution.
+
+| Route | Role | Use |
+| --- | --- | --- |
+| `GET /api/recommendations/{id}` | viewer | Evidence, policy, `revision` and the operations offered now. |
+| `POST /api/recommendations/{id}/accept` | operator | Body: `expected_revision`, optional `note`. |
+| `POST /api/recommendations/{id}/reject` | operator | Body: `expected_revision`, `reason`, optional `note`. |
+| `POST /api/recommendations/{id}/regenerate` | operator | Starts an evaluation run for the resource. |
+
+Read the recommendation first and send its `revision` back:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" "$CONSIZE_URL/api/recommendations/1"
+curl -s -H "Authorization: Bearer $TOKEN" "$CONSIZE_URL/api/recommendations/1/accept" \
+  -d '{"expected_revision":"<revision from the read>"}'
+```
+
+A rejection reason is one of `not_needed`, `too_risky`, `incorrect_data`,
+`handled_elsewhere` or `other`. The note holds up to 1000 characters and must not
+contain secrets. The actor is the signed-in caller. When sign-in is not required,
+every review is recorded under the local operator identity.
+
+Accept reads current metrics before it stores anything, so the metrics provider
+must be reachable. It refuses when the resource changed, the proposal expired,
+confidence is low, policy blocks the change, or current usage needs more than
+10% above the proposed request. Repeating the same decision returns it without a
+new audit event. Two different decisions cannot both succeed.
+
+`consize execute` records the review under its `--actor` before it submits the
+job, because running the command is the decision.
+
+A new proposal starts unreviewed. If it supersedes or replaces an accepted one,
+accept it again.
+
+## Evaluation runs
+
+A run checks resources for recommendations in the background. It changes no
+infrastructure.
+
+```bash
+# every eligible resource
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "$CONSIZE_URL/api/evaluation-runs"
+# named resources
+curl -s -H "Authorization: Bearer $TOKEN" "$CONSIZE_URL/api/evaluation-runs" \
+  -d '{"resource_ids":["<resource id>"]}'
+curl -s -H "Authorization: Bearer $TOKEN" "$CONSIZE_URL/api/evaluation-runs/<run id>"
+```
+
+Starting a run needs the operator role and returns `202`. While a run with the
+same scope is active, another request returns `409` with its `run_id`.
+
+| Outcome | Meaning |
+| --- | --- |
+| `recommended` | A new proposal was stored. |
+| `unchanged` | The live proposal already says the same thing. |
+| `no_change` | Nothing to change. |
+| `blocked` | A change was withheld, or the resource is not supported. See `codes`. |
+| `insufficient_evidence` | The metrics did not qualify. |
+| `failed` | The check could not complete. See `codes`. |
+
+A run is `succeeded` when no resource failed, `partial` when some did and
+`failed` when all did. Runs are stored, and one interrupted by a restart resumes
+where it stopped, up to five attempts. To run them on a schedule, see
+[Configuration](configuration.md#scheduled-evaluation).
+
 ## Expiry
 
 A proposal expires 24 hours after it is created. Set
@@ -49,6 +122,10 @@ resource before changing anything.
 One resource, algorithm and target has at most one active proposal. Repeating a
 check with the same inputs returns the existing record. New inputs supersede it.
 Proposals that do not name a target are never merged.
+
+Generation and evaluation runs also keep a live proposal when newer evidence
+leads to the same current values, proposed change, confidence and risk, so its
+review stands until it expires. It shows the evidence it was created from.
 
 ## Actionability
 
@@ -158,4 +235,14 @@ The list reads all stored recommendations on each request.
 | `action_plugin_unavailable` | Check `GET /api/plugins`. |
 | `policy_blocked` | Read `policy.reasons`. |
 | `manual_intervention_required` | Reconcile, then recover. See [Durable Workers](../engineering/durable-workers.md). |
+| `review_required` | Accept the recommendation, then execute. |
+| `revision_conflict` | Read the recommendation again and resend with its `revision`. |
+| `evidence_changed` or `proposal_no_longer_supported` | Regenerate and review the new proposal. |
+| `metrics_unavailable` on accept | Check the metrics plugin, then retry. |
+| A run stays `pending` | Runs execute in the API worker. Check that the server is running with it. |
 | A proposal never expires | Expiry runs in the API worker. Check that the server is running with it. |
+
+## Limits
+
+- Review is one operator's decision. Independent approval is not provided.
+- Evaluation does not verify applied changes or confirm billing savings.

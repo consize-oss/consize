@@ -12,10 +12,12 @@ import (
 
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
+	"github.com/consize-oss/consize/pkg/resource"
 )
 
 func getList(t *testing.T, s *Server, query string) (int, recommendationPage) {
@@ -149,7 +151,7 @@ func TestBlockedEvaluationsAreAudited(t *testing.T) {
 		{Status: "no_change", ResourceKind: "memory", Container: "side"},
 	}
 	for i := range 2 {
-		if err := s.auditBlocked(audit.WithCorrelation(ctx, "req-"+strconv.Itoa(i)), "test", evaluations); err != nil {
+		if _, err := s.evaluator.Save(ctx, resource.Resource{ID: "test"}, evaluation.Result{Evaluations: evaluations}, "req-"+strconv.Itoa(i)); err != nil {
 			t.Fatal(err)
 		}
 	}

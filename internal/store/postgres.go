@@ -133,12 +133,12 @@ func (p *Postgres) StorageDiagnostics(ctx context.Context) StorageDiagnostics {
 	if !out.Healthy {
 		out.Error = "database health check failed"
 	}
-	var resources, recommendations, actions, actionEvents, auditEvents, jobs, collections, discoveryRuns int
+	var resources, recommendations, actions, actionEvents, auditEvents, jobs, collections, discoveryRuns, evaluationRuns int
 	if err := p.pool.QueryRow(ctx, `SELECT
         (SELECT count(*) FROM resources), (SELECT count(*) FROM recommendations),
 		(SELECT count(*) FROM actions), (SELECT count(*) FROM action_events),
-		(SELECT count(*) FROM audit_events), (SELECT count(*) FROM jobs), (SELECT count(*) FROM evidence_collections), (SELECT count(*) FROM discovery_runs)`).Scan(&resources, &recommendations, &actions, &actionEvents, &auditEvents, &jobs, &collections, &discoveryRuns); err == nil {
-		out.EntityCounts = map[string]int{"discovery_runs": discoveryRuns, "collections": collections, "resources": resources, "recommendations": recommendations, "actions": actions, "action_events": actionEvents, "audit_events": auditEvents, "jobs": jobs}
+		(SELECT count(*) FROM audit_events), (SELECT count(*) FROM jobs), (SELECT count(*) FROM evidence_collections), (SELECT count(*) FROM discovery_runs), (SELECT count(*) FROM evaluation_runs)`).Scan(&resources, &recommendations, &actions, &actionEvents, &auditEvents, &jobs, &collections, &discoveryRuns, &evaluationRuns); err == nil {
+		out.EntityCounts = map[string]int{"discovery_runs": discoveryRuns, "evaluation_runs": evaluationRuns, "collections": collections, "resources": resources, "recommendations": recommendations, "actions": actions, "action_events": actionEvents, "audit_events": auditEvents, "jobs": jobs}
 	}
 	return out
 }

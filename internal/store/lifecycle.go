@@ -26,6 +26,8 @@ const (
 
 func withRecommendationDefaults(rec Recommendation, now time.Time) Recommendation {
 	rec.SchemaVersion, rec.Status, rec.CreatedAt, rec.UpdatedAt = ContractVersion, RecommendationPending, now, now
+	// A producer cannot create a proposal that is already reviewed.
+	rec.Review = nil
 	if rec.AlgorithmVersion == "" {
 		rec.AlgorithmVersion = "1"
 	}

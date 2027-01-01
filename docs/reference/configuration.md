@@ -66,6 +66,23 @@ Set `recommender.recommendation_ttl` in the configuration file to a duration fro
 `1m` to `720h`. The default is `24h`. An invalid value stops startup. See
 [Recommendation lifecycle](recommendation-lifecycle.md#expiry).
 
+## Scheduled evaluation
+
+Scheduled runs are off by default. They also need `recommender.enabled`.
+
+```yaml
+recommender:
+  evaluation:
+    enabled: true
+    interval: 1h
+    max_resources: 100
+```
+
+`interval` is `1m` to `24h`. `max_resources` is `1` to `500`; a run that leaves
+resources out reports `truncated`. Each run reads metrics for every selected
+resource, so set the interval with the metrics provider's limits in mind. See
+[Evaluation runs](recommendation-lifecycle.md#evaluation-runs).
+
 ## Recommendation retention
 
 | Variable | Default | Description |
