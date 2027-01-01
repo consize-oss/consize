@@ -13,7 +13,7 @@ import (
 // What the authentication and access tickets promise to record.
 var promisedEvents = map[string][]string{
 	"Setup":         {"setup.token_issued", "setup.token_rejected", "setup.token_consumed", "setup.first_administrator_created"},
-	"Sign-in":       {"sign_in.succeeded", "sign_in.failed", "sign_in.mfa_failed", "sign_in.rate_limited", "session.signed_out"},
+	"Sign-in":       {"sign_in.succeeded", "sign_in.failed", "sign_in.mfa_failed", "sign_in.rate_limited", "sign_in.limit_cleared", "session.signed_out"},
 	"Sessions":      {"session.revoked"},
 	"MFA":           {"mfa.factor_added", "mfa.recovery_code_used", "mfa.factor_removed", "mfa.recovery_codes_generated", "mfa.recovery_codes_replaced"},
 	"Password":      {"password.changed", "password.reset_requested", "password.reset_completed"},

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/store"
 )
 
@@ -221,7 +222,8 @@ func TestPostgresLimitsHoldAcrossServers(t *testing.T) {
 	for _, event := range securityEvents(t, first) {
 		if event.Type == "sign_in.rate_limited" {
 			reported++
-			if event.Details["limit"] != "sign_in.place" {
+			if event.Details["operation"] != "sign_in.place" || event.Details["source_address"] == nil || event.Actor.ID != "anonymous" ||
+				len(audit.Restrict([]audit.Event{event}, false)) != 0 {
 				t.Errorf("%+v", event)
 			}
 		}

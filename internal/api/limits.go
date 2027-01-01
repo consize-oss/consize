@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/limit"
 )
 
@@ -23,7 +24,7 @@ type attempt struct {
 // the counters cannot be read it refuses, for every operation: they are in the
 // same database as the accounts, so nobody could sign in anyway.
 func (s *Server) beginAttempt(w http.ResponseWriter, r *http.Request, rules []limit.Rule) (*attempt, bool) {
-	decision, err := s.identities.ReserveAttempt(r.Context(), rules)
+	decision, err := s.identities.ReserveAttempt(audit.WithOrigin(r.Context(), s.requestOrigin(r)), rules)
 	if err != nil {
 		slog.Error("attempt limits unavailable", "error", err)
 		refuseUnavailable.write(w)

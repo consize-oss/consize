@@ -149,6 +149,18 @@ func TestPostgresLimitReportsEachPeriodOnce(t *testing.T) {
 	if n := limitEvents(t, st, "sign_in.rate_limited"); n != 2 {
 		t.Fatalf("%d events after a second period", n)
 	}
+	// Requests refused at the same moment may all have seen it unreported.
+	ctx := context.Background()
+	hash, err := st.limitHash(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.reportLimit(ctx, rules[0], hash); err != nil {
+		t.Fatal(err)
+	}
+	if n := limitEvents(t, st, "sign_in.rate_limited"); n != 2 {
+		t.Fatalf("%d events after a late report", n)
+	}
 }
 
 func TestPostgresLimitsKeepNoNamesAndExpire(t *testing.T) {

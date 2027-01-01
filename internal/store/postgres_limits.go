@@ -12,7 +12,6 @@ import (
 
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/limit"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -163,20 +162,11 @@ func (p *Postgres) reportLimit(ctx context.Context, rule limit.Rule, hash func(k
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		actor, ok := audit.ActorFromContext(ctx)
-		if !ok {
-			actor = audit.Actor{Type: "anonymous", ID: "anonymous"}
+		if _, ok := audit.ActorFromContext(ctx); !ok {
+			ctx = audit.WithActor(ctx, audit.Actor{Type: "anonymous", ID: "anonymous"})
 		}
-		return insertAuditEvent(ctx, tx, limitEvent(ctx, "sign_in.rate_limited", "rate_limited", "Too many attempts; further ones are refused for a while",
-			audit.ResultDenied, audit.SeverityWarning, actor, map[string]any{"limit": rule.Scope}, p.identityNow()))
+		return p.recordIdentity(ctx, tx, audit.EventSignInRateLimited, "", map[string]any{"operation": rule.Scope})
 	})
-}
-
-func limitEvent(ctx context.Context, kind, reason, summary string, result audit.Result, severity audit.Severity, actor audit.Actor, details map[string]any, now time.Time) audit.Event {
-	event := setupEvent(ctx, kind, reason, summary, actor, now)
-	event.IdempotencyKey = uuid.NewString()
-	event.Result, event.Severity, event.Details = result, severity, details
-	return event
 }
 
 // ClearAttempts lets a real person try again. It keeps what is known about the
@@ -186,12 +176,12 @@ func (p *Postgres) ClearAttempts(ctx context.Context, target string) (int, error
 	if address, err := netip.ParseAddr(strings.TrimSpace(target)); err == nil {
 		owners, kind = []string{limit.Source(address)}, "address"
 	}
-	details := map[string]any{"kind": kind}
+	details := map[string]any{"mode": kind}
 	if kind == "person" {
 		user, err := p.FindUser(ctx, target)
 		if err == nil {
 			owners = []string{user.UsernameNormalized, user.EmailNormalized, user.ID}
-			details["target"] = user.ID
+			details["target_user_id"] = user.ID
 		} else if !errors.Is(err, ErrIdentityNotFound) {
 			return 0, err
 		}
@@ -213,12 +203,7 @@ func (p *Postgres) ClearAttempts(ctx context.Context, target string) (int, error
 		if cleared = int(tag.RowsAffected()); cleared == 0 {
 			return nil
 		}
-		actor, ok := audit.ActorFromContext(ctx)
-		if !ok {
-			actor = audit.Actor{Type: "service", ID: "consize"}
-		}
-		return insertAuditEvent(ctx, tx, limitEvent(ctx, "sign_in.limit_cleared", "limit_cleared", "Attempt limits cleared",
-			audit.ResultSucceeded, audit.SeverityInfo, actor, details, p.identityNow()))
+		return p.recordIdentity(ctx, tx, audit.EventSignInLimitCleared, "", details)
 	})
 	return cleared, err
 }
