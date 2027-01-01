@@ -20,6 +20,7 @@ var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
 	"GET /api/auth/sso/callback public",
+	"POST /api/auth/sso/start public",
 	"GET /api/settings/sso access.manage",
 	"PUT /api/settings/sso access.manage recent",
 	"POST /api/settings/sso/test access.manage recent",

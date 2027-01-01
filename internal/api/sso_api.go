@@ -551,8 +551,8 @@ func (s *Server) handleSSOTestSignIn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"authorization_url": target})
 }
 
-// handleSSOCallback finishes a test sign-in. It changes no session and creates
-// no one. The user sign-in flow is not part of it yet.
+// handleSSOCallback finishes a user's sign-in, or otherwise an administrator's
+// test sign-in, which changes no session and creates no one.
 func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// The code must not reach the next page through the Referer header.
@@ -572,6 +572,9 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		http.Redirect(w, r, ssoResultPath+"?"+values.Encode(), http.StatusSeeOther)
+	}
+	if s.completeSSOSignIn(w, r, state) {
+		return
 	}
 	c, refused := s.identify(r)
 	if s.sso.store == nil || refused != nil || c.session == nil || c.session.State != session.Active || !c.identity.Can(auth.PermissionManageAccess) {

@@ -51,7 +51,8 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
-| GET | `/api/auth/sso/callback` | public | Finish an administrator's test sign-in |
+| POST | `/api/auth/sso/start` | public | Start single sign-on |
+| GET | `/api/auth/sso/callback` | public | Finish a sign-in or an administrator's test sign-in |
 | GET | `/api/settings/sso` | `access.manage` | OIDC provider settings, without the secret; signed-in people only, not tokens |
 | PUT | `/api/settings/sso` | `access.manage` | Save, enable or disable the provider; signed-in people only, not tokens |
 | POST | `/api/settings/sso/test` | `access.manage` | Check DNS, TLS, discovery, issuer, features and keys; signed-in people only, not tokens |

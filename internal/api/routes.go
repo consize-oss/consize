@@ -72,6 +72,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
 		// The provider redirects the browser here; the handler identifies it.
+		{pattern: "/api/auth/sso/start", public: true, handler: write(s.handleSSOStart)},
 		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
 		{pattern: "/api/settings/sso", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSSOSettings,
 			signedIn: true, recent: []string{http.MethodPut}},
