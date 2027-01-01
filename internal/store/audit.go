@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,6 +166,9 @@ func matchesAudit(e audit.Event, q audit.Query) bool {
 		return false
 	}
 	if !q.To.IsZero() && !e.RecordedAt.Before(q.To) {
+		return false
+	}
+	if q.HideRestricted && slices.Contains(audit.RestrictedTypes(), e.Type) {
 		return false
 	}
 	return !q.SummaryOnly || e.Visibility == audit.VisibilitySummary

@@ -180,7 +180,16 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 				return
 			}
 		}
-		ctx := auth.WithIdentity(r.Context(), identity)
+		ctx := audit.WithOrigin(auth.WithIdentity(r.Context(), identity), s.requestOrigin(r))
+		actor := requestActor(ctx)
+		if c.session != nil {
+			// The ID is the identity. The label is only for reading the history.
+			actor.Display = c.session.User.DisplayName
+			if actor.Display == "" {
+				actor.Display = c.session.User.Username
+			}
+		}
+		ctx = audit.WithActor(ctx, actor)
 		if !slices.Contains(methods, r.Method) {
 			w.Header().Set("Allow", allow)
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -217,14 +226,12 @@ func (s *Server) recordDenial(r *http.Request, pattern string, permission auth.P
 		slog.Error("permission denial not audited", "error", "no audit store")
 		return
 	}
-	_, err := s.audit.Append(ctx, audit.Input{
-		Type: "access.denied", Family: audit.FamilyAuthorization, Kind: audit.KindDecision,
-		Actor: requestActor(ctx), Source: "api", CorrelationID: correlationFromContext(ctx),
-		Result: audit.ResultDenied, Severity: audit.SeverityWarning, Visibility: audit.VisibilitySummary,
-		ReasonCode: "permission_denied", Summary: "Request refused: permission required",
+	denied, _ := audit.Lookup(audit.EventAccessDenied)
+	_, err := s.audit.Append(ctx, denied.Input(audit.Occurrence{
+		Actor: requestActor(ctx), CorrelationID: correlationFromContext(ctx), Origin: audit.OriginFromContext(ctx),
 		// The pattern, not the path, so no caller-supplied text is stored.
 		Details: map[string]any{"operation": r.Method + " " + pattern, "permissions": []any{string(permission)}, "http_status": http.StatusForbidden},
-	})
+	}))
 	if err != nil {
 		slog.Error("permission denial not audited", "error", err)
 	}
