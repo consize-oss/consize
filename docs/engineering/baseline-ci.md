@@ -61,6 +61,10 @@ The ruleset also blocks deletion and force pushes, and requires one approval inc
 
 `release/0.2` has no workflows, so its required checks cannot report.
 
+### Enforcement evidence
+
+Draft pull request [#149](https://github.com/consize-oss/consize/pull/149) added one invalid OpenAPI schema on 1 January 2027 and was closed unmerged. The required check [`API contract` failed](https://github.com/consize-oss/consize/actions/runs/53064518518/job/164317197399) on that schema, and so did the required `Frontend production build`. GitHub reported the pull request as blocked. It was also a draft without approval, so this does not show the failed check blocking on its own.
+
 ## Scheduled scans
 
 | Scan | Schedule (UTC) | Failure owner |
