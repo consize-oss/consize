@@ -854,7 +854,7 @@ func TestPostgresIdentityFailedSetupChangesNothing(t *testing.T) {
 			t.Errorf("after %s failed the token is %+v, %v", table, token, err)
 		}
 		var users, completions int
-		if err := st.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM audit_events WHERE event_type = 'setup.completed')`).Scan(&users, &completions); err != nil || users != 0 || completions != 0 {
+		if err := st.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM audit_events WHERE event_type IN ('setup.token_consumed', 'setup.first_administrator_created'))`).Scan(&users, &completions); err != nil || users != 0 || completions != 0 {
 			t.Errorf("after %s failed: %d users, %d events, %v", table, users, completions, err)
 		}
 		if instance, err := st.GetIdentityInstance(ctx); err != nil || instance.SetupCompletedAt != nil {

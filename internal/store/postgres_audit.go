@@ -116,6 +116,9 @@ func (p *Postgres) QueryAuditEvents(ctx context.Context, q audit.Query) (audit.P
 	if q.SummaryOnly {
 		conditions = append(conditions, "visibility='summary'")
 	}
+	if q.HideRestricted {
+		add("event_type <> ALL($%d::text[])", audit.RestrictedTypes())
+	}
 	if !cursor.RecordedAt.IsZero() {
 		args = append(args, cursor.RecordedAt, cursor.ID)
 		conditions = append(conditions, fmt.Sprintf("(recorded_at,id) > ($%d,$%d)", len(args)-1, len(args)))
