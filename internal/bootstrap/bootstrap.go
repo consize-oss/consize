@@ -144,6 +144,41 @@ type RecommenderConfig struct {
 	MaxReductionRatio float64                   `json:"max_reduction_ratio"`
 	// RecommendationTTL bounds how long a proposal stays actionable.
 	RecommendationTTL string `json:"recommendation_ttl,omitempty"`
+	// Evaluation schedules background evaluation runs.
+	Evaluation EvaluationConfig `json:"evaluation,omitempty"`
+}
+
+type EvaluationConfig struct {
+	Enabled      bool   `json:"enabled"`
+	Interval     string `json:"interval,omitempty"`
+	MaxResources int    `json:"max_resources,omitempty"`
+}
+
+// EvaluationSettings is the validated form of EvaluationConfig.
+type EvaluationSettings struct {
+	Enabled      bool
+	Interval     time.Duration
+	MaxResources int
+}
+
+// EvaluationSettings defaults to an hourly schedule and 100 resources a run.
+func (c RecommenderConfig) EvaluationSettings() (EvaluationSettings, error) {
+	out := EvaluationSettings{Enabled: c.Evaluation.Enabled, Interval: time.Hour, MaxResources: 100}
+	if c.Evaluation.Interval != "" {
+		value, err := time.ParseDuration(c.Evaluation.Interval)
+		if err != nil || value < time.Minute || value > 24*time.Hour {
+			return out, fmt.Errorf("recommender.evaluation.interval must be a duration between 1m and 24h")
+		}
+		out.Interval = value
+	}
+	if c.Evaluation.MaxResources != 0 {
+		// The upper bound matches what one stored run can hold.
+		if c.Evaluation.MaxResources < 1 || c.Evaluation.MaxResources > 500 {
+			return out, fmt.Errorf("recommender.evaluation.max_resources must be between 1 and 500")
+		}
+		out.MaxResources = c.Evaluation.MaxResources
+	}
+	return out, nil
 }
 
 // DefaultRecommendationTTL applies when recommendation_ttl is not set.

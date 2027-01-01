@@ -166,6 +166,7 @@ func TestSubmissionReassessesLegacyConfidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	accept(t, h.st, rec.ID)
 	h.c.recommendationCfg = bootstrap.RecommenderConfig{MetricsPluginID: h.metrics.ID(), ConfidenceProfile: "lab"}
 	if _, err = h.c.Submit(h.ctx, rec.ID, "operator"); err == nil {
 		t.Fatal("legacy high label bypassed fresh history assessment")
@@ -173,6 +174,14 @@ func TestSubmissionReassessesLegacyConfidence(t *testing.T) {
 	jobs, err := h.st.ListJobs(h.ctx)
 	if err != nil || len(jobs) != 0 || h.action.applies != 0 {
 		t.Fatalf("rejected evidence created work: %v %v", jobs, err)
+	}
+}
+
+// accept records the review that execution requires.
+func accept(t *testing.T, st store.Store, id int64) {
+	t.Helper()
+	if _, err := st.ReviewRecommendation(context.Background(), id, store.ReviewInput{Decision: store.ReviewAccepted, Actor: "operator"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -206,6 +215,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	accept(t, h.st, rec.ID)
 	h.id = rec.ID
 	h.rebuild()
 	t.Cleanup(func() { h.st.Close() })
@@ -467,6 +477,7 @@ func TestTargetedReconciliationHonorsOtherWorkerLeaseAndResourceLock(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	accept(t, h.st, rec.ID)
 	if _, err := h.c.Submit(h.ctx, rec.ID, "operator"); err == nil {
 		t.Fatal("unresolved action released its resource lock")
 	}
@@ -491,6 +502,7 @@ func TestActiveActionReservesResourceAcrossRecommendations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	accept(t, h.st, rec.ID)
 	if _, err := h.c.Submit(h.ctx, rec.ID, "operator"); err == nil {
 		t.Fatal("two active actions reserved same resource")
 	}

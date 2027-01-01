@@ -39,6 +39,9 @@ type Controller struct {
 // cancelled. A new recommendation is needed.
 var ErrCancelled = errors.New("this recommendation's job was cancelled; create a new recommendation")
 
+// ErrReviewRequired reports a submission for a proposal nobody has accepted.
+var ErrReviewRequired = errors.New("accept the recommendation before executing it")
+
 // Reconciliation is an operator-triggered, read-only observation of an
 // unresolved action. Provider state and workload readiness are reported
 // separately: observing the captured original state does not itself prove
@@ -193,6 +196,9 @@ func (c *Controller) Submit(ctx context.Context, id int64, actor string, idempot
 	}
 	if rec.Confidence != "medium" && rec.Confidence != "high" {
 		return store.Job{}, errors.New("insufficient recommendation confidence for execution")
+	}
+	if !rec.Accepted() {
+		return store.Job{}, ErrReviewRequired
 	}
 	res, err := c.st.GetResource(ctx, rec.ResourceID)
 	if err != nil {

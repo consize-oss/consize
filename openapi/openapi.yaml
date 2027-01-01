@@ -375,6 +375,97 @@ paths:
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '404': {$ref: '#/components/responses/ErrorResponse'}
         '502': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}:
+    get:
+      tags: [Product]
+      operationId: getRecommendation
+      summary: Read one recommendation with its evidence and available operations
+      description: Requires viewer authorization. Clients must use the returned states and operations instead of deriving them.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '200':
+          description: The recommendation, its current revision and what can be done next.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationDetail'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/accept:
+    post:
+      tags: [Product]
+      operationId: acceptRecommendation
+      summary: Accept a proposal for execution
+      description: >-
+        Requires operator authorization. Accepting records one person's review; it is not a second-person approval and
+        changes no infrastructure. Current evidence is read again before the decision is stored. Repeating an accept returns
+        the stored decision. Approved execution is refused until the recommendation has been accepted.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/AcceptRequest'}}}
+      responses:
+        '200':
+          description: The accepted recommendation.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationDetail'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: The revision is out of date, or the proposal can no longer be accepted.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/ReviewConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/reject:
+    post:
+      tags: [Product]
+      operationId: rejectRecommendation
+      summary: Reject a proposal with a reason
+      description: Requires operator authorization. The recommendation becomes rejected and cannot be executed.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/RejectRequest'}}}
+      responses:
+        '200':
+          description: The rejected recommendation.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/RecommendationDetail'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: The revision is out of date, or the proposal can no longer be rejected.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/ReviewConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/recommendations/{recommendation_id}/regenerate:
+    post:
+      tags: [Product]
+      operationId: regenerateRecommendation
+      summary: Evaluate the recommendation's resource again
+      description: >-
+        Requires operator authorization. Starts an evaluation run for the resource. A run that reaches a different change
+        supersedes this proposal; one that reaches the same change keeps it.
+      parameters: [{$ref: '#/components/parameters/RecommendationId'}]
+      responses:
+        '202':
+          description: The run was stored and will be evaluated.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Location: {schema: {type: string}, description: Where to read the run.}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRun'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: An equivalent run is already active.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationBusy'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations/{recommendation_id}/plan:
     post:
       tags: [Product]
@@ -463,6 +554,67 @@ paths:
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '404': {$ref: '#/components/responses/ErrorResponse'}
         '409': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/evaluation-runs:
+    get:
+      tags: [Product]
+      operationId: listEvaluationRuns
+      summary: List recommendation evaluation runs, newest first
+      description: Requires viewer authorization.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+      responses:
+        '200':
+          description: Recent runs.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRunList'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+    post:
+      tags: [Product]
+      operationId: startEvaluationRun
+      summary: Evaluate resources for recommendations
+      description: >-
+        Requires operator authorization. Runs are asynchronous and change no infrastructure. Omit the body to evaluate every
+        eligible resource, up to the configured limit.
+      requestBody:
+        required: false
+        content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRequest'}}}
+      responses:
+        '202':
+          description: The run was stored and will be evaluated.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Location: {schema: {type: string}, description: Where to read the run.}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRun'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: An equivalent run is already active.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationBusy'}}}
+        '413': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/evaluation-runs/{run_id}:
+    get:
+      tags: [Product]
+      operationId: getEvaluationRun
+      summary: Read one evaluation run
+      description: Requires viewer authorization.
+      parameters:
+        - {name: run_id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: The run and its result for each resource evaluated so far.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/EvaluationRun'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/policies:
     get:
@@ -1118,6 +1270,112 @@ components:
         status_reason: {type: string}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+        review: {$ref: '#/components/schemas/RecommendationReview'}
+    RecommendationReview:
+      type: object
+      required: [decision, actor, reviewed_at]
+      properties:
+        decision: {type: string, enum: [accepted, rejected]}
+        actor: {type: string}
+        reason: {$ref: '#/components/schemas/RejectionReason'}
+        note: {type: string, maxLength: 1000}
+        reviewed_at: {type: string, format: date-time}
+    RejectionReason:
+      type: string
+      enum: [not_needed, too_risky, incorrect_data, handled_elsewhere, other]
+    AcceptRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision]
+      properties:
+        expected_revision: {type: string}
+        note: {type: string, maxLength: 1000}
+    RejectRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_revision, reason]
+      properties:
+        expected_revision: {type: string}
+        reason: {$ref: '#/components/schemas/RejectionReason'}
+        note: {type: string, maxLength: 1000}
+    ReviewConflict:
+      type: object
+      required: [error, code]
+      properties:
+        error: {type: string}
+        code:
+          type: string
+          enum: [revision_conflict, recommendation_not_actionable, recommendation_expired, resource_missing, expired_age, resource_changed, resource_deleted, binding_invalid, low_confidence, policy_denied, evidence_not_qualified, evidence_changed, confidence_insufficient, proposal_no_longer_supported]
+        revision: {type: string}
+        next_steps: {type: array, items: {type: string}}
+    RecommendationOperation:
+      type: object
+      required: [operation, available, reason_codes]
+      properties:
+        operation: {type: string, enum: [accept, reject, regenerate, execute]}
+        available: {type: boolean}
+        reason_codes: {type: array, items: {type: string}}
+    RecommendationDetail:
+      allOf:
+        - {$ref: '#/components/schemas/RankedRecommendation'}
+        - type: object
+          required: [revision, operations, ranking_version, evaluated_at]
+          properties:
+            revision: {type: string}
+            resource: {$ref: '#/components/schemas/Resource'}
+            operations: {type: array, items: {$ref: '#/components/schemas/RecommendationOperation'}}
+            ranking_version: {type: string}
+            evaluated_at: {type: string, format: date-time}
+    EvaluationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        resource_ids: {type: array, minItems: 1, maxItems: 500, items: {type: string}}
+    EvaluationItem:
+      type: object
+      required: [resource_id, outcome, codes, recommendation_ids, finished_at]
+      properties:
+        resource_id: {type: string}
+        outcome: {type: string, enum: [recommended, unchanged, no_change, blocked, insufficient_evidence, failed]}
+        codes: {type: array, items: {type: string}}
+        recommendation_ids: {type: array, items: {type: integer, format: int64}}
+        finished_at: {type: string, format: date-time}
+    EvaluationRun:
+      type: object
+      required: [id, trigger, actor, scope_key, targeted, resource_ids, truncated, versions, state, attempts, items, counts, fence, requested_at, created_at, updated_at]
+      properties:
+        id: {type: string}
+        trigger: {type: string, enum: [manual, scheduled]}
+        actor: {type: string}
+        scope_key: {type: string}
+        targeted: {type: boolean}
+        resource_ids: {type: array, items: {type: string}}
+        truncated: {type: boolean, description: True when more resources were eligible than the configured limit.}
+        versions: {type: object, additionalProperties: {type: string}}
+        state: {type: string, enum: [pending, running, succeeded, partial, failed]}
+        attempts: {type: integer, minimum: 0}
+        items: {type: array, items: {$ref: '#/components/schemas/EvaluationItem'}}
+        counts: {type: object, additionalProperties: {type: integer}}
+        lease: {$ref: '#/components/schemas/JobLease'}
+        fence: {type: integer, minimum: 0}
+        error_code: {type: string}
+        requested_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    EvaluationRunList:
+      type: object
+      required: [runs]
+      properties:
+        runs: {type: array, items: {$ref: '#/components/schemas/EvaluationRun'}}
+    EvaluationBusy:
+      type: object
+      required: [error, code, run_id]
+      properties:
+        error: {type: string}
+        code: {type: string, const: evaluation_active}
+        run_id: {type: string}
     SavingsEstimate:
       type: object
       required: [classification, amount_monthly]

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -461,9 +462,7 @@ func TestStateMigratesToDurableAttempts(t *testing.T) {
 	st.Close()
 	state := readDiskState(t, path)
 	state.Version, state.Attempts = 10, nil
-	if n := len(state.Migrations); n > 0 && state.Migrations[n-1].ToVersion == 11 {
-		state.Migrations = state.Migrations[:n-1]
-	}
+	state.Migrations = slices.DeleteFunc(state.Migrations, func(m MigrationRecord) bool { return m.ToVersion > 10 })
 	writeDiskState(t, path, state)
 	reopened, err := OpenDurable(path)
 	if err != nil {

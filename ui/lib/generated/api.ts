@@ -296,6 +296,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/recommendations/{recommendation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one recommendation with its evidence and available operations
+         * @description Requires viewer authorization. Clients must use the returned states and operations instead of deriving them.
+         */
+        get: operations["getRecommendation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a proposal for execution
+         * @description Requires operator authorization. Accepting records one person's review; it is not a second-person approval and changes no infrastructure. Current evidence is read again before the decision is stored. Repeating an accept returns the stored decision. Approved execution is refused until the recommendation has been accepted.
+         */
+        post: operations["acceptRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject a proposal with a reason
+         * @description Requires operator authorization. The recommendation becomes rejected and cannot be executed.
+         */
+        post: operations["rejectRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/recommendations/{recommendation_id}/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Evaluate the recommendation's resource again
+         * @description Requires operator authorization. Starts an evaluation run for the resource. A run that reaches a different change supersedes this proposal; one that reaches the same change keeps it.
+         */
+        post: operations["regenerateRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recommendations/{recommendation_id}/plan": {
         parameters: {
             query?: never;
@@ -390,6 +470,50 @@ export interface paths {
          * @description Performs read-only, targeted provider inspection under a fenced worker lease. Reports captured original or applied state separately from restoration readiness. Does not mutate infrastructure or clear manual intervention; use the approved recovery operation to resume restoration.
          */
         post: operations["reconcileRecommendationJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List recommendation evaluation runs, newest first
+         * @description Requires viewer authorization.
+         */
+        get: operations["listEvaluationRuns"];
+        put?: never;
+        /**
+         * Evaluate resources for recommendations
+         * @description Requires operator authorization. Runs are asynchronous and change no infrastructure. Omit the body to evaluate every eligible resource, up to the configured limit.
+         */
+        post: operations["startEvaluationRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/evaluation-runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one evaluation run
+         * @description Requires viewer authorization.
+         */
+        get: operations["getEvaluationRun"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1021,6 +1145,103 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            review?: components["schemas"]["RecommendationReview"];
+        };
+        RecommendationReview: {
+            /** @enum {string} */
+            decision: "accepted" | "rejected";
+            actor: string;
+            reason?: components["schemas"]["RejectionReason"];
+            note?: string;
+            /** Format: date-time */
+            reviewed_at: string;
+        };
+        /** @enum {string} */
+        RejectionReason: "not_needed" | "too_risky" | "incorrect_data" | "handled_elsewhere" | "other";
+        AcceptRequest: {
+            expected_revision: string;
+            note?: string;
+        };
+        RejectRequest: {
+            expected_revision: string;
+            reason: components["schemas"]["RejectionReason"];
+            note?: string;
+        };
+        ReviewConflict: {
+            error: string;
+            /** @enum {string} */
+            code: "revision_conflict" | "recommendation_not_actionable" | "recommendation_expired" | "resource_missing" | "expired_age" | "resource_changed" | "resource_deleted" | "binding_invalid" | "low_confidence" | "policy_denied" | "evidence_not_qualified" | "evidence_changed" | "confidence_insufficient" | "proposal_no_longer_supported";
+            revision?: string;
+            next_steps?: string[];
+        };
+        RecommendationOperation: {
+            /** @enum {string} */
+            operation: "accept" | "reject" | "regenerate" | "execute";
+            available: boolean;
+            reason_codes: string[];
+        };
+        RecommendationDetail: components["schemas"]["RankedRecommendation"] & {
+            revision: string;
+            resource?: components["schemas"]["Resource"];
+            operations: components["schemas"]["RecommendationOperation"][];
+            ranking_version: string;
+            /** Format: date-time */
+            evaluated_at: string;
+        };
+        EvaluationRequest: {
+            resource_ids?: string[];
+        };
+        EvaluationItem: {
+            resource_id: string;
+            /** @enum {string} */
+            outcome: "recommended" | "unchanged" | "no_change" | "blocked" | "insufficient_evidence" | "failed";
+            codes: string[];
+            recommendation_ids: number[];
+            /** Format: date-time */
+            finished_at: string;
+        };
+        EvaluationRun: {
+            id: string;
+            /** @enum {string} */
+            trigger: "manual" | "scheduled";
+            actor: string;
+            scope_key: string;
+            targeted: boolean;
+            resource_ids: string[];
+            /** @description True when more resources were eligible than the configured limit. */
+            truncated: boolean;
+            versions: {
+                [key: string]: string;
+            };
+            /** @enum {string} */
+            state: "pending" | "running" | "succeeded" | "partial" | "failed";
+            attempts: number;
+            items: components["schemas"]["EvaluationItem"][];
+            counts: {
+                [key: string]: number;
+            };
+            lease?: components["schemas"]["JobLease"];
+            fence: number;
+            error_code?: string;
+            /** Format: date-time */
+            requested_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        EvaluationRunList: {
+            runs: components["schemas"]["EvaluationRun"][];
+        };
+        EvaluationBusy: {
+            error: string;
+            /** @constant */
+            code: "evaluation_active";
+            run_id: string;
         };
         SavingsEstimate: {
             /** @enum {string} */
@@ -2494,6 +2715,160 @@ export interface operations {
             502: components["responses"]["ErrorResponse"];
         };
     };
+    getRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recommendation, its current revision and what can be done next. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationDetail"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    acceptRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptRequest"];
+            };
+        };
+        responses: {
+            /** @description The accepted recommendation. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationDetail"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description The revision is out of date, or the proposal can no longer be accepted. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewConflict"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    rejectRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            /** @description The rejected recommendation. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationDetail"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description The revision is out of date, or the proposal can no longer be rejected. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewConflict"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    regenerateRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Numeric recommendation identifier. */
+                recommendation_id: components["parameters"]["RecommendationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run was stored and will be evaluated. */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Where to read the run. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRun"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description An equivalent run is already active. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationBusy"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
     planRecommendation: {
         parameters: {
             query?: never;
@@ -2635,6 +3010,103 @@ export interface operations {
             403: components["responses"]["ErrorResponse"];
             404: components["responses"]["ErrorResponse"];
             409: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listEvaluationRuns: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Recent runs. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRunList"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    startEvaluationRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EvaluationRequest"];
+            };
+        };
+        responses: {
+            /** @description The run was stored and will be evaluated. */
+            202: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Where to read the run. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRun"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description An equivalent run is already active. */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationBusy"];
+                };
+            };
+            413: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getEvaluationRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run and its result for each resource evaluated so far. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvaluationRun"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };

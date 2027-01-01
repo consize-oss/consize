@@ -43,6 +43,8 @@ type Recommendation struct {
 	StatusReason            string               `json:"status_reason,omitempty"`
 	CreatedAt               time.Time            `json:"created_at"`
 	UpdatedAt               time.Time            `json:"updated_at"`
+	// Review is set only through ReviewRecommendation.
+	Review *RecommendationReview `json:"review,omitempty"`
 }
 
 type ActionEvent struct {
@@ -75,6 +77,8 @@ type Store interface {
 	// ExpireStaleRecommendations expires pending and planned proposals that are
 	// past their age limit or no longer match their resource.
 	ExpireStaleRecommendations(ctx context.Context, maxAge time.Duration) (int, error)
+	// ReviewRecommendation records an accept or reject decision.
+	ReviewRecommendation(ctx context.Context, id int64, in ReviewInput) (Recommendation, error)
 	CreateAction(ctx context.Context, action Action) (Action, error)
 	GetAction(ctx context.Context, id int64) (Action, error)
 	ListActions(ctx context.Context) ([]Action, error)

@@ -78,6 +78,11 @@ func (apiMetrics) ReadMetricsBetween(_ context.Context, res resource.Resource, s
 
 func apiFixture(t *testing.T) (*Server, *store.Memory, *fake.Clientset) {
 	t.Helper()
+	return apiFixtureWith(t, apiMetrics{}, bootstrap.RecommenderConfig{})
+}
+
+func apiFixtureWith(t *testing.T, metrics plugin.MetricsPlugin, recommenderConfig bootstrap.RecommenderConfig) (*Server, *store.Memory, *fake.Clientset) {
+	t.Helper()
 	st, err := store.OpenDurable(filepath.Join(t.TempDir(), "state.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +98,7 @@ func apiFixture(t *testing.T) (*Server, *store.Memory, *fake.Clientset) {
 	if err := plugins.RegisterAction(k8splugin.NewWithPatcher(k8splugin.NewK8sPatcherFromClient(client))); err != nil {
 		t.Fatal(err)
 	}
-	if err := plugins.RegisterMetrics(apiMetrics{}); err != nil {
+	if err := plugins.RegisterMetrics(metrics); err != nil {
 		t.Fatal(err)
 	}
 	res := resource.Resource{
@@ -109,7 +114,11 @@ func apiFixture(t *testing.T) (*Server, *store.Memory, *fake.Clientset) {
 	if _, err := st.CreateRecommendation(context.Background(), store.Recommendation{ResourceID: "test", PluginID: k8splugin.ID, AlgorithmID: "test-algorithm", EvidenceRefs: []string{"metrics:test:baseline"}, ActionType: "k8s.patch_resources", Confidence: "medium", Parameters: map[string]any{"patch": k8splugin.PatchDiff{Resource: "memory", CurrentReq: 512 * 1024 * 1024, ProposedReq: 384 * 1024 * 1024, CurrentLimit: 1024 * 1024 * 1024, ProposedLimit: 1024 * 1024 * 1024}}}); err != nil {
 		t.Fatal(err)
 	}
-	server, err := NewServer(st, plugins, policy.NewEngine(), bootstrap.Config{Verification: bootstrap.VerificationConfig{Enabled: true, MetricsPluginID: "metrics", Wait: "5m", RollbackOnFailure: true, RollbackOnTimeout: true, MaxMemoryP95IncreaseRatio: 1.25, MaxCPUP95IncreaseRatio: 1.5}})
+	// Execution requires a review. Tests of the review itself add their own.
+	if _, err := st.ReviewRecommendation(context.Background(), 1, store.ReviewInput{Decision: store.ReviewAccepted, Actor: "local-operator"}); err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(st, plugins, policy.NewEngine(), bootstrap.Config{Recommender: recommenderConfig, Verification: bootstrap.VerificationConfig{Enabled: true, MetricsPluginID: "metrics", Wait: "5m", RollbackOnFailure: true, RollbackOnTimeout: true, MaxMemoryP95IncreaseRatio: 1.25, MaxCPUP95IncreaseRatio: 1.5}})
 	if err != nil {
 		t.Fatal(err)
 	}
