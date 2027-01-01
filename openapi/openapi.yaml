@@ -24,6 +24,7 @@ paths:
       tags: [Operational]
       security: []
       operationId: getHealth
+      x-consize-access: public
       summary: Check API health
       description: Reports store, worker, and plugin health without exposing protected product data.
       responses:
@@ -34,6 +35,7 @@ paths:
     get:
       tags: [Product]
       operationId: getDashboard
+      x-consize-access: read
       summary: Get the operator dashboard
       description: Returns the current resources, recommendations, plugins, actions, jobs, policy, and summary statistics.
       responses:
@@ -45,6 +47,7 @@ paths:
     get:
       tags: [Product]
       operationId: listResources
+      x-consize-access: read
       summary: List registered resources
       description: With no query parameters, returns the full legacy resource list. Supplying any filter, limit or cursor returns a filtered keyset page ordered by resource ID. Cursors are bound to filters; pages are a live view, not a multi-page snapshot.
       parameters:
@@ -68,6 +71,7 @@ paths:
     post:
       tags: [Product]
       operationId: upsertResource
+      x-consize-access: integrations.manage
       summary: Register a resource
       description: Creates or updates one provider-neutral resource; administrator authorization is required.
       requestBody:
@@ -87,6 +91,7 @@ paths:
     get:
       tags: [Product]
       operationId: listResourceInventory
+      x-consize-access: read
       summary: Read assessed resource inventory and consistent coverage counts
       description: >-
         Read-only composition of persisted registry records, trusted evidence, effective policy coverage and configured action capabilities.
@@ -129,8 +134,9 @@ paths:
     get:
       tags: [Product]
       operationId: getDiscoveryRuns
+      x-consize-access: discovery.run
       summary: Inspect durable discovery runs
-      description: Requires administrator authorization. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
+      description: Requires the discovery.run permission. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
       parameters:
         - {name: id, in: query, description: Run ID; mutually exclusive with plugin_id., schema: {type: string, maxLength: 512}}
         - {name: plugin_id, in: query, description: Configured discovery provider., schema: {type: string, maxLength: 128}}
@@ -153,8 +159,9 @@ paths:
     post:
       tags: [Product]
       operationId: queueDiscoveryRun
+      x-consize-access: discovery.run
       summary: Queue a durable manual rescan
-      description: Requires administrator authorization. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
+      description: Requires the discovery.run permission. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
       requestBody:
         required: true
         content:
@@ -180,6 +187,7 @@ paths:
     post:
       tags: [Product]
       operationId: runDiscovery
+      x-consize-access: discovery.run
       summary: Run configured discovery plugins
       description: Collects provider observations and upserts their normalized resources into the registry.
       responses:
@@ -201,6 +209,7 @@ paths:
     get:
       tags: [Product]
       operationId: getEvidenceCollections
+      x-consize-access: discovery.run
       summary: Inspect durable evidence collections
       description: Requires operator authorization. Supply id for one operation or resource_id for the latest 100 operations. Without filters returns the latest 100 globally. Responses contain captured scope, attempt history, safe error codes and retained evidence; pruned operations keep their identity and status.
       parameters:
@@ -225,6 +234,7 @@ paths:
     post:
       tags: [Product]
       operationId: collectEvidence
+      x-consize-access: discovery.run
       summary: Queue a durable evidence collection
       description: Requires operator authorization. Queues reads through the configured provider without invoking it in the request. The authenticated actor is captured. Omit evaluation_at to use the current interval boundary; identical resource, provider configuration, signal set and window deduplicate. Overlapping pending windows return 409. Providers, queries, credentials and attempt budgets cannot be overridden by callers.
       requestBody:
@@ -254,6 +264,7 @@ paths:
     get:
       tags: [Product]
       operationId: assessEvidenceQuality
+      x-consize-access: discovery.run
       summary: Assess evidence quality
       description: Operator-only on-demand assessment from the configured metrics provider. Unknown observations fail mandatory eligibility gates. The response excludes queries and credentials and is not cached.
       parameters:
@@ -275,6 +286,7 @@ paths:
     get:
       tags: [Product]
       operationId: listPlugins
+      x-consize-access: read
       summary: List plugin status
       description: Lists registered plugin manifests with their latest health status.
       responses:
@@ -286,6 +298,7 @@ paths:
     get:
       tags: [Product]
       operationId: listActions
+      x-consize-access: read
       summary: List action events
       description: Lists durable action and audit events visible to dashboard users.
       responses:
@@ -297,6 +310,7 @@ paths:
     get:
       tags: [Product]
       operationId: listActionRecords
+      x-consize-access: read
       summary: List durable actions
       description: Lists governed action attempts separately from append-only audit events.
       responses:
@@ -308,6 +322,7 @@ paths:
     get:
       tags: [Product]
       operationId: listJobs
+      x-consize-access: read
       summary: List durable jobs
       description: Lists action jobs, including recovery and verification state.
       responses:
@@ -319,6 +334,7 @@ paths:
     get:
       tags: [Product]
       operationId: listRecommendations
+      x-consize-access: read
       summary: List recommendations in priority order
       description: >-
         Requires viewer authorization. Orders by actionability (actionable, in_progress, blocked, closed), then score,
@@ -351,6 +367,7 @@ paths:
     post:
       tags: [Product]
       operationId: generateRecommendations
+      x-consize-access: recommendations.review
       summary: Generate recommendations
       description: Reads configured metrics for one resource, returns independent per-target decisions, and atomically reuses or supersedes bound proposals. No-op and blocked targets do not create recommendations.
       parameters:
@@ -381,6 +398,7 @@ paths:
     get:
       tags: [Product]
       operationId: getRecommendation
+      x-consize-access: read
       summary: Read one recommendation with its evidence and available operations
       description: Requires viewer authorization. Clients must use the returned states and operations instead of deriving them.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -397,6 +415,7 @@ paths:
     post:
       tags: [Product]
       operationId: acceptRecommendation
+      x-consize-access: recommendations.review
       summary: Accept a proposal for execution
       description: >-
         Requires operator authorization. Accepting records one person's review; it is not a second-person approval and
@@ -424,6 +443,7 @@ paths:
     post:
       tags: [Product]
       operationId: rejectRecommendation
+      x-consize-access: recommendations.review
       summary: Reject a proposal with a reason
       description: Requires operator authorization. The recommendation becomes rejected and cannot be executed.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -448,6 +468,7 @@ paths:
     post:
       tags: [Product]
       operationId: regenerateRecommendation
+      x-consize-access: recommendations.review
       summary: Evaluate the recommendation's resource again
       description: >-
         Requires operator authorization. Starts an evaluation run for the resource. A run that reaches a different change
@@ -472,6 +493,7 @@ paths:
     post:
       tags: [Product]
       operationId: planRecommendation
+      x-consize-access: recommendations.review
       summary: Plan a recommendation
       description: Evaluates policy and plugin preflight in dry-run mode without applying infrastructure changes.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}]
@@ -489,6 +511,7 @@ paths:
     post:
       tags: [Product]
       operationId: executeRecommendation
+      x-consize-access: changes.request
       summary: Execute an approved recommendation
       description: Persists an approved durable job for worker execution, verification, and recovery.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}, {$ref: '#/components/parameters/IdempotencyKey'}]
@@ -504,6 +527,7 @@ paths:
     post:
       tags: [Product]
       operationId: cancelRecommendationJob
+      x-consize-access: changes.recover
       summary: Cancel a prepared unclaimed job
       description: Atomically cancels before worker ownership. Returns a conflict once a worker has claimed or dispatched the job; it never claims an uncertain mutation was cancelled.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -521,6 +545,7 @@ paths:
     post:
       tags: [Product]
       operationId: recoverRecommendation
+      x-consize-access: changes.recover
       summary: Recover an unresolved recommendation
       description: Explicitly authorizes recovery of an unresolved durable action job.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -534,6 +559,7 @@ paths:
     post:
       tags: [Product]
       operationId: reconcileRecommendationJob
+      x-consize-access: changes.recover
       summary: Inspect an unresolved action
       description: Performs read-only, targeted provider inspection under a fenced worker lease. Reports captured original or applied state separately from restoration readiness. Does not mutate infrastructure or clear manual intervention; use the approved recovery operation to resume restoration.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -561,6 +587,7 @@ paths:
     get:
       tags: [Product]
       operationId: listEvaluationRuns
+      x-consize-access: read
       summary: List recommendation evaluation runs, newest first
       description: Requires viewer authorization.
       parameters:
@@ -577,6 +604,7 @@ paths:
     post:
       tags: [Product]
       operationId: startEvaluationRun
+      x-consize-access: recommendations.review
       summary: Evaluate resources for recommendations
       description: >-
         Requires operator authorization. Runs are asynchronous and change no infrastructure. Omit the body to evaluate every
@@ -605,6 +633,7 @@ paths:
     get:
       tags: [Product]
       operationId: getEvaluationRun
+      x-consize-access: read
       summary: Read one evaluation run
       description: Requires viewer authorization.
       parameters:
@@ -622,6 +651,7 @@ paths:
     get:
       tags: [Product]
       operationId: listPolicies
+      x-consize-access: read
       summary: List the active policy set
       description: Returns what evaluation currently enforces and which capabilities can enforce it.
       responses:
@@ -635,6 +665,7 @@ paths:
     get:
       tags: [Product]
       operationId: getPolicy
+      x-consize-access: read
       summary: Get an active policy set
       description: Returns the active set with the given identifier.
       parameters: [{name: policy_id, in: path, required: true, schema: {type: string}}]
@@ -650,6 +681,7 @@ paths:
     post:
       tags: [Product]
       operationId: validatePolicy
+      x-consize-access: policies.manage
       summary: Validate a proposed policy document
       description: Parses the document without activating it. An invalid document is a successful response with valid false.
       requestBody:
@@ -669,6 +701,7 @@ paths:
     post:
       tags: [Product]
       operationId: reloadPolicy
+      x-consize-access: policies.manage
       summary: Reload the configured policy file
       description: Re-reads the server-side file in this process only; a separate worker reloads on SIGHUP. A rejected file leaves the previous set active.
       responses:
@@ -689,6 +722,7 @@ paths:
     get:
       tags: [Product]
       operationId: getRecommendationSafety
+      x-consize-access: read
       summary: Get the safety state of a recommendation
       description: Returns policy and preflight state for each action mode. Clients offer only modes reported available. Reading records nothing.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -705,6 +739,7 @@ paths:
     post:
       tags: [Product]
       operationId: evaluateRecommendation
+      x-consize-access: recommendations.review
       summary: Evaluate policy for a recommendation
       description: Same view as the safety read, with the evaluations recorded in the audit history.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -721,6 +756,7 @@ paths:
     post:
       tags: [Product]
       operationId: startPreflight
+      x-consize-access: recommendations.review
       summary: Start a preflight
       description: Plans and runs live checks asynchronously without applying anything. The report is evidence only; execution runs its own checks.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -747,6 +783,7 @@ paths:
     get:
       tags: [Product]
       operationId: listPreflights
+      x-consize-access: read
       summary: List preflights of a recommendation
       description: Newest first, including dry-run, submission and dispatch reports.
       parameters: [{$ref: '#/components/parameters/RecommendationId'}]
@@ -763,6 +800,7 @@ paths:
     get:
       tags: [Product]
       operationId: getPreflight
+      x-consize-access: read
       summary: Get a preflight operation
       description: Returns the state and, when completed, the report.
       parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}]
@@ -779,6 +817,7 @@ paths:
     post:
       tags: [Product]
       operationId: cancelPreflight
+      x-consize-access: recommendations.review
       summary: Cancel a running preflight
       description: Stops the checks. Only the process running the operation can cancel it.
       parameters: [{name: preflight_id, in: path, required: true, schema: {type: string}}]
@@ -798,6 +837,7 @@ paths:
     get:
       tags: [Product]
       operationId: listAuditEvents
+      x-consize-access: read
       summary: Query the audit history
       description: Returns a stable, cursor-paginated snapshot of provider-neutral domain audit events.
       parameters:
@@ -824,6 +864,7 @@ paths:
     get:
       tags: [Product]
       operationId: exportAuditEvents
+      x-consize-access: read
       summary: Export the audit history
       description: Exports the filtered stable snapshot as newline-delimited JSON in recorded-time and event-ID order.
       parameters:
@@ -851,6 +892,7 @@ paths:
     get:
       tags: [Operational]
       operationId: getAuditHealth
+      x-consize-access: read
       summary: Check audit writer health
       description: Reports authoritative audit persistence health and any durable publication backlog without exposing event contents.
       responses:
@@ -862,6 +904,7 @@ paths:
     get:
       tags: [Operational]
       operationId: checkAuditIntegrity
+      x-consize-access: read
       summary: Check audit record integrity
       description: Checks schema validity, duplicate IDs, causation links, and resource references. It does not prove cryptographic immutability.
       responses:
@@ -2241,7 +2284,7 @@ components:
       type: string
       enum: [info, warning, error, critical]
     JsonObject: {type: object, additionalProperties: true}
-    Error: {type: object, required: [error], properties: {error: {type: string}, quality: {$ref: '#/components/schemas/EvidenceQualityAssessment'}, evaluations: {type: array, items: {$ref: '#/components/schemas/RecommendationEvaluation'}}}}
+    Error: {type: object, required: [error], properties: {error: {type: string}, code: {type: string, description: "Stable reason. 401 uses not_signed_in and 403 uses permission_denied; other errors may omit it."}, quality: {$ref: '#/components/schemas/EvidenceQualityAssessment'}, evaluations: {type: array, items: {$ref: '#/components/schemas/RecommendationEvaluation'}}}}
     ActionRequest: {type: object, additionalProperties: false, properties: {mode: {type: string, enum: [approved]}}}
     AuditActor:
       type: object

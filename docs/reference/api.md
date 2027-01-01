@@ -12,7 +12,7 @@ configuration diagnostics, storage details, record counts and error text.
 Restrict it at a proxy if that matters.
 
 Authentication is **off unless the configuration file enables it**. While it is
-off, every request is treated as an administrator named `local-operator`, and the
+off, every request is treated as `local-operator`, who holds every permission, and the
 server refuses to listen on anything but a loopback address.
 
 When it is on, send a static bearer token:
@@ -25,9 +25,10 @@ See [Authentication](configuration.md#authentication) for how tokens are
 configured and the current limits. There is no sign-in route, session, cookie,
 user account or OIDC support, and the bundled UI does not send a token.
 
-A missing or unknown token gets `401`; a role that is too low gets `403`. Roles
-are ranked `viewer` < `operator` < `admin`, and a higher role can do everything a
-lower one can.
+A missing or unknown token gets `401`; a token without the permission for a route
+gets `403`. Each role is a set of permissions, listed in
+[Roles and permissions](access.md). Roles are not ranked: an `admin` token cannot
+run a change.
 
 The server does not terminate TLS and does not rate limit. Put a TLS-terminating
 proxy in front of any listener that leaves the machine. Browser requests are
@@ -37,62 +38,62 @@ checked, so enable authentication even on loopback.
 
 ## Health and overview
 
-| Method | Route | Role | Purpose |
+| Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
 | GET | `/api/health` | public | Health, plugin and storage diagnostics |
-| GET | `/api/dashboard` | viewer | Summary for the UI |
-| GET | `/api/plugins` | viewer | Installed plugins and their health |
+| GET | `/api/dashboard` | `read` | Summary for the UI |
+| GET | `/api/plugins` | `read` | Installed plugins and their health |
 
 ## Resources, discovery and evidence
 
-| Method | Route | Role | Purpose |
+| Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/resources` | viewer | List registered resources |
-| POST | `/api/resources` | admin | Register a resource |
-| GET | `/api/resources/inventory` | viewer | Paged inventory |
-| GET | `/api/discovery/runs` | admin | Discovery run history |
-| POST | `/api/discovery/runs` | admin | Queue a rescan |
-| POST | `/api/discovery` | admin | Run discovery |
-| GET | `/api/evidence/collections` | operator | Evidence collection tasks |
-| POST | `/api/evidence/collections` | operator | Queue evidence collection |
-| GET | `/api/evidence/quality` | operator | Evidence quality assessment |
+| GET | `/api/resources` | `read` | List registered resources |
+| POST | `/api/resources` | `integrations.manage` | Register a resource |
+| GET | `/api/resources/inventory` | `read` | Paged inventory |
+| GET | `/api/discovery/runs` | `discovery.run` | Discovery run history |
+| POST | `/api/discovery/runs` | `discovery.run` | Queue a rescan |
+| POST | `/api/discovery` | `discovery.run` | Run discovery |
+| GET | `/api/evidence/collections` | `discovery.run` | Evidence collection tasks |
+| POST | `/api/evidence/collections` | `discovery.run` | Queue evidence collection |
+| GET | `/api/evidence/quality` | `discovery.run` | Evidence quality assessment |
 
 ## Recommendations and safety
 
-| Method | Route | Role | Purpose |
+| Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/recommendations` | viewer | List recommendations |
-| POST | `/api/recommendations/generate` | operator | Generate recommendations |
-| GET | `/api/recommendations/{recommendation_id}` | viewer | One recommendation |
-| POST | `/api/recommendations/{recommendation_id}/accept` | operator | Accept a recommendation |
-| POST | `/api/recommendations/{recommendation_id}/reject` | operator | Reject a recommendation |
-| POST | `/api/recommendations/{recommendation_id}/regenerate` | operator | Replace it from current evidence |
-| GET | `/api/evaluation-runs` | viewer | Evaluation run history |
-| POST | `/api/evaluation-runs` | operator | Start an evaluation run |
-| GET | `/api/evaluation-runs/{run_id}` | viewer | One evaluation run |
-| GET | `/api/recommendations/{recommendation_id}/safety` | viewer | Policy and preflight state |
-| POST | `/api/recommendations/{recommendation_id}/evaluate` | operator | Evaluate policy |
-| POST | `/api/recommendations/{recommendation_id}/preflight` | operator | Start a preflight |
-| GET | `/api/recommendations/{recommendation_id}/preflights` | viewer | Preflight history |
-| GET | `/api/preflights/{preflight_id}` | viewer | One preflight |
-| POST | `/api/preflights/{preflight_id}/cancel` | operator | Cancel a preflight |
-| GET | `/api/policies` | viewer | Active policies |
-| GET | `/api/policies/{policy_id}` | viewer | One policy |
-| POST | `/api/policies/validate` | admin | Validate a policy file |
-| POST | `/api/policies/reload` | admin | Reload policies |
+| GET | `/api/recommendations` | `read` | List recommendations |
+| POST | `/api/recommendations/generate` | `recommendations.review` | Generate recommendations |
+| GET | `/api/recommendations/{recommendation_id}` | `read` | One recommendation |
+| POST | `/api/recommendations/{recommendation_id}/accept` | `recommendations.review` | Accept a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/reject` | `recommendations.review` | Reject a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/regenerate` | `recommendations.review` | Replace it from current evidence |
+| GET | `/api/evaluation-runs` | `read` | Evaluation run history |
+| POST | `/api/evaluation-runs` | `recommendations.review` | Start an evaluation run |
+| GET | `/api/evaluation-runs/{run_id}` | `read` | One evaluation run |
+| GET | `/api/recommendations/{recommendation_id}/safety` | `read` | Policy and preflight state |
+| POST | `/api/recommendations/{recommendation_id}/evaluate` | `recommendations.review` | Evaluate policy |
+| POST | `/api/recommendations/{recommendation_id}/preflight` | `recommendations.review` | Start a preflight |
+| GET | `/api/recommendations/{recommendation_id}/preflights` | `read` | Preflight history |
+| GET | `/api/preflights/{preflight_id}` | `read` | One preflight |
+| POST | `/api/preflights/{preflight_id}/cancel` | `recommendations.review` | Cancel a preflight |
+| GET | `/api/policies` | `read` | Active policies |
+| GET | `/api/policies/{policy_id}` | `read` | One policy |
+| POST | `/api/policies/validate` | `policies.manage` | Validate a policy file |
+| POST | `/api/policies/reload` | `policies.manage` | Reload policies |
 
 ## Actions
 
-| Method | Route | Role | Purpose |
+| Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
-| POST | `/api/recommendations/{recommendation_id}/plan` | operator | Plan without changing anything |
-| POST | `/api/recommendations/{recommendation_id}/execute` | operator | Request a change |
-| POST | `/api/recommendations/{recommendation_id}/cancel` | operator | Cancel a job that has not been dispatched |
-| POST | `/api/recommendations/{recommendation_id}/reconcile` | operator | Compare a job with live state |
-| POST | `/api/recommendations/{recommendation_id}/recover` | admin | Retry restoring the captured previous state |
-| GET | `/api/actions` | viewer | Action attempts |
-| GET | `/api/action-records` | viewer | Durable action records |
-| GET | `/api/jobs` | viewer | Worker jobs |
+| POST | `/api/recommendations/{recommendation_id}/plan` | `recommendations.review` | Plan without changing anything |
+| POST | `/api/recommendations/{recommendation_id}/execute` | `changes.request` | Request a change |
+| POST | `/api/recommendations/{recommendation_id}/cancel` | `changes.recover` | Cancel a job that has not been dispatched |
+| POST | `/api/recommendations/{recommendation_id}/reconcile` | `changes.recover` | Compare a job with live state |
+| POST | `/api/recommendations/{recommendation_id}/recover` | `changes.recover` | Retry restoring the captured previous state |
+| GET | `/api/actions` | `read` | Action attempts |
+| GET | `/api/action-records` | `read` | Durable action records |
+| GET | `/api/jobs` | `read` | Worker jobs |
 
 On the `cancel`, `reconcile` and `recover` routes the identifier in the path is the
 job ID.
@@ -102,12 +103,12 @@ The person who calls `execute` is recorded as both requester and approver.
 
 ## Audit
 
-| Method | Route | Role | Purpose |
+| Method | Route | Permission | Purpose |
 | --- | --- | --- | --- |
-| GET | `/api/audit` | viewer | Query audit events |
-| GET | `/api/audit/export` | viewer | Export as NDJSON |
-| GET | `/api/audit/health` | viewer | Audit persistence health |
-| GET | `/api/audit/integrity` | viewer | Consistency checks |
+| GET | `/api/audit` | `read` | Query audit events |
+| GET | `/api/audit/export` | `read` | Export as NDJSON |
+| GET | `/api/audit/health` | `read` | Audit persistence health |
+| GET | `/api/audit/integrity` | `read` | Consistency checks |
 
 ## Next steps
 

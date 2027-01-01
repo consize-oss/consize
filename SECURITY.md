@@ -22,7 +22,7 @@ Read these before deploying v0.3.
 - **No human accounts.** There are no users, passwords, sessions, sign-in page,
   MFA or OIDC. Access control is a list of static bearer tokens.
 - **Authentication is off unless you enable it.** While it is off, every request
-  acts as an administrator, and the server refuses non-loopback addresses. Any
+  holds every permission, and the server refuses non-loopback addresses. Any
   local process can reach a loopback listener, and a web page may be able to
   reach it through DNS rebinding. Enable authentication even on loopback.
 - **No independent approval.** The person who requests a change is recorded as
@@ -39,11 +39,13 @@ Read these before deploying v0.3.
 - Tokens are read at startup from environment variables named by `token_env` in
   the configuration file. Each must be at least 24 characters. See
   [Authentication](docs/reference/configuration.md#authentication).
-- Each token has a `subject` and one role. Roles are ranked
-  `viewer` < `operator` < `admin`.
-- The server checks the role on every route except `GET /api/health`. The
-  [API reference](docs/reference/api.md) lists the role for each route, and a
-  test holds that list to the server.
+- Each token has a `subject` and one role: `viewer`, `operator` or `admin`. A
+  role is a set of [permissions](docs/reference/access.md) and is not ranked. An
+  `admin` token cannot run a change.
+- The server checks a permission on every route except `GET /api/health`, and
+  refuses to start if a route declares none. The
+  [API reference](docs/reference/api.md) lists the permission for each route, and
+  a test holds that list to the server.
 - Over the HTTP API, the actor in actions and audit events is the token's
   `subject`; a client cannot choose it. People who share a token are
   indistinguishable.
@@ -53,7 +55,7 @@ Read these before deploying v0.3.
 - Tokens do not expire. To revoke one, change the configuration or variable and
   restart.
 
-**Planned:** human accounts, MFA, OIDC, named permissions and a second person for
+**Planned:** human accounts, MFA, OIDC and a second person for
 approval. None of it protects a deployment today. The decisions are recorded in
 [ADR 0005](docs/engineering/adr-0005-authentication-and-access.md).
 
