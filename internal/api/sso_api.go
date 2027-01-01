@@ -682,6 +682,11 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 			return store.SSOProvider{}, errSSONotTested
 		}
 		next, now := *current, time.Now()
+		// A test never turns the provider back on. Whatever made it inactive,
+		// enabling it again takes a save.
+		if !s.active(*current) {
+			next.EnabledCallback = ""
+		}
 		next.TestedRevision, next.TestedAt, next.TestedCallback, next.TestedCredential = attempt.Revision, &now, attempt.CallbackURL, nil
 		if next.CredentialEnv != "" {
 			next.TestedCredential = credentialDigest(next.IssuerURL, value)

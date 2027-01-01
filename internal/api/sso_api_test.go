@@ -145,6 +145,12 @@ func (h *ssoHarness) signInTest() url.Values {
 	return h.callback(h.admin, url.Values{"code": {code}, "state": {state}})
 }
 
+// signInTestWith is a test sign-in at a provider whose client secret changed.
+func (h *ssoHarness) signInTestWith(value string) url.Values {
+	h.idp.Accepts = value
+	return h.signInTest()
+}
+
 func (h *ssoHarness) callback(token string, query url.Values) url.Values {
 	h.t.Helper()
 	w := h.send("GET", "/api/auth/sso/callback?"+query.Encode(), token, "")
@@ -332,6 +338,16 @@ func TestSSOSettingsAreValidated(t *testing.T) {
 	t.Setenv("CONSIZE_SSO_TEST_VALUE", "a-rotated-passphrase")
 	if _, body := decoded(t, h.send("GET", "/api/settings/sso", h.admin, "")); body["state"] != "draft" || h.offered() {
 		t.Fatalf("after the value changed: %v", body)
+	}
+	// Testing the new value does not turn single sign-on back on; saving does.
+	if got := h.signInTestWith("a-rotated-passphrase"); got.Get("sso_test") != "passed" {
+		t.Fatalf("%v", got)
+	}
+	if _, body := decoded(t, h.send("GET", "/api/settings/sso", h.admin, "")); body["enabled"] != false || body["state"] != "disabled" || h.offered() {
+		t.Fatalf("a test turned it on: %v", body)
+	}
+	if status, _ := h.put(settings); status != http.StatusOK || !h.offered() {
+		t.Fatalf("enable again: %d", status)
 	}
 	// Without a key, a secret cannot be stored.
 	h.s.sso.keys = nil

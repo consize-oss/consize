@@ -170,10 +170,10 @@ no way to sign in without single sign-on. Turning it off or changing the issuer
 is refused while no active administrator has a password. While local sign-in is
 disabled, the provider cannot be turned off or have its connection changed.
 
-A change of `auth.public_url` also returns the provider to draft. If local
-sign-in is disabled at that moment, nobody new can use single sign-on until a
-signed-in administrator tests it again, so change the address with local sign-in
-enabled.
+A change of `auth.public_url`, or of a secret held in an environment variable,
+also returns the provider to draft. It stays off until a signed-in
+administrator tests it and saves it with `enabled` true again. Make such changes
+while local sign-in is enabled, so that nobody is left without a way in.
 
 ## Upgrading
 

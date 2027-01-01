@@ -316,7 +316,11 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 	if err != nil {
 		var refused *oauth2.RetrieveError
 		if !errors.As(err, &refused) {
-			return Identity{}, fail(CheckExchange, "the token endpoint could not be reached; check that Consize can connect to it")
+			var transport *url.Error
+			if errors.As(err, &transport) {
+				return Identity{}, fail(CheckExchange, "the token endpoint could not be reached; check that Consize can connect to it")
+			}
+			return Identity{}, fail(CheckExchange, "the token endpoint did not answer with a token; check the provider's settings for this client")
 		}
 		return Identity{}, fail(CheckClient, "the provider refused the code; check the client ID, client secret and callback address")
 	}

@@ -31,6 +31,8 @@ type Provider struct {
 	*httptest.Server
 	// Metadata changes the discovery document before it is sent.
 	Metadata func(map[string]any)
+	// Accepts replaces ClientPassphrase when it is not empty.
+	Accepts string
 	// Claims changes the ID token before it is signed.
 	Claims func(map[string]any)
 
@@ -121,7 +123,11 @@ func (p *Provider) serve(w http.ResponseWriter, r *http.Request) {
 
 func (p *Provider) token(w http.ResponseWriter, r *http.Request) {
 	id, passphrase, _ := r.BasicAuth()
-	if id != ClientID || passphrase != ClientPassphrase {
+	want := ClientPassphrase
+	if p.Accepts != "" {
+		want = p.Accepts
+	}
+	if id != ClientID || passphrase != want {
 		reply(w, http.StatusUnauthorized, map[string]string{"error": "invalid_client", "error_description": "provider detail that must not be repeated"})
 		return
 	}
