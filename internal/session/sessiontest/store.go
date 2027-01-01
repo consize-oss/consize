@@ -5,6 +5,7 @@ package sessiontest
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,8 @@ type Store struct {
 	Factors  map[string][]store.MFAFactor
 	Codes    map[string][]store.RecoveryCode
 	Instance store.IdentityInstance
+	// Credentials holds stored hashes by user ID.
+	Credentials map[string]store.PasswordCredential
 	// Err is returned by every session lookup when set.
 	Err      error
 	sessions map[string]store.Session
@@ -29,7 +32,7 @@ type Store struct {
 
 func New() *Store {
 	return &Store{Now: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), Users: map[string]store.User{},
-		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{},
+		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{}, Credentials: map[string]store.PasswordCredential{},
 		Instance: store.IdentityInstance{LocalSignInEnabled: true}}
 }
 
@@ -85,6 +88,71 @@ func (s *Store) GetUser(_ context.Context, id string) (store.User, error) {
 	return user, nil
 }
 
+func (s *Store) FindUser(_ context.Context, identifier string) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Err != nil {
+		return store.User{}, s.Err
+	}
+	for _, user := range s.Users {
+		if strings.EqualFold(user.Username, identifier) || strings.EqualFold(user.Email, identifier) {
+			return user, nil
+		}
+	}
+	return store.User{}, store.ErrIdentityNotFound
+}
+
+// SetPasswordHash stores a hash as changed now.
+func (s *Store) SetPasswordHash(_ context.Context, userID, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Credentials[userID] = store.PasswordCredential{UserID: userID, Hash: hash, ChangedAt: s.Now}
+	return nil
+}
+
+func (s *Store) GetPasswordCredential(_ context.Context, userID string) (store.PasswordCredential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	credential, ok := s.Credentials[userID]
+	if !ok {
+		return store.PasswordCredential{}, store.ErrIdentityNotFound
+	}
+	return credential, nil
+}
+
+func (s *Store) UpgradePasswordHash(_ context.Context, userID, old, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if credential := s.Credentials[userID]; credential.Hash == old {
+		credential.Hash = hash
+		s.Credentials[userID] = credential
+	}
+	return nil
+}
+
+func (s *Store) ChangePassword(ctx context.Context, c store.PasswordChange) error {
+	s.mu.Lock()
+	credential := s.Credentials[c.UserID]
+	s.mu.Unlock()
+	if !credential.ChangedAt.Equal(c.CheckedAt) {
+		return store.ErrCredentialChanged
+	}
+	if _, err := s.RotateSession(ctx, c.Session); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.Now
+	s.Credentials[c.UserID] = store.PasswordCredential{UserID: c.UserID, Hash: c.Hash, ChangedAt: credential.ChangedAt.Add(time.Microsecond)}
+	for hash, session := range s.sessions {
+		if session.UserID == c.UserID && session.ID != c.Session.ID && session.RevokedAt == nil {
+			session.RevokedAt, session.RevokedReason = &now, "password_changed"
+			s.sessions[hash] = session
+		}
+	}
+	return nil
+}
+
 func (s *Store) ListMFAFactors(_ context.Context, userID string) ([]store.MFAFactor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,6 +178,9 @@ func (s *Store) CreateSession(_ context.Context, in store.NewSession) (store.Ses
 	defer s.mu.Unlock()
 	if s.Users[in.UserID].Status != store.UserActive {
 		return store.Session{}, store.ErrIdentityNotFound
+	}
+	if in.CredentialChangedAt != nil && !s.Credentials[in.UserID].ChangedAt.Equal(*in.CredentialChangedAt) {
+		return store.Session{}, store.ErrCredentialChanged
 	}
 	now := s.Now
 	session := store.Session{ID: fmt.Sprint("session-", len(s.sessions)+1), UserID: in.UserID, AuthMethod: in.AuthMethod, MFAState: in.MFAState,

@@ -511,11 +511,26 @@ func (p *Postgres) CreateSession(ctx context.Context, input NewSession) (Session
 	if input.StrongAuth {
 		strong = &now
 	}
-	// Only an active account can start a session.
-	session, err := scanSession(p.pool.QueryRow(ctx, `INSERT INTO auth_sessions (token_hash, user_id, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at)
+	var session Session
+	err := p.identityTx(ctx, "create session", func(tx pgx.Tx) (err error) {
+		if input.CredentialChangedAt != nil {
+			// The lock makes a password change wait, so its revocation sees this
+			// session; if the change came first, the time no longer matches.
+			var changed time.Time
+			if err = tx.QueryRow(ctx, `SELECT changed_at FROM password_credentials WHERE user_id = $1 FOR SHARE`, input.UserID).Scan(&changed); err != nil {
+				return err
+			}
+			if !changed.Equal(*input.CredentialChangedAt) {
+				return ErrCredentialChanged
+			}
+		}
+		// Only an active account can start a session.
+		session, err = scanSession(tx.QueryRow(ctx, `INSERT INTO auth_sessions (token_hash, user_id, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at)
         SELECT $1::bytea, u.id, $3::text, $4::text, $5::timestamptz, $5::timestamptz, $6::timestamptz, $7::timestamptz, $8::timestamptz FROM users u WHERE u.id = $2 AND u.status = 'active'
         RETURNING `+sessionColumns, input.TokenHash, input.UserID, input.AuthMethod, input.MFAState, now, idle, absolute, strong))
-	return session, identityFailure("create session", err)
+		return err
+	})
+	return session, err
 }
 
 // GetSessionByTokenHash returns a session only while it is usable: a revoked or

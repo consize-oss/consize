@@ -105,8 +105,10 @@ func refused(t *testing.T, what string, w *httptest.ResponseRecorder, status int
 
 // guarded replaces a route's handler so a test sees only who gets through.
 func guarded(s *Server, rt route, reached *bool) http.HandlerFunc {
-	if rt.anySession != nil {
-		rt.anySession = &sessionRoute{rt.anySession.method, func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }}
+	if rt.session != nil {
+		copied := *rt.session
+		copied.handler = func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
+		rt.session = &copied
 	} else {
 		rt.handler = func(w http.ResponseWriter, _ *http.Request) { *reached = true; w.WriteHeader(204) }
 	}
@@ -124,8 +126,8 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 		reached := false
 		handler := guarded(s, rt, &reached)
 		methods := []string{}
-		if rt.anySession != nil {
-			methods = append(methods, rt.anySession.method)
+		if rt.session != nil {
+			methods = append(methods, rt.session.method)
 		}
 		for method := range rt.needs {
 			methods = append(methods, method)
@@ -155,7 +157,7 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 					t.Fatalf("%s %s with %s reached the handler", method, rt.pattern, name)
 				}
 			}
-			if permission := rt.needs[method]; rt.anySession != nil || (auth.Identity{Role: auth.RoleAdmin, Kind: auth.KindUser}).Can(permission) {
+			if permission := rt.needs[method]; rt.session != nil || (auth.Identity{Role: auth.RoleAdmin, Kind: auth.KindUser}).Can(permission) {
 				w := httptest.NewRecorder()
 				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), token))
 				if w.Code != 204 || !reached {
@@ -184,8 +186,8 @@ func TestUnfinishedMFAReachesOnlyTheSession(t *testing.T) {
 				reached = false
 				w := httptest.NewRecorder()
 				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), token))
-				if rt.anySession != nil {
-					if reached != (method == rt.anySession.method) {
+				if rt.session != nil && rt.session.partial {
+					if reached != (method == rt.session.method) {
 						t.Errorf("%s %s %s: %d", user, method, rt.pattern, w.Code)
 					}
 					continue
@@ -367,8 +369,10 @@ func TestSessionTokenNeverLeavesTheCookie(t *testing.T) {
 	}
 }
 
-// Against PostgreSQL: a session outlives the API process, and ends on request.
-func TestPostgresSessionSurvivesARestart(t *testing.T) {
+// postgresServer returns a function that starts the API on one empty database.
+// The test is skipped without CONSIZE_TEST_DATABASE_URL.
+func postgresServer(t *testing.T) func() (*Server, *store.Postgres) {
+	t.Helper()
 	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
 	if base == "" {
 		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
@@ -393,7 +397,7 @@ func TestPostgresSessionSurvivesARestart(t *testing.T) {
 	t.Setenv("CON85_ADMIN", bearer("admin"))
 	callers := []auth.TokenConfig{{Subject: "admin", Role: auth.RoleAdmin}}
 	callers[0].TokenEnv = "CON85_ADMIN"
-	open := func() (*Server, *store.Postgres) {
+	return func() (*Server, *store.Postgres) {
 		t.Helper()
 		st, err := store.OpenPostgres(ctx, base+separator+"search_path="+schema)
 		if err != nil {
@@ -406,6 +410,11 @@ func TestPostgresSessionSurvivesARestart(t *testing.T) {
 		}
 		return s, st
 	}
+}
+
+// Against PostgreSQL: a session outlives the API process, and ends on request.
+func TestPostgresSessionSurvivesARestart(t *testing.T) {
+	ctx, open := context.Background(), postgresServer(t)
 	s, st := open()
 	user, err := st.CreateUser(ctx, store.NewUser{Username: "sam", Email: "sam@example.com", DisplayName: "Sam", Role: store.RoleAdmin})
 	if err != nil {

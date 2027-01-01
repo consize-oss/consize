@@ -39,20 +39,38 @@ holds every permission.
 
 ## Browser sessions
 
-Consize can hold a browser session for a person. Signing in is not available
-yet, so for now only tokens give access. Sessions need the PostgreSQL store.
+A person signs in with a username or email address and a password, and gets a
+browser session. This needs the PostgreSQL store. There is no default account
+or password, and creating accounts is not available yet, so for now only tokens
+give access.
 
 | Rule | Value |
 |---|---|
 | Ends without activity | 1 hour |
 | Ends regardless of activity | 12 hours |
 | Time to finish multi-factor authentication | 10 minutes |
+| Sensitive changes need your identity confirmed within | 10 minutes |
 
 An open page that refreshes itself counts as activity.
 
 The browser keeps a random token in a cookie that page scripts cannot read.
 Consize stores only its hash. Role changes, disabling an account and revoking a
 session apply to the next request, and sessions survive a restart.
+
+### Passwords
+
+- 15 characters or more, up to 1024. Spaces and any printable characters work,
+  and no mix of character types is required.
+- Common and breached passwords are refused, and so is your username or email
+  address. The list ships with Consize; nothing is sent elsewhere.
+- Changing your password signs out your other sessions and cancels reset links.
+
+A failed sign-in gives the same answer whether the account is unknown, disabled,
+has no password, or the password is wrong. Each attempt is in the audit history,
+without what was typed. Sign-in attempts are not rate limited yet.
+
+How passwords are stored is in
+[Password hashing](../engineering/password-hashing.md).
 
 ### Address settings
 
@@ -101,11 +119,15 @@ Earlier versions ranked roles, so access changes for existing tokens:
 |---|---|---|
 | `401` | `not_signed_in` | No credential, or one Consize does not recognize |
 | `401` | `session_expired` | The session ended or was revoked |
+| `401` | `invalid_credentials` | The username, email or password is not correct |
 | `403` | `permission_denied` | The caller lacks the permission named in `error` |
 | `403` | `mfa_required`, `mfa_enrolment_required` | The session has not finished multi-factor authentication |
+| `403` | `recent_authentication_required` | Confirm your identity, then try again |
 | `403` | `csrf_failed` | The request did not come from a Consize page |
 | `403` | `insecure_transport` | A session was used over public plain HTTP |
-| `503` | `unavailable` | Consize could not check the session |
+| `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
+| `422` | `validation_failed` | A field needs attention; see `violations` |
+| `503` | `unavailable` | Consize could not check the session or password |
 
 A refused request changes nothing. `permission_denied` is recorded in the audit
 history as `access.denied`.
