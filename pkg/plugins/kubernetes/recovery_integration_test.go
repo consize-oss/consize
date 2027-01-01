@@ -63,12 +63,12 @@ func TestLiveKubernetesApplyRollback(t *testing.T) {
 		}
 	}
 	waitReady()
-	plan, err := p.Plan(ctx, plugin.ActionInput{Resource: resource.Resource{ID: ns, Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": ns, "name": "smoke"}, CurrentState: map[string]any{"memory_request_bytes": int64(512 * 1024 * 1024), "memory_limit_bytes": int64(1024 * 1024 * 1024)}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: 512 * 1024 * 1024, ProposedReq: 384 * 1024 * 1024, CurrentLimit: 1024 * 1024 * 1024, ProposedLimit: 1024 * 1024 * 1024}}})
+	plan, err := p.Plan(ctx, plugin.ActionInput{ActionType: actionPatchResources, Resource: resource.Resource{ID: ns, Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": ns, "name": "smoke"}, CurrentState: map[string]any{"memory_request_bytes": int64(512 * 1024 * 1024), "memory_limit_bytes": int64(1024 * 1024 * 1024)}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: 512 * 1024 * 1024, ProposedReq: 384 * 1024 * 1024, CurrentLimit: 1024 * 1024 * 1024, ProposedLimit: 1024 * 1024 * 1024}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := p.Execute(ctx, plan); err != nil {
+		if _, err := p.Execute(ctx, enveloped(plan)); err != nil {
 			t.Fatal(err)
 		}
 	}

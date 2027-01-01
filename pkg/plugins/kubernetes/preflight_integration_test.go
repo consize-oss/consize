@@ -86,7 +86,7 @@ func TestIsolatedKubernetesPreflight(t *testing.T) {
 		p := NewWithPatcher(patcher)
 		current, limit, err := patcher.ReadDeploymentResources(ctx, ns.Name, "app", "memory")
 		must(err)
-		plan, err := p.Plan(ctx, plugin.ActionInput{Resource: resource.Resource{ID: "app", Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": ns.Name, "name": "app"}, CurrentState: map[string]any{"memory_request_bytes": current, "memory_limit_bytes": limit}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: current, ProposedReq: current * 9 / 10, CurrentLimit: limit, ProposedLimit: limit}}})
+		plan, err := p.Plan(ctx, plugin.ActionInput{ActionType: actionPatchResources, Resource: resource.Resource{ID: "app", Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": ns.Name, "name": "app"}, CurrentState: map[string]any{"memory_request_bytes": current, "memory_limit_bytes": limit}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: current, ProposedReq: current * 9 / 10, CurrentLimit: limit, ProposedLimit: limit}}})
 		must(err)
 		return p, plan
 	}
@@ -197,7 +197,7 @@ func TestIsolatedKubernetesPreflight(t *testing.T) {
 		must(admin.AutoscalingV2().HorizontalPodAutoscalers(ns.Name).Delete(ctx, "app", metav1.DeleteOptions{}))
 	})
 	t.Run("apply matches the dry run, then drift blocks", func(t *testing.T) {
-		if _, err := p.Execute(ctx, plan); err != nil {
+		if _, err := p.Execute(ctx, enveloped(plan)); err != nil {
 			t.Fatal(err)
 		}
 		state, err := p.Inspect(ctx, plan)
