@@ -1,0 +1,32 @@
+# The write identity for one namespace, set as kubernetes.write_auth. It can
+# update Deployments and nothing else; kubernetes-read.yaml covers reading.
+# Replace the namespace before applying.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consize-writer
+  namespace: consize-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consize-write
+  namespace: example-app
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consize-write
+  namespace: example-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consize-write
+subjects:
+  - kind: ServiceAccount
+    name: consize-writer
+    namespace: consize-system

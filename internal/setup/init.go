@@ -201,6 +201,7 @@ func resolveKubernetes(opts InitOptions) (map[string]any, []string, error) {
 	if cluster, ok := loaded.Clusters[ctxEntry.Cluster]; ok {
 		notes = append(notes, fmt.Sprintf("selected context %q targets %s", contextName, cluster.Server))
 	}
+	notes = append(notes, "the Kubernetes connection is read-only; set kubernetes.write_auth to apply changes")
 	return map[string]any{"enabled": true, "kubeconfig": kubeconfig, "context": contextName}, notes, nil
 }
 

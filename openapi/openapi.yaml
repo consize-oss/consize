@@ -3915,6 +3915,7 @@ components:
         code: {type: string}
         retryable: {type: boolean}
         retry_after_seconds: {type: integer, minimum: 0, maximum: 300}
+        identity: {type: string, description: Name of the configured identity a provider refused. Never a credential.}
     PluginInstanceStatus:
       type: object
       required: [identity, manifest, state, required, active]

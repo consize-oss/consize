@@ -3595,6 +3595,8 @@ export interface components {
             code: string;
             retryable: boolean;
             retry_after_seconds: number;
+            /** @description Name of the configured identity a provider refused. Never a credential. */
+            identity?: string;
         };
         PluginInstanceStatus: {
             provider_failure?: components["schemas"]["ProviderFailureDetails"];

@@ -83,6 +83,49 @@ followed by discovery requests. Cluster ID and location are validated stable
 registry coordinates, supplied by the operator; they are not an attestation of
 an immutable server UID. Keep them unique and consistent with the selected context.
 
+### Read and write identities
+
+A connection is **read-only** until `kubernetes.write_auth` is set.
+
+```json
+{
+  "kubernetes": {
+    "kubeconfig": "/run/secrets/consize-reader-kubeconfig",
+    "context": "reader-context",
+    "write_auth": {
+      "kubeconfig": "/run/secrets/consize-writer-kubeconfig",
+      "context": "writer-context"
+    }
+  }
+}
+```
+
+| Identity | Used for | RBAC example |
+| --- | --- | --- |
+| `kubeconfig` / `context` | Discovery, planning, preflight reads, verification | `examples/rbac/kubernetes-read.yaml` |
+| `write_auth` | The permission review and dry run, apply, rollback | `examples/rbac/kubernetes-write.yaml` |
+
+Both must point at the same API server, and `write_auth.kubeconfig` is required.
+On a read-only connection preflight blocks with `read_only_connection`, so no
+change is queued. The standalone plugin executable takes the same object under
+`WriteAuth`.
+
+A setup that already has `discovery_auth` and no `write_auth` keeps working as
+before: `discovery_auth` scans, and the main identity does everything else. Health
+warns until the two are separated.
+
+Health reports `mode`, the identity names and `warnings`. It warns when the read
+identity can change Deployments, or either identity can read Secrets or change
+RBAC. Names are kubeconfig context names, never credentials.
+
+When the API server refuses a write, the job ends with `provider_denied`, naming
+the connection and identity. It is not retried and no other identity is tried. A
+refused apply is cancelled with nothing changed; a refused rollback needs manual
+intervention.
+
+**Upgrading:** a single-credential setup can no longer apply or roll back. Finish
+open actions first, then add `write_auth`.
+
 ## 3. Verify access and run discovery
 
 Run `consize health -config PATH` or inspect the configured plugin through

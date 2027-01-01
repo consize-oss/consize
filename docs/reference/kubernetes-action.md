@@ -84,10 +84,13 @@ reports as drift.
 
 ## Permissions
 
-[`examples/rbac/kubernetes-apply.yaml`](https://github.com/consize-oss/consize/blob/main/examples/rbac/kubernetes-apply.yaml)
-grants what planning, apply and rollback need in one namespace. Bind it per
-namespace rather than cluster-wide. With a read-only role, preflight blocks with
-`permission_denied`.
+Changes need a write identity; see
+[read and write identities](kubernetes-access.md#read-and-write-identities).
+Bind [`kubernetes-read.yaml`](https://github.com/consize-oss/consize/blob/main/examples/rbac/kubernetes-read.yaml)
+to the read identity and
+[`kubernetes-write.yaml`](https://github.com/consize-oss/consize/blob/main/examples/rbac/kubernetes-write.yaml)
+to the write identity, per namespace. If the write identity may not update a
+Deployment, preflight blocks with `permission_denied`.
 
 ## Failures
 
@@ -104,8 +107,9 @@ object contents and identities, is dropped.
 | `timeout`, `network`, `canceled`, `server` | **May have happened** | The worker reads the live object before deciding |
 
 The worker records the code in the job history, for example
-`... reconcile live state before retry (forbidden)`. It treats every failed write
-as unconfirmed and reads the live object before trying again. Code calling the
+`... reconcile live state before retry (forbidden)`. A refusal of the identity
+(`authentication` or `forbidden`) ends the attempt. It treats every other failed
+write as unconfirmed and reads the live object before trying again. Code calling the
 plugin package directly also gets an `ActionError` with the operation and write
 outcome.
 
@@ -130,9 +134,9 @@ recommendation.
 
 - Deployments only; no StatefulSets, DaemonSets or Jobs.
 - CPU and memory are separate actions.
-- When the plugin runs as a separate executable, preflight refusals keep their
-  reason codes, but API failures cross the process boundary as a message only, so
-  the job history records no code.
+- When the plugin runs as a separate executable, preflight refusals and provider
+  denials keep their codes, but other API failures cross the process boundary as
+  a message only, so the job history records no code.
 - A worker that predates execution envelopes cannot apply with this plugin.
 
 ## Testing against an API server
@@ -145,4 +149,16 @@ create namespaces and do not need nodes.
 ```console
 CONSIZE_APISERVER_KUBECONFIG=/path/to/kubeconfig \
   go test -run APIServer ./pkg/plugins/kubernetes
+```
+
+The read and write identity rules are tested against a cluster with nodes, using
+real ServiceAccount tokens and the shipped RBAC examples. Use a disposable
+cluster with an administrator kubeconfig; it takes a few minutes, mostly waiting
+out the recent change window.
+
+```sh
+kind create cluster --name consize-identity --kubeconfig /tmp/consize-identity
+CONSIZE_IDENTITY_TEST_KUBECONFIG=/tmp/consize-identity \
+  go test -run TestClusterProviderIdentities -timeout 12m ./pkg/plugins/kubernetes
+kind delete cluster --name consize-identity --kubeconfig /tmp/consize-identity
 ```
