@@ -1,11 +1,8 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/geist-mono";
 import "./globals.css";
 import { Providers } from "./providers";
-import { Sidebar } from "@/components/shell/Sidebar";
-import { Topbar } from "@/components/shell/Topbar";
 
 export const metadata: Metadata = {
   title: "Consize — Control Plane",
@@ -35,24 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body className="bg-app-bg text-fg font-sans antialiased selection:bg-ok-bg-strong selection:text-ok-fg">
         <Providers>
-          {/* Sidebar and Topbar read the URL (scope), which Next requires to
-              sit inside Suspense. The fallbacks keep the same footprint so the
-              layout doesn't jump. */}
-          <Suspense
-            fallback={
-              <aside className="fixed left-0 top-0 h-dvh w-[var(--sidebar-width)] bg-app-sidebar border-r border-app-border z-50" />
-            }
-          >
-            <Sidebar />
-          </Suspense>
-          <Suspense
-            fallback={
-              <header className="fixed top-0 left-[var(--sidebar-width)] right-0 h-14 bg-app-sidebar border-b border-app-border z-40" />
-            }
-          >
-            <Topbar />
-          </Suspense>
-          <div className="pl-[var(--sidebar-width)] pt-14 min-h-screen">{children}</div>
+          {children}
           {ScenarioSwitcher && (
             <div className="fixed bottom-3 right-3 z-50">
               <ScenarioSwitcher />

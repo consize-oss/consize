@@ -11,6 +11,7 @@ import {
 //import { pluginDetailFor, pluginFixtures, pluginSummary } from "./plugins";
 import { createPluginHandlers } from "./plugins";
 import { createPolicyHandlers } from "./policies";
+import { sessionHandlers } from "./session";
 
 export type Scenario =
   | "healthy"
@@ -97,6 +98,7 @@ function resourceInventoryForScenario() {
 }
 
 export const handlers = [
+  ...sessionHandlers,
   http.get("*/api/resources", () => {
     if (isDown()) return unavailable("Resource inventory unavailable");
     return HttpResponse.json({ resources: resourceInventoryForScenario() });
