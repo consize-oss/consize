@@ -29,6 +29,11 @@ Toolchain versions are pinned in the repository: Go in [`.go-version`](https://g
 
 For a cluster Prometheus, forward it first and leave it running: `kubectl -n monitoring port-forward svc/consize-prometheus-server 9090:80`.
 
+Scraping these two sources is enough for `doctor` to pass and for discovery, but not for recommendations. Those also need:
+
+- the [ownership labels](../reference/prometheus-mapping.md) on every series, which stock cAdvisor and kube-state-metrics do not provide;
+- `prometheus.source_scrape_interval` and `prometheus.source_timestamp_queries` in the config, which `init` does not write. See [source-quality configuration](../reference/evidence-qualification.md#source-quality-configuration).
+
 Build the binary:
 
 ```sh

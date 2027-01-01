@@ -83,6 +83,20 @@ records. Source sampling is at least twice per configured scrape interval where
 query bounds allow. Missing, malformed, mismatched or insufficient observations
 remain unknown/unusable; query-step timestamps are never substituted.
 
+### Workload history
+
+With source queries configured, the provider also reads three standard
+kube-state-metrics series over the collection window:
+`kube_deployment_spec_replicas`, `kube_deployment_metadata_generation` and
+`kube_deployment_created`. They need the same cluster and namespace labels as the
+measurements. Together with the pod inventory they establish replica and container
+membership, replica changes, workload age and time since the last change.
+
+A fact stays unknown when any of the three series is missing or duplicated, has a
+gap longer than two query steps, or does not span the measurements. The age of the
+last change is counted from the start of recorded history at most. Changes that
+both happen and revert between two query steps are not visible.
+
 Without this configuration, source continuity stays unknown and mandatory source
 quality gates remain closed. Do not change thresholds to hide that absence.
 Use `source_scrape_intervals` for per-signal cadence overrides when sources differ.
