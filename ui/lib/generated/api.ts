@@ -97,13 +97,13 @@ export interface paths {
         };
         /**
          * Inspect durable discovery runs
-         * @description Requires administrator authorization. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
+         * @description Requires the discovery.run permission. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
          */
         get: operations["getDiscoveryRuns"];
         put?: never;
         /**
          * Queue a durable manual rescan
-         * @description Requires administrator authorization. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
+         * @description Requires the discovery.run permission. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
          */
         post: operations["queueDiscoveryRun"];
         delete?: never;
@@ -1935,6 +1935,8 @@ export interface components {
         };
         Error: {
             error: string;
+            /** @description Stable reason. 401 uses not_signed_in and 403 uses permission_denied; other errors may omit it. */
+            code?: string;
             quality?: components["schemas"]["EvidenceQualityAssessment"];
             evaluations?: components["schemas"]["RecommendationEvaluation"][];
         };

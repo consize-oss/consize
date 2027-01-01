@@ -88,6 +88,7 @@ plugins:
           - reference/preflight.md
           - reference/kubernetes-action.md
           - reference/safety-api.md
+          - reference/access.md
           - reference/core-model.md
           - reference/resource-model.md
           - reference/resource-registry.md
@@ -123,6 +124,7 @@ nav:
       - Kubernetes Preflight: reference/preflight.md
       - Kubernetes Action Plugin: reference/kubernetes-action.md
       - Policy and Preflight API: reference/safety-api.md
+      - Roles and Permissions: reference/access.md
       - Policy Evaluation Decision: engineering/adr-0004-local-policy-evaluation.md
       - Core Model Contracts: reference/core-model.md
       - Resource Model: reference/resource-model.md

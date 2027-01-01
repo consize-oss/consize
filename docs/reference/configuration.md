@@ -63,7 +63,7 @@ resource, so set the interval with the metrics provider's limits in mind. See
 ## Authentication
 
 Authentication is off unless the configuration file enables it. While it is off,
-every request acts as an administrator and the server listens only on loopback.
+every request holds every permission and the server listens only on loopback.
 
 ```json
 {
@@ -79,7 +79,8 @@ every request acts as an administrator and the server listens only on loopback.
 | Field | Meaning |
 | --- | --- |
 | `subject` | Name recorded as the actor. Must be unique |
-| `role` | `viewer`, `operator` or `admin`; see the [API reference](api.md) |
+| `role` | `viewer`, `operator` or `admin`; see [Roles and permissions](access.md) |
+| `can_approve` | Optional. `true` adds the approval permission to an `operator` |
 | `token_env` | Environment variable holding the token, at least 24 characters |
 
 Give every entry a different token. Duplicate values are not rejected, and the
@@ -87,7 +88,8 @@ first match decides the identity and role.
 
 Startup fails if authentication is enabled and a variable is missing or short.
 Tokens are read once; restart to change or revoke one. `consize init -auth`
-writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. It leaves a different
+writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run
+a change, so add an `operator` entry for that. It leaves a different
 existing file untouched unless you add `-force`, so check that `auth.enabled` is
 really set.
 

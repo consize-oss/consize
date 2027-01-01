@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +20,7 @@ import (
 	k8s "k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/config"
 	"github.com/consize-oss/consize/internal/store"
@@ -188,6 +190,12 @@ func (d *doctor) checkAuth() {
 		return
 	}
 	d.add("auth.tokens", LayerAuth, Pass, "all configured token variables are set", "")
+	canChange := slices.ContainsFunc(d.cfg.Auth.Tokens, func(t auth.TokenConfig) bool {
+		return auth.Identity{Role: t.Role, Kind: auth.KindToken}.Can(auth.PermissionRequestChanges)
+	})
+	if !canChange {
+		d.add("auth.changes", LayerAuth, Warn, "no configured token can run changes; the admin role does not include it", "add a token with the operator role if Consize should apply changes")
+	}
 }
 
 func (d *doctor) checkStorage(ctx context.Context) {
