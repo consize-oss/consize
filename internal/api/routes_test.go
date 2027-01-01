@@ -1,0 +1,246 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/auth"
+)
+
+// routePermissions pins who may call each served operation. Changing it is a
+// security decision.
+var routePermissions = []string{
+	"GET /api/health public",
+	"GET /api/dashboard read",
+	"GET /api/resources read",
+	"POST /api/resources integrations.manage",
+	"GET /api/resources/inventory read",
+	"GET /api/plugins read",
+	"POST /api/discovery discovery.run",
+	"GET /api/discovery/runs discovery.run",
+	"POST /api/discovery/runs discovery.run",
+	"GET /api/evidence/collections discovery.run",
+	"POST /api/evidence/collections discovery.run",
+	"GET /api/evidence/quality discovery.run",
+	"GET /api/recommendations read",
+	"POST /api/recommendations/generate recommendations.review",
+	"GET /api/recommendations/{id} read",
+	"POST /api/recommendations/{id}/accept recommendations.review",
+	"POST /api/recommendations/{id}/reject recommendations.review",
+	"POST /api/recommendations/{id}/regenerate recommendations.review",
+	"GET /api/recommendations/{id}/safety read",
+	"POST /api/recommendations/{id}/evaluate recommendations.review",
+	"POST /api/recommendations/{id}/preflight recommendations.review",
+	"GET /api/recommendations/{id}/preflights read",
+	"POST /api/recommendations/{id}/plan recommendations.review",
+	"POST /api/recommendations/{id}/execute changes.request",
+	"POST /api/recommendations/{id}/cancel changes.recover",
+	"POST /api/recommendations/{id}/recover changes.recover",
+	"POST /api/recommendations/{id}/reconcile changes.recover",
+	"GET /api/evaluation-runs read",
+	"POST /api/evaluation-runs recommendations.review",
+	"GET /api/evaluation-runs/{id} read",
+	"GET /api/preflights/{id} read",
+	"POST /api/preflights/{id}/cancel recommendations.review",
+	"GET /api/policies read",
+	"GET /api/policies/{id} read",
+	"POST /api/policies/validate policies.manage",
+	"POST /api/policies/reload policies.manage",
+	"GET /api/actions read",
+	"GET /api/action-records read",
+	"GET /api/jobs read",
+	"GET /api/audit read",
+	"GET /api/audit/export read",
+	"GET /api/audit/health read",
+	"GET /api/audit/integrity read",
+}
+
+func sorted(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
+}
+
+func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
+	s, _, _ := apiFixture(t)
+	var got []string
+	for _, rt := range s.routes() {
+		if rt.public {
+			got = append(got, "GET "+rt.pattern+" public")
+		}
+		for verb, permission := range rt.needs {
+			got = append(got, verb+" "+rt.pattern+" "+string(permission))
+		}
+	}
+	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
+		t.Fatalf("route permissions changed\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestContractStatesTheServedPermissions(t *testing.T) {
+	_, operations := loadContract(t)
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	var got []string
+	for _, o := range operations {
+		if !o.planned() {
+			access, _ := o.spec["x-consize-access"].(string)
+			got = append(got, o.method+" "+parameter.ReplaceAllString(o.path, "{id}")+" "+access)
+		}
+	}
+	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
+		t.Fatalf("openapi.yaml and the routes disagree\ngot:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestUndeclaredRoutesAreRefused(t *testing.T) {
+	ok := func(http.ResponseWriter, *http.Request) {}
+	for name, rt := range map[string]route{
+		"no permission":      {pattern: "/a", handler: ok},
+		"empty permission":   {pattern: "/a", needs: get(""), handler: ok},
+		"unknown permission": {pattern: "/a", needs: get("everything"), handler: ok},
+		"read-only write":    {pattern: "/a", needs: post(auth.PermissionRead), handler: ok},
+		"public and guarded": {pattern: "/a", needs: get(auth.PermissionRead), public: true, handler: ok},
+		"no handler":         {pattern: "/a", needs: get(auth.PermissionRead)},
+	} {
+		if validateRoutes([]route{rt}) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	twice := route{pattern: "/a", public: true, handler: ok}
+	if validateRoutes([]route{twice, twice}) == nil {
+		t.Error("a duplicate route was accepted")
+	}
+}
+
+var principals = []struct {
+	name     string
+	token    auth.TokenConfig
+	expected []auth.Permission
+}{
+	{"viewer", auth.TokenConfig{Role: auth.RoleViewer}, []auth.Permission{"read"}},
+	{"operator", auth.TokenConfig{Role: auth.RoleOperator}, []auth.Permission{"read", "discovery.run", "recommendations.review", "changes.request", "changes.recover"}},
+	{"approver", auth.TokenConfig{Role: auth.RoleOperator, CanApprove: true}, []auth.Permission{"read", "discovery.run", "recommendations.review", "changes.request", "changes.approve", "changes.recover"}},
+	{"admin", auth.TokenConfig{Role: auth.RoleAdmin}, []auth.Permission{"read", "discovery.run", "recommendations.review", "changes.approve", "changes.recover", "policies.manage", "integrations.manage", "access.manage"}},
+}
+
+func bearer(name string) string { return name + "-token-at-least-24-characters" }
+
+func withPrincipals(t *testing.T, s *Server) {
+	t.Helper()
+	var callers []auth.TokenConfig
+	for _, p := range principals {
+		env := "CON86_" + strings.ToUpper(p.name)
+		t.Setenv(env, bearer(p.name))
+		p.token.Subject, p.token.TokenEnv = p.name, env
+		callers = append(callers, p.token)
+	}
+	var err error
+	if s.auth, err = auth.New(auth.Config{Enabled: true, Tokens: callers}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every route and method against every caller. Handlers are replaced, so this
+// tests only who gets through.
+func TestPermissionMatrix(t *testing.T) {
+	s, _, _ := apiFixture(t)
+	withPrincipals(t, s)
+	for _, rt := range s.routes() {
+		if rt.public {
+			continue
+		}
+		reached := false
+		rt.handler = func(w http.ResponseWriter, _ *http.Request) { reached = true; w.WriteHeader(http.StatusNoContent) }
+		handler := s.protect(rt)
+		call := func(verb, token string) int {
+			reached = false
+			r := httptest.NewRequest(verb, strings.ReplaceAll(rt.pattern, "{id}", "1"), nil)
+			if token != "" {
+				r.Header.Set("Authorization", "Bearer "+token)
+			}
+			w := httptest.NewRecorder()
+			handler(w, r)
+			return w.Code
+		}
+		for _, verb := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"} {
+			if code := call(verb, ""); code != 401 || reached {
+				t.Errorf("anonymous %s %s: %d", verb, rt.pattern, code)
+			}
+			if code := call(verb, "not-a-configured-token-value"); code != 401 || reached {
+				t.Errorf("unknown token %s %s: %d", verb, rt.pattern, code)
+			}
+			permission, served := rt.needs[verb]
+			for _, p := range principals {
+				want := 403
+				if !served {
+					want = 405
+				} else if slices.Contains(p.expected, permission) {
+					want = 204
+				}
+				if code := call(verb, bearer(p.name)); code != want || reached != (want == 204) {
+					t.Errorf("%s %s %s: %d, want %d", p.name, verb, rt.pattern, code, want)
+				}
+			}
+		}
+	}
+}
+
+func TestAdministratorCannotExecuteAndTheDenialIsAudited(t *testing.T) {
+	s, st, _ := apiFixture(t)
+	withPrincipals(t, s)
+	w := serve(t, s, "POST", "/api/recommendations/1/execute", `{"mode":"approved"}`, "Authorization", "Bearer "+bearer("admin"))
+	var body Conflict
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 403 || body.Code != "permission_denied" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if jobs, _ := st.ListJobs(context.Background()); len(jobs) != 0 {
+		t.Fatal("a refused request queued a change")
+	}
+	page, err := st.QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilyAuthorization), Limit: 10})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("denials recorded: %+v %v", page.Events, err)
+	}
+	event := page.Events[0]
+	if event.Actor.ID != "admin" || event.Result != audit.ResultDenied || event.Details["operation"] != "POST /api/recommendations/{id}/execute" {
+		t.Fatalf("event = %+v", event)
+	}
+	if raw, _ := json.Marshal(event); !strings.Contains(string(raw), "changes.request") || strings.Contains(string(raw), bearer("admin")) {
+		t.Fatalf("event = %s", raw)
+	}
+}
+
+// The caller cannot name who they are or what they may do.
+func TestClientSuppliedIdentityIsIgnored(t *testing.T) {
+	s, st, _ := apiFixture(t)
+	withPrincipals(t, s)
+	headers := []string{"Authorization", "Bearer " + bearer("viewer"), "X-Role", "admin", "X-Consize-Role", "operator", "X-Forwarded-User", "admin", "X-Actor", "admin"}
+	if w := serve(t, s, "POST", "/api/recommendations/1/execute?role=operator&actor=operator&can_approve=true", `{"mode":"approved","role":"operator","actor":"operator"}`, headers...); w.Code != 403 {
+		t.Fatalf("viewer: %d %s", w.Code, w.Body)
+	}
+	page, err := st.QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilyAuthorization), Limit: 10})
+	if err != nil || len(page.Events) != 1 || page.Events[0].Actor.ID != "viewer" {
+		t.Fatalf("%+v %v", page.Events, err)
+	}
+}
+
+// A spelling of a path must not reach an operation under another one's permission.
+func TestPathSpellingsDoNotChangeThePermission(t *testing.T) {
+	s, _, _ := apiFixture(t)
+	withPrincipals(t, s)
+	for _, path := range []string{"/api/recommendations/1/execute/", "/api/recommendations/1%2Fexecute", "/api/recommendations/1/execute%2F", "//api/recommendations/1/execute", "/api/recommendations/1/plan/../execute", "/api/recommendations/1/plan%2F..%2Fexecute", "/api/recommendations/1/EXECUTE"} {
+		r := httptest.NewRequest("POST", path, strings.NewReader(`{"mode":"approved"}`))
+		r.Header.Set("Authorization", "Bearer "+bearer("admin"))
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code < 300 {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+}

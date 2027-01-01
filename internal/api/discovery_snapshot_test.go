@@ -48,9 +48,9 @@ func TestDiscoveryAPIExposesCompleteScanAndRejectsIncompleteWithoutWrites(t *tes
 		t.Fatal(err)
 	}
 	t.Setenv("CON12_ADMIN", "fixture-admin-token-over-24-characters")
-	t.Setenv("CON12_OPERATOR", "fixture-operator-token-over-24-characters")
+	t.Setenv("CON12_VIEWER", "fixture-viewer-token-over-24-characters")
 	var err error
-	server.auth, err = auth.New(auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "admin", Role: auth.RoleAdmin, TokenEnv: "CON12_ADMIN"}, {Subject: "operator", Role: auth.RoleOperator, TokenEnv: "CON12_OPERATOR"}}})
+	server.auth, err = auth.New(auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "admin", Role: auth.RoleAdmin, TokenEnv: "CON12_ADMIN"}, {Subject: "viewer", Role: auth.RoleViewer, TokenEnv: "CON12_VIEWER"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestDiscoveryAPIExposesCompleteScanAndRejectsIncompleteWithoutWrites(t *tes
 	if w := request(""); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
-	if w := request("fixture-operator-token-over-24-characters"); w.Code != 403 {
+	if w := request("fixture-viewer-token-over-24-characters"); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 	if provider.calls != 0 {
