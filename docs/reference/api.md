@@ -72,6 +72,7 @@ checked, so enable authentication even on loopback.
 | GET | `/api/resources` | `read` | List registered resources |
 | POST | `/api/resources` | `integrations.manage` | Register a resource |
 | GET | `/api/resources/inventory` | `read` | Paged inventory |
+| GET | `/api/onboarding` | `integrations.manage` | First connection progress and discovery scope |
 | GET | `/api/discovery/runs` | `discovery.run` | Discovery run history |
 | POST | `/api/discovery/runs` | `discovery.run` | Queue a rescan |
 | POST | `/api/discovery` | `discovery.run` | Run discovery |

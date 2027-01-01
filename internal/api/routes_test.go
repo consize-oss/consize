@@ -36,6 +36,7 @@ var routePermissions = []string{
 	"POST /api/resources integrations.manage",
 	"GET /api/resources/inventory read",
 	"GET /api/plugins read",
+	"GET /api/onboarding integrations.manage",
 	"POST /api/discovery discovery.run",
 	"GET /api/discovery/runs discovery.run",
 	"POST /api/discovery/runs discovery.run",
