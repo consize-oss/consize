@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -49,6 +50,13 @@ func Normalize(input io.Reader, options Options) (securitypolicy.FindingReport, 
 	var raw []rawFinding
 	if err := decoder.Decode(&raw); err != nil {
 		return securitypolicy.FindingReport{}, fmt.Errorf("decode Gitleaks report: %w", err)
+	}
+	// A clean scan writes an empty list; null or trailing output means it did not.
+	if raw == nil {
+		return securitypolicy.FindingReport{}, errors.New("Gitleaks report is not a list")
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return securitypolicy.FindingReport{}, errors.New("Gitleaks report has trailing data")
 	}
 	report := securitypolicy.FindingReport{
 		Schema: "./findings.schema.json", SchemaVersion: securitypolicy.SchemaVersion,

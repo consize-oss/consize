@@ -91,6 +91,9 @@ func validateJobWrite(existing, candidate Job, now time.Time) error {
 	if err := validateJobVerification(&existing, candidate); err != nil {
 		return err
 	}
+	if err := validateRollbackRecord(existing, candidate); err != nil {
+		return err
+	}
 	allowed := map[string]map[string]bool{
 		"prepared":            {"applying": true, "cancelled": true, "manual_intervention": true, "rollback_pending": true},
 		"applying":            {"waiting_rollout": true, "cancelled": true, "rollback_pending": true, "manual_intervention": true},

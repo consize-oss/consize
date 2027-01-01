@@ -50,6 +50,10 @@ unredacted scanner fields and creates the common finding format using only:
 CI uploads only normalized redacted reports and policy decisions. Scanner
 errors, invalid JSON, absent reports, and normalization errors fail the gate.
 
+The exit status alone is not trusted: Gitleaks can exit 0 with an empty report
+after Git fails underneath it. The scan is treated as incomplete if the log has
+an error or partial-scan line, or if exit status 1 comes without a finding.
+
 ## Placeholders and false positives
 
 `.gitleaks.toml` permits a short list of unmistakable placeholder values such
@@ -92,4 +96,6 @@ GITLEAKS_BIN=/tmp/gitleaks SCAN_CONTEXT=build \
 The regression script creates a disposable repository, commits a synthetic
 non-credential token, deletes it in a later commit, and proves that the range
 scan still finds it without exposing the value. It also proves that documented
-placeholders pass and invalid or shallow comparison ranges fail.
+placeholders pass and invalid or shallow comparison ranges fail. It also checks
+that a crashed or failing scanner, and history with a missing object, cannot
+produce a passing report.

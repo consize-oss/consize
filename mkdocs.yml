@@ -86,6 +86,7 @@ plugins:
           - reference/configuration.md
           - reference/policy.md
           - reference/preflight.md
+          - reference/kubernetes-action.md
           - reference/safety-api.md
           - reference/core-model.md
           - reference/resource-model.md
@@ -120,6 +121,7 @@ nav:
       - Configuration: reference/configuration.md
       - Policy: reference/policy.md
       - Kubernetes Preflight: reference/preflight.md
+      - Kubernetes Action Plugin: reference/kubernetes-action.md
       - Policy and Preflight API: reference/safety-api.md
       - Policy Evaluation Decision: engineering/adr-0004-local-policy-evaluation.md
       - Core Model Contracts: reference/core-model.md
@@ -131,6 +133,8 @@ nav:
       - Recommendation and Action Contracts: engineering/recommendation-action-contracts.md
       - Durable Storage: engineering/durable-storage.md
       - Durable Workers: engineering/durable-workers.md
+      - Authentication and Access: engineering/authentication-and-access-draft.md
+      - Authentication and Access Decision: engineering/adr-0005-authentication-and-access.md
       - Resource Identity Decision: engineering/adr-0001-universal-resource-identity.md
       - Proposal and Attempt Decision: engineering/adr-0002-proposals-attempts-and-evidence.md
       - Supported Platforms: reference/supported-platforms.md

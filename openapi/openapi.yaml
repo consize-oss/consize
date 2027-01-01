@@ -2003,9 +2003,22 @@ components:
         window_start: {type: string, format: date-time}
         deadline: {type: string, format: date-time}
         last_error: {type: string}
-        verification_result: {$ref: '#/components/schemas/VerificationResult'}
+        verification_result: {$ref: '#/components/schemas/VerificationResult', description: Check of the applied change. Kept through a rollback.}
+        rollback_result: {$ref: '#/components/schemas/VerificationResult', description: Check of the restored workload.}
+        rollback_decision: {$ref: '#/components/schemas/RollbackDecision'}
+        outcome: {type: string, enum: [operationally_verified, rolled_back, restored_unhealthy, rollback_failed, manual_attention, canceled], description: Set when the job ends. It says nothing about billing.}
         plugin_result: {$ref: '#/components/schemas/ActionResult'}
         updated_at: {type: string, format: date-time}
+    RollbackDecision:
+      type: object
+      required: [version, response, trigger, reason, decided_at]
+      properties:
+        version: {type: string}
+        response: {type: string, enum: [automatic, manual]}
+        trigger: {type: string, enum: [verification_failed, verification_timeout, readiness_lost, applied_state_lost, deadline_exceeded]}
+        reason: {type: string}
+        run_id: {type: string}
+        decided_at: {type: string, format: date-time}
     Stats:
       type: object
       required: [projected_savings_monthly, verified_savings_monthly, pending_approvals, rollback_rate, open_recommendations, executed_actions]

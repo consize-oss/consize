@@ -1,34 +1,34 @@
 # Security policy, exception decisions, and their enforcement require review by
 # the repository security owner. High and critical exceptions also require an
 # approving person other than the change author; see docs/engineering/ci-security.md.
-/.github/CODEOWNERS @TheInvincibleRalph
-/.github/security/ @TheInvincibleRalph
-/.github/workflows/ @TheInvincibleRalph
-/cmd/security-policy/ @TheInvincibleRalph
-/internal/securitypolicy/ @TheInvincibleRalph
-/cmd/repository-security/ @TheInvincibleRalph
-/internal/repositorysecurity/ @TheInvincibleRalph
-/docs/engineering/repository-security.md @TheInvincibleRalph
-/docs/engineering/ci-security.md @TheInvincibleRalph
-/cmd/gitleaks-report/ @TheInvincibleRalph
-/internal/gitleaksreport/ @TheInvincibleRalph
-/scripts/security/ @TheInvincibleRalph
-/.gitleaks.toml @TheInvincibleRalph
-/docs/engineering/secret-scanning.md @TheInvincibleRalph
-/docs/requirements.txt @TheInvincibleRalph
-/openapi/ @TheInvincibleRalph
-/redocly.yaml @TheInvincibleRalph
-/scripts/api/ @TheInvincibleRalph
-/ui/lib/generated/api.ts @TheInvincibleRalph
-/internal/api/openapi_contract_test.go @TheInvincibleRalph
-/docs/engineering/api-contract.md @TheInvincibleRalph
+/.github/CODEOWNERS @TheInvincibleRalph @Ujusophy
+/.github/security/ @TheInvincibleRalph @Ujusophy
+/.github/workflows/ @TheInvincibleRalph @Ujusophy
+/cmd/security-policy/ @TheInvincibleRalph @Ujusophy
+/internal/securitypolicy/ @TheInvincibleRalph @Ujusophy
+/cmd/repository-security/ @TheInvincibleRalph @Ujusophy
+/internal/repositorysecurity/ @TheInvincibleRalph @Ujusophy
+/docs/engineering/repository-security.md @TheInvincibleRalph @Ujusophy
+/docs/engineering/ci-security.md @TheInvincibleRalph @Ujusophy
+/cmd/gitleaks-report/ @TheInvincibleRalph @Ujusophy
+/internal/gitleaksreport/ @TheInvincibleRalph @Ujusophy
+/scripts/security/ @TheInvincibleRalph @Ujusophy
+/.gitleaks.toml @TheInvincibleRalph @Ujusophy
+/docs/engineering/secret-scanning.md @TheInvincibleRalph @Ujusophy
+/docs/requirements.txt @TheInvincibleRalph @Ujusophy
+/openapi/ @TheInvincibleRalph @Ujusophy
+/redocly.yaml @TheInvincibleRalph @Ujusophy
+/scripts/api/ @TheInvincibleRalph @Ujusophy
+/ui/lib/generated/api.ts @TheInvincibleRalph @Ujusophy
+/internal/api/openapi_contract_test.go @TheInvincibleRalph @Ujusophy
+/docs/engineering/api-contract.md @TheInvincibleRalph @Ujusophy
 
-/scripts/ci/ @TheInvincibleRalph
-/internal/cibaseline/ @TheInvincibleRalph
-/internal/codeqlreport/ @TheInvincibleRalph
-/cmd/codeql-report/ @TheInvincibleRalph
-/docs/engineering/baseline-ci.md @TheInvincibleRalph
-/tools/ci/ @TheInvincibleRalph
-/internal/dependencysecurity/ @TheInvincibleRalph
-/cmd/dependency-security/ @TheInvincibleRalph
-/docs/engineering/dependency-security.md @TheInvincibleRalph
+/scripts/ci/ @TheInvincibleRalph @Ujusophy
+/internal/cibaseline/ @TheInvincibleRalph @Ujusophy
+/internal/codeqlreport/ @TheInvincibleRalph @Ujusophy
+/cmd/codeql-report/ @TheInvincibleRalph @Ujusophy
+/docs/engineering/baseline-ci.md @TheInvincibleRalph @Ujusophy
+/tools/ci/ @TheInvincibleRalph @Ujusophy
+/internal/dependencysecurity/ @TheInvincibleRalph @Ujusophy
+/cmd/dependency-security/ @TheInvincibleRalph @Ujusophy
+/docs/engineering/dependency-security.md @TheInvincibleRalph @Ujusophy
