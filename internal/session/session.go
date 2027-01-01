@@ -54,6 +54,7 @@ type Store interface {
 	TouchSession(ctx context.Context, id string, idleExpiresAt time.Time) (store.Session, error)
 	RotateSession(ctx context.Context, rotation store.SessionRotation) (store.Session, error)
 	RevokeSession(ctx context.Context, id, reason string) error
+	ChangePassword(ctx context.Context, change store.PasswordChange) error
 }
 
 type Manager struct {
@@ -91,6 +92,10 @@ func (c Current) RecentAuthUntil() time.Time {
 	return c.Session.LastStrongAuthAt.Add(RecentAuth)
 }
 
+// Recent reports whether the person confirmed their identity recently enough
+// for a sensitive change.
+func (m *Manager) Recent(c Current) bool { return m.now().Before(c.RecentAuthUntil()) }
+
 // needsMFA reports whether a person must use MFA to sign in with a password.
 // SSO relies on the provider's MFA.
 func needsMFA(user store.User) bool { return user.Role == store.RoleAdmin || user.CanApprove }
@@ -99,6 +104,17 @@ func needsMFA(user store.User) bool { return user.Role == store.RoleAdmin || use
 // its token. Nothing about an earlier session is reused. A password session
 // stays limited until MFA completes when the person has a factor or needs one.
 func (m *Manager) Start(ctx context.Context, userID, method string) (string, Current, error) {
+	return m.start(ctx, userID, method, nil)
+}
+
+// StartWithPassword begins a session for a password that was correct when it
+// was last changed at changedAt. It returns store.ErrCredentialChanged if the
+// password has changed since.
+func (m *Manager) StartWithPassword(ctx context.Context, userID string, changedAt time.Time) (string, Current, error) {
+	return m.start(ctx, userID, store.AuthLocal, &changedAt)
+}
+
+func (m *Manager) start(ctx context.Context, userID, method string, passwordChangedAt *time.Time) (string, Current, error) {
 	user, err := m.store.GetUser(ctx, userID)
 	if err != nil {
 		return "", Current{}, err
@@ -108,7 +124,7 @@ func (m *Manager) Start(ctx context.Context, userID, method string) (string, Cur
 		return "", Current{}, err
 	}
 	now := m.now()
-	input := store.NewSession{UserID: userID, AuthMethod: method, MFAState: store.MFANotRequired, StrongAuth: true,
+	input := store.NewSession{UserID: userID, AuthMethod: method, MFAState: store.MFANotRequired, StrongAuth: true, CredentialChangedAt: passwordChangedAt,
 		IdleExpiresAt: now.Add(IdleLifetime), AbsoluteExpiresAt: now.Add(AbsoluteLifetime)}
 	if method == store.AuthLocal && (enrolled || needsMFA(user)) {
 		input.MFAState, input.StrongAuth = store.MFAPending, false
@@ -169,39 +185,65 @@ func (m *Manager) CompleteMFA(ctx context.Context, token string) (string, error)
 // Reauthenticated records that the person confirmed their identity again, and
 // replaces the token. It never extends the absolute expiry.
 func (m *Manager) Reauthenticated(ctx context.Context, token string) (string, error) {
-	now := m.now()
-	return m.rotate(ctx, token, func(s store.Session) (time.Time, time.Time) {
-		idle := now.Add(IdleLifetime)
-		if idle.After(s.AbsoluteExpiresAt) {
-			idle = s.AbsoluteExpiresAt
-		}
-		return idle, s.AbsoluteExpiresAt
-	}, "")
+	return m.rotate(ctx, token, m.sameExpiry, "")
+}
+
+// ChangePassword stores a new password hash, ends the person's other sessions
+// and replaces this one's token. It does not count as confirming identity.
+func (m *Manager) ChangePassword(ctx context.Context, token, hash string, checkedAt time.Time) (string, error) {
+	next, session, rotation, err := m.rotation(ctx, token, m.sameExpiry, "")
+	if err != nil {
+		return "", err
+	}
+	rotation.StrongAuth = false
+	if err = m.store.ChangePassword(ctx, store.PasswordChange{UserID: session.UserID, Hash: hash, CheckedAt: checkedAt, Session: rotation}); err != nil {
+		return "", lookupError(err)
+	}
+	return next, nil
+}
+
+func (m *Manager) sameExpiry(s store.Session) (idle, absolute time.Time) {
+	idle = m.now().Add(IdleLifetime)
+	if idle.After(s.AbsoluteExpiresAt) {
+		idle = s.AbsoluteExpiresAt
+	}
+	return idle, s.AbsoluteExpiresAt
 }
 
 func (m *Manager) rotate(ctx context.Context, token string, expiry func(store.Session) (idle, absolute time.Time), mfaState string) (string, error) {
+	next, _, rotation, err := m.rotation(ctx, token, expiry, mfaState)
+	if err != nil {
+		return "", err
+	}
+	if _, err = m.store.RotateSession(ctx, rotation); err != nil {
+		return "", lookupError(err)
+	}
+	return next, nil
+}
+
+// rotation prepares the replacement of a live session's token.
+func (m *Manager) rotation(ctx context.Context, token string, expiry func(store.Session) (idle, absolute time.Time), mfaState string) (string, store.Session, store.SessionRotation, error) {
+	fail := func(err error) (string, store.Session, store.SessionRotation, error) {
+		return "", store.Session{}, store.SessionRotation{}, err
+	}
 	old := store.HashOneTimeSecret(token)
 	session, err := m.store.GetSessionByTokenHash(ctx, old)
 	if err != nil {
-		return "", lookupError(err)
+		return fail(lookupError(err))
 	}
 	if mfaState == "" {
 		mfaState = session.MFAState
 		if mfaState == store.MFAPending {
-			return "", errors.New("a session waiting for MFA cannot be confirmed without it")
+			return fail(errors.New("a session waiting for MFA cannot be confirmed without it"))
 		}
 	}
 	next, hash, err := store.NewOneTimeSecret()
 	if err != nil {
-		return "", err
+		return fail(err)
 	}
 	idle, absolute := expiry(session)
-	_, err = m.store.RotateSession(ctx, store.SessionRotation{ID: session.ID, OldTokenHash: old, NewTokenHash: hash,
-		MFAState: mfaState, StrongAuth: true, IdleExpiresAt: idle, AbsoluteExpiresAt: absolute})
-	if err != nil {
-		return "", lookupError(err)
-	}
-	return next, nil
+	return next, session, store.SessionRotation{ID: session.ID, OldTokenHash: old, NewTokenHash: hash,
+		MFAState: mfaState, StrongAuth: true, IdleExpiresAt: idle, AbsoluteExpiresAt: absolute}, nil
 }
 
 // End revokes one session.

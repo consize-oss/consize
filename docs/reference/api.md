@@ -23,8 +23,8 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/jobs
 
 See [Authentication](configuration.md#authentication) for how tokens are
 configured and the current limits. The API also accepts a
-[browser session](access.md#browser-sessions), but there is no way to sign in and
-get one yet, and the bundled UI does not send a token.
+[browser session](access.md#browser-sessions). The bundled UI has no sign-in page
+yet and does not send a token.
 
 A missing or unknown token gets `401`; a token without the permission for a route
 gets `403`. Each role is a set of permissions, listed in
@@ -44,6 +44,9 @@ checked, so enable authentication even on loopback.
 | --- | --- | --- | --- |
 | GET | `/api/auth/status` | public | What a sign-in page needs to show |
 | GET | `/api/auth/session` | any caller | Who is calling and their permissions |
+| POST | `/api/auth/sign-in` | public | Sign in with a password |
+| POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
+| POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
 
 ## Health and overview
