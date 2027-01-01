@@ -96,8 +96,10 @@ a change, so add an `operator` entry for that. It leaves a different
 existing file untouched unless you add `-force`, so check that `auth.enabled` is
 really set.
 
-Nobody can sign in with an account, password or OIDC yet, the bundled UI does not
-send a token, and one person can both request and approve a change. See
+People can also have accounts; see
+[Create the first administrator](access.md#create-the-first-administrator). OIDC
+sign-in is not available yet, the bundled UI has no sign-in page, and one person
+can both request and approve a change. See
 [SECURITY.md](https://github.com/consize-oss/consize/blob/main/SECURITY.md).
 
 `allowed_origins` lists the browser origins the API accepts, replacing the

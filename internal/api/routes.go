@@ -66,6 +66,8 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/status", public: true, handler: readOnly(s.handleSignInStatus)},
 		{pattern: "/api/auth/session", session: &sessionRoute{method: http.MethodGet, handler: s.handleCurrentSession, partial: true}},
 		{pattern: "/api/auth/sign-out", session: &sessionRoute{method: http.MethodPost, handler: s.handleSignOut, partial: true}},
+		{pattern: "/api/auth/setup/verify", public: true, handler: write(s.handleVerifySetup)},
+		{pattern: "/api/auth/setup", public: true, handler: write(s.handleSetup)},
 		{pattern: "/api/auth/sign-in", public: true, handler: write(s.handleSignIn)},
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},

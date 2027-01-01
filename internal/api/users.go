@@ -26,10 +26,8 @@ const (
 )
 
 var (
-	refuseNoAccounts   = &refusal{http.StatusConflict, "feature_not_configured", "user accounts are not available"}
 	refuseOwnAccount   = &refusal{http.StatusConflict, "own_account_change", "you cannot make this change to your own account"}
 	refuseNoSuchRecord = &refusal{http.StatusNotFound, "not_found", "not found"}
-	refuseBadLink      = &refusal{http.StatusBadRequest, "token_invalid", "the link is not valid"}
 	directoryRefusals  = []struct {
 		err     error
 		refusal *refusal
@@ -489,20 +487,11 @@ func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Requ
 		refuseNoAccounts.write(w)
 		return
 	}
-	connection := s.transport.Describe(r)
-	if !connection.Secure && !connection.Loopback {
-		refuseInsecure.write(w)
-		return
-	}
-	if !s.transport.SameOrigin(connection, r.Header.Get("Origin")) {
-		refuseCSRF.write(w)
-		return
-	}
 	var in struct {
 		Token    string `json:"token"`
 		Password string `json:"password"`
 	}
-	if !decodeAccess(w, r, &in) {
+	if !s.decodePublic(w, r, &in) {
 		return
 	}
 	if in.Token == "" || len(in.Token) > 512 || in.Password == "" {

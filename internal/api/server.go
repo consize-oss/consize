@@ -44,6 +44,7 @@ type Server struct {
 	verificationNow    func() time.Time
 	controller         *safety.Controller
 	auth               *auth.Authorizer
+	now                func() time.Time
 	transport          *session.Transport
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
 	identities        store.IdentityStore
@@ -136,7 +137,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
+	s := &Server{now: time.Now, preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
 	if identities, ok := st.(interface {
 		store.IdentityStore
 		session.Store
