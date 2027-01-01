@@ -49,6 +49,10 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
+| GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
+| POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
+| POST | `/api/service-credentials/{credential_id}/rotate` | `access.manage` | Replace a credential's value; needs a recent confirmation |
+| POST | `/api/service-credentials/{credential_id}/revoke` | `access.manage` | Revoke a credential; needs a recent confirmation |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
 
 ## Health and overview

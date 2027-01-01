@@ -26,6 +26,12 @@ type route struct {
 	handler http.HandlerFunc
 	// session serves one method to a signed-in person, whatever their role.
 	session *sessionRoute
+	// person admits only a signed-in person, never a bearer credential or the
+	// loopback mode.
+	person bool
+	// recent lists the methods that need the person to have confirmed their
+	// identity recently.
+	recent []string
 }
 
 type sessionRoute struct {
@@ -52,6 +58,7 @@ func (s *Server) routes() []route {
 		recovery     = auth.PermissionRecoverChanges
 		policies     = auth.PermissionManagePolicies
 		integrations = auth.PermissionManageIntegrations
+		access       = auth.PermissionManageAccess
 	)
 	readOnly := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodGet, h) }
 	write := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodPost, h) }
@@ -65,6 +72,9 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/sign-in", public: true, handler: write(s.handleSignIn)},
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
+		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, person: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
+		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), person: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
+		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), person: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
@@ -142,6 +152,14 @@ func validateRoutes(routes []route) error {
 			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
 		}
 		seen[rt.pattern] = true
+		if len(rt.recent) > 0 && !rt.person {
+			return fmt.Errorf("route %s needs recent sign-in and so must admit only a person", rt.pattern)
+		}
+		for _, verb := range rt.recent {
+			if _, ok := rt.needs[verb]; !ok {
+				return fmt.Errorf("route %s marks %s recent but does not serve it", rt.pattern, verb)
+			}
+		}
 		for verb, permission := range rt.needs {
 			if !permission.Valid() {
 				return fmt.Errorf("route %s %s has unknown permission %q", verb, rt.pattern, permission)
@@ -213,6 +231,15 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 		if !identity.Can(permission) {
 			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
 			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))
+			return
+		}
+		if rt.person && c.session == nil {
+			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
+			writeConflict(w, http.StatusForbidden, "permission_denied", "sign in as a person to use this operation")
+			return
+		}
+		if slices.Contains(rt.recent, r.Method) && !s.sessions.Recent(*c.session) {
+			refuseNotRecent.write(w)
 			return
 		}
 		ctx = plugin.WithInvocation(ctx, plugin.InvocationIdentity{CorrelationID: correlationFromContext(ctx), Actor: identity.Subject})

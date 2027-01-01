@@ -23,7 +23,13 @@ const (
 	KindToken = "token"
 	KindUser  = "user"
 	KindLocal = "local"
+	// KindService is a managed service credential. It is never a person.
+	KindService = "service_credential"
 )
+
+// ServiceCredentialPrefix begins every managed service credential, so secret
+// scanners can recognize one.
+const ServiceCredentialPrefix = "consize_sc_"
 
 type TokenConfig struct {
 	Subject  string `json:"subject"`
@@ -47,6 +53,10 @@ type Identity struct {
 	Role       string `json:"role"`
 	Kind       string `json:"kind"`
 	CanApprove bool   `json:"can_approve,omitempty"`
+	// Name and Grants are set only for a managed service credential, which
+	// holds the permissions granted to it and no role.
+	Name   string        `json:"name,omitempty"`
+	Grants PermissionSet `json:"grants,omitempty"`
 }
 
 type credential struct {
@@ -65,9 +75,6 @@ func New(cfg Config) (*Authorizer, error) {
 	a := &Authorizer{enabled: cfg.Enabled}
 	if !cfg.Enabled {
 		return a, nil
-	}
-	if len(cfg.Tokens) == 0 {
-		return nil, errors.New("authentication is enabled but no tokens are configured")
 	}
 	seen := map[string]bool{}
 	for _, token := range cfg.Tokens {
@@ -97,17 +104,25 @@ func (a *Authorizer) Authenticate(r *http.Request) (Identity, error) {
 	if !a.enabled {
 		return Identity{Subject: "local-operator", Role: RoleAdmin, Kind: KindLocal}, nil
 	}
-	header := r.Header.Get("Authorization")
-	if !strings.HasPrefix(header, "Bearer ") || strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")) == "" {
+	value, ok := Bearer(r)
+	if !ok {
 		return Identity{}, errors.New("bearer token is required")
 	}
-	presented := sha256.Sum256([]byte(strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))))
+	presented := sha256.Sum256([]byte(value))
 	for _, candidate := range a.credentials {
 		if subtle.ConstantTimeCompare(presented[:], candidate.hash[:]) == 1 {
 			return candidate.identity, nil
 		}
 	}
 	return Identity{}, errors.New("invalid bearer token")
+}
+
+// Bearer returns the value presented in the Authorization header. A credential
+// is read from nowhere else: not a cookie, a query string or a body.
+func Bearer(r *http.Request) (string, bool) {
+	value, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	value = strings.TrimSpace(value)
+	return value, ok && value != ""
 }
 
 // WithIdentity records who is making the request. Only the authorization

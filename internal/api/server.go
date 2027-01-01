@@ -47,7 +47,9 @@ type Server struct {
 	now                func() time.Time
 	transport          *session.Transport
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
-	identities        store.IdentityStore
+	identities store.IdentityStore
+	// Set with the identity store, when it also holds service credentials.
+	credentials       store.ServiceCredentialStore
 	sessions          *session.Manager
 	hasher            *password.Hasher
 	audit             *audit.Writer
@@ -145,6 +147,15 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		if s.hasher, err = password.NewHasher(password.Default, password.DefaultConcurrency, password.DefaultWait); err != nil {
 			return nil, fmt.Errorf("prepare password hashing: %w", err)
 		}
+	}
+	if identities := s.identities; identities != nil {
+		s.credentials, _ = identities.(store.ServiceCredentialStore)
+	}
+	if cfg.Auth.Enabled && len(cfg.Auth.Tokens) == 0 && s.identities == nil {
+		return nil, errors.New("authentication is enabled but no tokens are configured and the store holds no accounts")
+	}
+	if len(cfg.Auth.Tokens) > 0 && cfg.Auth.Enabled {
+		slog.Warn("auth.tokens is deprecated and will be removed in v0.5.0; replace each token with a managed service credential", "configured_tokens", len(cfg.Auth.Tokens))
 	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
@@ -730,7 +741,7 @@ func requestActor(ctx context.Context) audit.Actor {
 	if identity, ok := auth.FromContext(ctx); ok {
 		// A configured API token is a service credential, not a person. A
 		// person is recorded by stable user ID.
-		if identity.Kind == auth.KindToken {
+		if identity.Kind == auth.KindToken || identity.Kind == auth.KindService {
 			return audit.Actor{Type: audit.ActorServiceCredential, ID: identity.Subject}
 		}
 		return audit.Actor{Type: audit.ActorPerson, ID: identity.Subject}

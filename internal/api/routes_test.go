@@ -26,6 +26,10 @@ var routePermissions = []string{
 	"POST /api/auth/setup/verify public",
 	"POST /api/auth/reauthenticate signed-in",
 	"POST /api/account/password signed-in recent",
+	"GET /api/service-credentials access.manage",
+	"POST /api/service-credentials access.manage recent",
+	"POST /api/service-credentials/{id}/rotate access.manage recent",
+	"POST /api/service-credentials/{id}/revoke access.manage recent",
 	"GET /api/dashboard read",
 	"GET /api/resources read",
 	"POST /api/resources integrations.manage",
@@ -107,7 +111,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			got = append(got, sr.method+" "+rt.pattern+" "+level)
 		}
 		for verb, permission := range rt.needs {
-			got = append(got, verb+" "+rt.pattern+" "+string(permission))
+			access := string(permission)
+			if slices.Contains(rt.recent, verb) {
+				access += " recent"
+			}
+			got = append(got, verb+" "+rt.pattern+" "+access)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
@@ -215,7 +223,7 @@ func TestPermissionMatrix(t *testing.T) {
 				want := 403
 				if !served {
 					want = 405
-				} else if slices.Contains(p.expected, permission) {
+				} else if slices.Contains(p.expected, permission) && !rt.person {
 					want = 204
 				}
 				if code := call(verb, bearer(p.name)); code != want || reached != (want == 204) {

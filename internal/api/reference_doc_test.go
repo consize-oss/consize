@@ -107,7 +107,10 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				t.Fatalf("unknown permission %s", required)
 			}
 			for _, role := range roles {
-				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required))
+				// Managing service credentials needs a signed-in person, so
+				// no bearer token may do it.
+				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required)) &&
+					!strings.HasPrefix(documented, "/api/service-credentials")
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
 				if allowed == refused {
