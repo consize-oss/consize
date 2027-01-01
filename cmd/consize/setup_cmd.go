@@ -158,7 +158,7 @@ func runUp(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("Consize API ready on http://%s (pid %d)\n", state.Addr, state.PID)
 	fmt.Printf("logs:   consize logs -config %s\nstatus: consize status -config %s\nstop:   consize down -config %s\n", *configPath, *configPath, *configPath)
-	fmt.Printf("frontend: NEXT_PUBLIC_CONSIZE_API_BASE_URL=http://%s npm run dev (in ui/)\n", state.Addr)
+	fmt.Printf("frontend: CONSIZE_API_URL=http://%s npm run dev (in ui/)\n", state.Addr)
 	return nil
 }
 

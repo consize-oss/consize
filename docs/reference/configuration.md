@@ -83,6 +83,9 @@ every request holds every permission and the server listens only on loopback.
 | `can_approve` | Optional. `true` adds the approval permission to an `operator` |
 | `token_env` | Environment variable holding the token, at least 24 characters |
 
+`auth.public_url` and `auth.trusted_proxies` describe how browsers reach Consize;
+see [Address settings](access.md#address-settings).
+
 Give every entry a different token. Duplicate values are not rejected, and the
 first match decides the identity and role.
 
@@ -93,7 +96,7 @@ a change, so add an `operator` entry for that. It leaves a different
 existing file untouched unless you add `-force`, so check that `auth.enabled` is
 really set.
 
-There are no user accounts, passwords, sessions or OIDC, the bundled UI does not
+Nobody can sign in with an account, password or OIDC yet, the bundled UI does not
 send a token, and one person can both request and approve a change. See
 [SECURITY.md](https://github.com/consize-oss/consize/blob/main/SECURITY.md).
 

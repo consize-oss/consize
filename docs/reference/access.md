@@ -37,6 +37,53 @@ approval. Consize reads tokens at startup, so restart it after changing one.
 With authentication off, Consize listens only on loopback and the local user
 holds every permission.
 
+## Browser sessions
+
+Consize can hold a browser session for a person. Signing in is not available
+yet, so for now only tokens give access. Sessions need the PostgreSQL store.
+
+| Rule | Value |
+|---|---|
+| Ends without activity | 1 hour |
+| Ends regardless of activity | 12 hours |
+| Time to finish multi-factor authentication | 10 minutes |
+
+An open page that refreshes itself counts as activity.
+
+The browser keeps a random token in a cookie that page scripts cannot read.
+Consize stores only its hash. Role changes, disabling an account and revoking a
+session apply to the next request, and sessions survive a restart.
+
+### Address settings
+
+| Setting | Use |
+|---|---|
+| `auth.public_url` | The HTTPS address people open, such as `https://consize.example.com`. Required to make changes from a browser on that address. |
+| `auth.trusted_proxies` | Addresses or CIDR ranges of the UI server and any proxy that connects to the API. Consize reads `X-Forwarded-*` headers only from these. Default: loopback. |
+
+```json
+"auth": {
+  "enabled": true,
+  "public_url": "https://consize.example.com",
+  "trusted_proxies": ["10.0.0.0/16"],
+  "tokens": [{"subject": "admin", "role": "admin", "token_env": "CONSIZE_ADMIN_TOKEN"}]
+}
+```
+
+The UI server has two environment variables, read while it runs:
+
+| Variable | Use |
+|---|---|
+| `CONSIZE_API_URL` | Where the UI server reaches the API. Default: `http://127.0.0.1:8080`. |
+| `CONSIZE_TRUST_PROXY` | Set to `true` only when a proxy in front of the UI sets `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-For` itself, replacing anything the browser sent. |
+
+Only the UI needs to be reachable. Forward its port, or point the ingress at it,
+and it passes `/api` to the API. If you changed the API address at build time
+with `NEXT_PUBLIC_CONSIZE_API_BASE_URL`, set `CONSIZE_API_URL` instead.
+
+Consize gives out a session only on HTTPS or a loopback address. On any other
+address it returns `insecure_transport`.
+
 ## Upgrading
 
 Earlier versions ranked roles, so access changes for existing tokens:
@@ -53,6 +100,12 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | Status | `code` | Meaning |
 |---|---|---|
 | `401` | `not_signed_in` | No credential, or one Consize does not recognize |
+| `401` | `session_expired` | The session ended or was revoked |
 | `403` | `permission_denied` | The caller lacks the permission named in `error` |
+| `403` | `mfa_required`, `mfa_enrolment_required` | The session has not finished multi-factor authentication |
+| `403` | `csrf_failed` | The request did not come from a Consize page |
+| `403` | `insecure_transport` | A session was used over public plain HTTP |
+| `503` | `unavailable` | Consize could not check the session |
 
-A `403` changes nothing and is recorded in the audit history as `access.denied`.
+A refused request changes nothing. `permission_denied` is recorded in the audit
+history as `access.denied`.
