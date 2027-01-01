@@ -4,6 +4,11 @@ description: Get started with Consize to safely identify and optimize cloud, AI 
 
 # Get started
 
+!!! warning "This page describes v0.2"
+    It covers the released v0.2 line, not v0.3 on the `main` branch. v0.3 does not
+    read the `CONSIZE_*` settings shown here and has no login. For v0.3, use the
+    [local quickstart](local-quickstart.md).
+
 Consize helps engineering teams reduce infrastructure waste without turning cost optimization into a production risk.
 
 It analyzes Kubernetes workloads and cloud resources, recommends safer changes, and lets teams either open a reviewable Infrastructure-as-Code pull request or apply a guarded runtime change.

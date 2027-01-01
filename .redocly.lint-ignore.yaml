@@ -1,0 +1,5 @@
+# One entry per deliberate exception. Never generate this file for a whole run.
+openapi/openapi.yaml:
+  # The SSO callback is reached by a provider redirect and only ever redirects.
+  operation-2xx-response:
+    - '#/paths/~1api~1auth~1sso~1callback/get/responses'
