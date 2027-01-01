@@ -107,7 +107,7 @@ Everyone else receives the same events without those details, and without those 
 | Event | Family | Emitted by |
 | --- | --- | --- |
 | `setup.token_issued` | security | identity store |
-| `setup.token_rejected` | security | CON-103 |
+| `setup.token_rejected` | security | API |
 | `setup.token_consumed` | security | identity store |
 | `setup.first_administrator_created` | security | identity store |
 | `sign_in.succeeded` | security | CON-93 |

@@ -24,6 +24,8 @@ type Store struct {
 	Instance store.IdentityInstance
 	// Credentials holds stored hashes by user ID.
 	Credentials map[string]store.PasswordCredential
+	// OneTime holds one-time tokens by their stored hash.
+	OneTime map[string]store.OneTimeToken
 	// Err is returned by every session lookup when set.
 	Err      error
 	sessions map[string]store.Session
@@ -32,7 +34,7 @@ type Store struct {
 
 func New() *Store {
 	return &Store{Now: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), Users: map[string]store.User{},
-		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{}, Credentials: map[string]store.PasswordCredential{},
+		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{}, Credentials: map[string]store.PasswordCredential{}, OneTime: map[string]store.OneTimeToken{},
 		Instance: store.IdentityInstance{LocalSignInEnabled: true}}
 }
 
@@ -167,6 +169,16 @@ func (s *Store) ListUnusedRecoveryCodes(_ context.Context, userID string) ([]sto
 
 func (s *Store) GetIdentityInstance(context.Context) (store.IdentityInstance, error) {
 	return s.Instance, s.Err
+}
+
+func (s *Store) GetOneTimeToken(_ context.Context, purpose string, hash []byte) (store.OneTimeToken, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.OneTime[string(hash)]
+	if !ok || token.Purpose != purpose {
+		return store.OneTimeToken{}, store.ErrIdentityNotFound
+	}
+	return token, nil
 }
 
 func (s *Store) live(session store.Session) bool {
