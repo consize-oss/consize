@@ -41,7 +41,44 @@ type sessionRoute struct {
 	partial bool
 	// recent needs the person to have confirmed their identity recently.
 	recent bool
+	// states lists the session states the route admits, for the routes that
+	// manage MFA. Empty means a fully signed-in session only. It has no effect
+	// with partial, which admits every state.
+	states []session.State
+	// also serves more methods on the same path, each with its own rules.
+	also []sessionRoute
 }
+
+// forMethod returns the rules for a method, or nil if the path does not serve it.
+func (sr *sessionRoute) forMethod(method string) *sessionRoute {
+	if sr == nil {
+		return nil
+	}
+	if sr.method == method {
+		return sr
+	}
+	for i := range sr.also {
+		if sr.also[i].method == method {
+			return &sr.also[i]
+		}
+	}
+	return nil
+}
+
+// all lists the route and the methods served with it.
+func (sr *sessionRoute) all() []*sessionRoute {
+	out := []*sessionRoute{sr}
+	for i := range sr.also {
+		out = append(out, &sr.also[i])
+	}
+	return out
+}
+
+// Sessions that are still setting up MFA may reach the routes that do it.
+var (
+	enrolling = []session.State{session.MFAEnrolmentRequired, session.Active}
+	challenge = []session.State{session.MFARequired}
+)
 
 func get(p auth.Permission) needs  { return needs{http.MethodGet: p} }
 func post(p auth.Permission) needs { return needs{http.MethodPost: p} }
@@ -69,7 +106,15 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/setup/verify", public: true, handler: write(s.handleVerifySetup)},
 		{pattern: "/api/auth/setup", public: true, handler: write(s.handleSetup)},
 		{pattern: "/api/auth/sign-in", public: true, handler: write(s.handleSignIn)},
-		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate}},
+		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate, states: enrolling}},
+		{pattern: "/api/auth/mfa/factors", session: &sessionRoute{method: http.MethodGet, handler: s.handleListFactors, states: enrolling}},
+		{pattern: "/api/auth/mfa/totp", session: &sessionRoute{method: http.MethodPost, handler: s.handleStartTOTP, states: enrolling, recent: true}},
+		{pattern: "/api/auth/mfa/totp/confirm", session: &sessionRoute{method: http.MethodPost, handler: s.handleConfirmTOTP, states: enrolling, recent: true}},
+		{pattern: "/api/auth/mfa/factors/{id}", session: &sessionRoute{method: http.MethodPatch, handler: s.handleRenameFactor,
+			also: []sessionRoute{{method: http.MethodDelete, handler: s.handleRemoveFactor, recent: true}}}},
+		{pattern: "/api/auth/mfa/recovery-codes", session: &sessionRoute{method: http.MethodPost, handler: s.handleNewRecoveryCodes, recent: true}},
+		{pattern: "/api/auth/mfa/challenge", session: &sessionRoute{method: http.MethodPost, handler: s.handleChallenge, states: challenge}},
+		{pattern: "/api/auth/mfa/recovery", session: &sessionRoute{method: http.MethodPost, handler: s.handleRecoveryCode, states: challenge}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
 		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, signedIn: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
 		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
@@ -140,9 +185,16 @@ func (s *Server) routes() []route {
 func validateRoutes(routes []route) error {
 	seen := map[string]bool{}
 	for _, rt := range routes {
-		if sr := rt.session; sr != nil {
-			if rt.pattern == "" || sr.method == "" || sr.handler == nil || rt.public || len(rt.needs) > 0 || rt.handler != nil || sr.partial && sr.recent || seen[rt.pattern] {
+		if rt.session != nil {
+			if rt.pattern == "" || rt.public || len(rt.needs) > 0 || rt.handler != nil || seen[rt.pattern] {
 				return fmt.Errorf("route %q for a session must declare only that", rt.pattern)
+			}
+			methods := map[string]bool{}
+			for _, sr := range rt.session.all() {
+				if sr.method == "" || sr.handler == nil || sr.partial && (sr.recent || len(sr.states) > 0) || methods[sr.method] || len(sr.also) > 0 && sr != rt.session {
+					return fmt.Errorf("route %q for a session must declare only that", rt.pattern)
+				}
+				methods[sr.method] = true
 			}
 			seen[rt.pattern] = true
 			continue
@@ -187,7 +239,9 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 		methods = append(methods, verb)
 	}
 	if rt.session != nil {
-		methods = append(methods, rt.session.method)
+		for _, sr := range rt.session.all() {
+			methods = append(methods, sr.method)
+		}
 	}
 	slices.Sort(methods)
 	allow := strings.Join(methods, ", ")
@@ -200,9 +254,15 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 			return
 		}
 		identity := c.identity
-		if c.session != nil && (rt.session == nil || !rt.session.partial) {
-			if partial := partialRefusals[c.session.State]; c.session.State != session.Active {
-				partial.write(w)
+		// The rules of the method asked for. For a method the path does not
+		// serve, the first method's rules decide who is told it is unavailable.
+		gate := rt.session.forMethod(r.Method)
+		if gate == nil {
+			gate = rt.session
+		}
+		if c.session != nil {
+			if refused := gateState(gate, c.session.State); refused != nil {
+				refused.write(w)
 				return
 			}
 		}
@@ -221,7 +281,7 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		if sr := rt.session; sr != nil {
+		if sr := gate; sr != nil {
 			if !sr.partial && c.session == nil {
 				refuseNotSignedIn.write(w)
 				return
@@ -250,6 +310,26 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 		ctx = plugin.WithInvocation(ctx, plugin.InvocationIdentity{CorrelationID: correlationFromContext(ctx), Actor: identity.Subject})
 		rt.handler(w, r.WithContext(audit.WithActor(ctx, requestActor(ctx))))
 	})
+}
+
+// gateState decides whether a session in this state may reach a route. Only a
+// session operation marked partial admits every state; an MFA route admits the
+// states it lists; everything else needs a fully signed-in session.
+func gateState(rule *sessionRoute, state session.State) *refusal {
+	switch {
+	case rule != nil && rule.partial:
+		return nil
+	case rule != nil && len(rule.states) > 0:
+		if slices.Contains(rule.states, state) {
+			return nil
+		}
+		if state == session.Active {
+			return refuseNoChallenge
+		}
+	case state == session.Active:
+		return nil
+	}
+	return partialRefusals[state]
 }
 
 // recordDenial keeps a refused request in the audit history. The request stays

@@ -37,7 +37,7 @@ func (p *Postgres) rotateSession(ctx context.Context, q identityQuerier, r Sessi
 	if err := validateTokenHash(r.NewTokenHash); err != nil {
 		return Session{}, err
 	}
-	if r.MFAState != MFANotRequired && r.MFAState != MFAPending && r.MFAState != MFAVerified {
+	if r.MFAState != MFANotRequired && r.MFAState != MFAPending && r.MFAState != MFAVerified && r.MFAState != MFARecovered {
 		return Session{}, fmt.Errorf("%w: unknown MFA state", ErrInvalidIdentityInput)
 	}
 	now := p.identityNow()
