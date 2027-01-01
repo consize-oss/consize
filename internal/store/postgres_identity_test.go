@@ -829,3 +829,74 @@ func TestPostgresIdentityErrorsCarryNeitherCredentialsNorConnectionSecrets(t *te
 		t.Fatalf("the postgres store must satisfy IdentityStore: %v", err)
 	}
 }
+
+// Whichever write fails, the token stays usable and no part of the account is
+// kept.
+func TestPostgresIdentityFailedSetupChangesNothing(t *testing.T) {
+	ctx, st := context.Background(), identityTestStore(t)
+	hash, _ := identityTestToken(t, st, PurposeSetup, "", time.Hour)
+	input := FirstAdministrator{SetupTokenHash: hash, Username: "root", Email: "root@example.com", PasswordHash: fixturePasswordHash}
+	if _, err := st.pool.Exec(ctx, `CREATE FUNCTION fail_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"one_time_tokens", "users", "password_credentials", "identity_instance", "audit_events"} {
+		if _, err := st.pool.Exec(ctx, `CREATE TRIGGER fail_write BEFORE INSERT OR UPDATE ON `+table+` FOR EACH ROW EXECUTE FUNCTION fail_write()`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateFirstAdministrator(ctx, input); err == nil || errors.Is(err, ErrSetupCompleted) || errors.Is(err, ErrSingleUseInvalid) {
+			t.Errorf("%s failed, but setup returned %v", table, err)
+		}
+		if _, err := st.pool.Exec(ctx, `DROP TRIGGER fail_write ON `+table); err != nil {
+			t.Fatal(err)
+		}
+		token, err := st.GetOneTimeToken(ctx, PurposeSetup, hash)
+		if err != nil || token.UsedAt != nil || token.RevokedAt != nil {
+			t.Errorf("after %s failed the token is %+v, %v", table, token, err)
+		}
+		var users, completions int
+		if err := st.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM audit_events WHERE event_type = 'setup.completed')`).Scan(&users, &completions); err != nil || users != 0 || completions != 0 {
+			t.Errorf("after %s failed: %d users, %d events, %v", table, users, completions, err)
+		}
+		if instance, err := st.GetIdentityInstance(ctx); err != nil || instance.SetupCompletedAt != nil {
+			t.Errorf("after %s failed: %+v %v", table, instance, err)
+		}
+	}
+	if _, err := st.CreateFirstAdministrator(ctx, input); err != nil {
+		t.Fatalf("the token no longer works: %v", err)
+	}
+}
+
+func TestPostgresIdentitySetupTokenExpiresByTheStoreClock(t *testing.T) {
+	ctx, st := context.Background(), identityTestStore(t)
+	start := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return start }
+	hash, _ := identityTestToken(t, st, PurposeSetup, "", SetupLifetime)
+	input := FirstAdministrator{SetupTokenHash: hash, Username: "root", Email: "root@example.com", PasswordHash: fixturePasswordHash}
+	if _, err := st.GetOneTimeToken(ctx, PurposeInvitation, hash); !errors.Is(err, ErrIdentityNotFound) {
+		t.Fatalf("a setup token was found as an invitation: %v", err)
+	}
+	st.now = func() time.Time { return start.Add(SetupLifetime) }
+	if _, err := st.CreateFirstAdministrator(ctx, input); !errors.Is(err, ErrSingleUseInvalid) {
+		t.Fatalf("an expired token was accepted: %v", err)
+	}
+	st.now = func() time.Time { return start.Add(SetupLifetime - time.Second) }
+	if _, err := st.CreateFirstAdministrator(ctx, input); err != nil {
+		t.Fatalf("a live token was refused: %v", err)
+	}
+}
+
+// Tokens issued at the same moment replace each other, so one is left.
+func TestPostgresIdentityConcurrentSetupTokensLeaveOne(t *testing.T) {
+	ctx, st := context.Background(), identityTestStore(t)
+	errs := runTogether(8, func(i int) error {
+		_, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: fixtureHash(byte(i + 1)), ExpiresAt: st.now().Add(time.Hour)})
+		return err
+	})
+	if ok, failures := countErrors(errs); ok != 8 {
+		t.Fatalf("%d issued: %v", ok, failures)
+	}
+	var live, events int
+	if err := st.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM one_time_tokens WHERE revoked_at IS NULL), (SELECT count(*) FROM audit_events WHERE event_type = 'setup.token_issued')`).Scan(&live, &events); err != nil || live != 1 || events != 8 {
+		t.Fatalf("%d live tokens, %d events, %v", live, events, err)
+	}
+}

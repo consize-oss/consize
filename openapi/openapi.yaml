@@ -938,10 +938,7 @@ paths:
       tags: [Access]
       operationId: verifySetupToken
       summary: "Check a setup token"
-      description: "Planned in CON-103, not served yet. Checks the token without consuming it."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-103
+      description: "Checks the token without consuming it."
       x-consize-access: public
       security: []
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SetupTokenRequest"}}}}
@@ -949,8 +946,8 @@ paths:
         '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SetupTokenCheck"}, "example": {"expires_at": "2027-01-01T21:00:00Z"}}}}
         '400': {"description": "token_invalid or invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_invalid": {"$ref": "#/components/examples/token_invalid"}, "invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '403': {"description": "insecure_transport or csrf_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"insecure_transport": {"$ref": "#/components/examples/insecure_transport"}, "csrf_failed": {"$ref": "#/components/examples/csrf_failed"}}}}}
-        '409': {"description": "setup_complete", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"setup_complete": {"$ref": "#/components/examples/setup_complete"}}}}}
-        '410': {"description": "token_expired or token_used", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_expired": {"$ref": "#/components/examples/token_expired"}, "token_used": {"$ref": "#/components/examples/token_used"}}}}}
+        '409': {"description": "setup_complete or feature_not_configured", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"setup_complete": {"$ref": "#/components/examples/setup_complete"}, "feature_not_configured": {"$ref": "#/components/examples/feature_not_configured"}}}}}
+        '410': {"description": "token_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_expired": {"$ref": "#/components/examples/token_expired"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/auth/setup:
@@ -958,10 +955,7 @@ paths:
       tags: [Access]
       operationId: createFirstAdministrator
       summary: "Create the first administrator"
-      description: "Planned in CON-103, not served yet. Consumes the token and creates the account in one transaction. It does not sign in; open the sign-in screen next."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-103
+      description: "Consumes the token and creates the account in one transaction. It does not sign in; open the sign-in screen next."
       x-consize-access: public
       security: []
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SetupRequest"}}}}
@@ -969,8 +963,8 @@ paths:
         '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SetupResult"}, "example": {"username": "sam", "verification_email_sent": false}}}}
         '400': {"description": "token_invalid or invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_invalid": {"$ref": "#/components/examples/token_invalid"}, "invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '403': {"description": "insecure_transport or csrf_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"insecure_transport": {"$ref": "#/components/examples/insecure_transport"}, "csrf_failed": {"$ref": "#/components/examples/csrf_failed"}}}}}
-        '409': {"description": "setup_complete", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"setup_complete": {"$ref": "#/components/examples/setup_complete"}}}}}
-        '410': {"description": "token_expired or token_used", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_expired": {"$ref": "#/components/examples/token_expired"}, "token_used": {"$ref": "#/components/examples/token_used"}}}}}
+        '409': {"description": "setup_complete or feature_not_configured", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"setup_complete": {"$ref": "#/components/examples/setup_complete"}, "feature_not_configured": {"$ref": "#/components/examples/feature_not_configured"}}}}}
+        '410': {"description": "token_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_expired": {"$ref": "#/components/examples/token_expired"}}}}}
         '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}

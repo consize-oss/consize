@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -635,8 +637,9 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 	err := p.identityTx(ctx, "create token", func(tx pgx.Tx) error {
 		now := p.identityNow()
 		if input.Purpose == PurposeSetup {
+			// The lock makes simultaneous requests replace each other in turn.
 			var completed *time.Time
-			if err := tx.QueryRow(ctx, `SELECT setup_completed_at FROM identity_instance FOR SHARE`).Scan(&completed); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT setup_completed_at FROM identity_instance FOR UPDATE`).Scan(&completed); err != nil {
 				return err
 			}
 			if completed != nil {
@@ -648,10 +651,41 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 			}
 		}
 		token, err := insertToken(ctx, tx, input, now)
+		if err != nil {
+			return err
+		}
 		out = token
-		return err
+		if input.Purpose != PurposeSetup {
+			return nil
+		}
+		actor, ok := audit.ActorFromContext(ctx)
+		if !ok {
+			actor = audit.Actor{Type: "service", ID: "consize"}
+		}
+		return insertAuditEvent(ctx, tx, setupEvent(ctx, "setup.token_issued", "token_issued", "Setup token issued; any earlier one stopped working", actor, now))
 	})
 	return out, err
+}
+
+func (p *Postgres) GetOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error) {
+	if err := validateTokenHash(hash); err != nil {
+		return OneTimeToken{}, ErrIdentityNotFound
+	}
+	token, err := scanToken(p.pool.QueryRow(ctx, `SELECT `+singleUseColumns+` FROM one_time_tokens WHERE token_hash = $1 AND purpose = $2`, hash, purpose))
+	return token, identityFailure("get token", err)
+}
+
+// setupEvent is written in the transaction it describes, so neither can exist
+// without the other.
+func setupEvent(ctx context.Context, kind, reason, summary string, actor audit.Actor, now time.Time) audit.Event {
+	id := uuid.NewString()
+	correlation := audit.CorrelationFromContext(ctx)
+	if correlation == "" {
+		correlation = id
+	}
+	return audit.Event{ID: id, IdempotencyKey: id, Type: kind, Family: audit.FamilySecurity, Kind: audit.KindOutcome, SchemaVersion: audit.SchemaVersion,
+		Timestamp: now, RecordedAt: now, Actor: actor, Source: "identity", CorrelationID: correlation,
+		Result: audit.ResultSucceeded, Severity: audit.SeverityInfo, Visibility: audit.VisibilitySummary, ReasonCode: reason, Summary: summary}
 }
 
 func (p *Postgres) ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error) {
@@ -813,7 +847,8 @@ func (p *Postgres) CreateFirstAdministrator(ctx context.Context, input FirstAdmi
 			return err
 		}
 		out = user
-		return nil
+		return insertAuditEvent(ctx, tx, setupEvent(ctx, "setup.completed", "setup_completed", "First administrator created; setup is closed",
+			audit.Actor{Type: "user", ID: user.ID}, now))
 	})
 	return out, err
 }

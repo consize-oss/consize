@@ -44,6 +44,8 @@ checked, so enable authentication even on loopback.
 | --- | --- | --- | --- |
 | GET | `/api/auth/status` | public | What a sign-in page needs to show |
 | GET | `/api/auth/session` | any caller | Who is calling and their permissions |
+| POST | `/api/auth/setup/verify` | public | Check a setup token without using it |
+| POST | `/api/auth/setup` | public | Create the first administrator |
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |

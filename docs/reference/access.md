@@ -40,9 +40,41 @@ holds every permission.
 ## Browser sessions
 
 A person signs in with a username or email address and a password, and gets a
-browser session. This needs the PostgreSQL store. There is no default account
-or password, and creating accounts is not available yet, so for now only tokens
-give access.
+browser session. This needs authentication turned on and the PostgreSQL store.
+
+### Create the first administrator
+
+There is no default account or password. Create a setup token where Consize runs:
+
+```sh
+export CONSIZE_DATABASE_URL=...   # the same database Consize uses
+consize setup-token
+```
+
+The token is shown once, works once, and lasts 1 hour. Running the command again
+replaces it. Consize stores only its hash, and records in the audit history that
+one was issued.
+
+Setup has no page in the bundled UI yet. Until it does, call the API through a
+port-forward or your HTTPS address. Replace the values, and set `Origin` to the
+address you use:
+
+```sh
+curl http://127.0.0.1:8080/api/auth/setup \
+  -H 'Origin: http://127.0.0.1:8080' -H 'Content-Type: application/json' \
+  --data @setup.json
+```
+
+`setup.json` holds `token`, `username`, `email` and `password`. Delete it
+afterwards. If anything is refused, no account is created and the token still
+works.
+
+Setup then closes for good, even if every administrator is later disabled. The
+new administrator signs in, and must set up multi-factor authentication before
+anything else. That step is not available yet, so keep an `admin` token
+configured for now.
+
+### Session rules
 
 | Rule | Value |
 |---|---|
@@ -124,7 +156,10 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `403` | `mfa_required`, `mfa_enrolment_required` | The session has not finished multi-factor authentication |
 | `403` | `recent_authentication_required` | Confirm your identity, then try again |
 | `403` | `csrf_failed` | The request did not come from a Consize page |
-| `403` | `insecure_transport` | A session was used over public plain HTTP |
+| `403` | `insecure_transport` | Sign-in, setup or a session was used over public plain HTTP |
+| `400` | `token_invalid` | The setup token is wrong, or a newer one replaced it |
+| `410` | `token_expired` | The setup token is more than 1 hour old |
+| `409` | `setup_complete` | The first administrator already exists |
 | `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
 | `422` | `validation_failed` | A field needs attention; see `violations` |
 | `503` | `unavailable` | Consize could not check the session or password |

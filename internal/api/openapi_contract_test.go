@@ -36,7 +36,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"GET /api/auth/status", "GET /api/auth/session", "POST /api/auth/sign-out",
-		"POST /api/auth/sign-in", "POST /api/auth/reauthenticate", "POST /api/account/password",
+		"POST /api/auth/sign-in", "POST /api/auth/setup", "POST /api/auth/setup/verify", "POST /api/auth/reauthenticate", "POST /api/account/password",
 		"GET /api/action-records", "GET /api/actions", "GET /api/audit", "GET /api/audit/export",
 		"GET /api/audit/health", "GET /api/audit/integrity", "GET /api/dashboard", "GET /api/health", "GET /api/jobs",
 		"GET /api/discovery/runs", "POST /api/discovery/runs", "GET /api/evidence/collections", "POST /api/evidence/collections", "GET /api/evidence/quality", "GET /api/plugins", "GET /api/resources", "GET /api/resources/inventory", "POST /api/discovery",

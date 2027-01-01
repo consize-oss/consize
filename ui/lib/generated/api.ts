@@ -831,7 +831,7 @@ export interface paths {
         put?: never;
         /**
          * Check a setup token
-         * @description Planned in CON-103, not served yet. Checks the token without consuming it.
+         * @description Checks the token without consuming it.
          */
         post: operations["verifySetupToken"];
         delete?: never;
@@ -851,7 +851,7 @@ export interface paths {
         put?: never;
         /**
          * Create the first administrator
-         * @description Planned in CON-103, not served yet. Consumes the token and creates the account in one transaction. It does not sign in; open the sign-in screen next.
+         * @description Consumes the token and creates the account in one transaction. It does not sign in; open the sign-in screen next.
          */
         post: operations["createFirstAdministrator"];
         delete?: never;
@@ -5366,7 +5366,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description setup_complete */
+            /** @description setup_complete or feature_not_configured */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -5376,7 +5376,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description token_expired or token_used */
+            /** @description token_expired */
             410: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -5458,7 +5458,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description setup_complete */
+            /** @description setup_complete or feature_not_configured */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -5468,7 +5468,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description token_expired or token_used */
+            /** @description token_expired */
             410: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
