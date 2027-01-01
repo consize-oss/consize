@@ -62,6 +62,7 @@ func TestSetupTokenStates(t *testing.T) {
 	both := func(what string, status int, code, token string) {
 		t.Helper()
 		for _, path := range []string{verifyPath, setupPath} {
+			clear(st.Limits)
 			w := do(s, sendJSON(path, "", bodyFor(path, token)))
 			refused(t, what+" "+path, w, status, code)
 			if w.Header().Get("Cache-Control") != "no-store" {
@@ -218,7 +219,7 @@ func TestPostgresSetupFromStartToFinish(t *testing.T) {
 			defer group.Done()
 			body := setupBody(value)
 			body["username"], body["email"] = fmt.Sprintf("sam%d", i), fmt.Sprintf("sam%d@example.com", i)
-			w := do(s, sendJSON(setupPath, "", body))
+			w := do(s, sendJSON(setupPath, "", body, from(fmt.Sprintf("203.0.113.%d", i+1))...))
 			codes[i] = w.Code
 			if w.Code == 201 {
 				if got := strings.TrimSpace(w.Body.String()); got != fmt.Sprintf(`{"username":"sam%d","verification_email_sent":false}`, i) {

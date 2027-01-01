@@ -312,9 +312,40 @@ func TestIsolatedEvidencePipelineQualification(t *testing.T) {
 		if err != nil || manual.ID != captured.ID {
 			t.Fatal("manual and scheduled windows duplicated", err)
 		}
+		// A tick above may have queued the next scheduled window, which would refuse
+		// the request below as overlapping. Finish queued work without adding more.
+		unscheduled := settings
+		unscheduled.Config.Enabled = false
+		drain, err := collection.New(st, st, manager, unscheduled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var open []store.Collection
+		waitLive(t, ctx, "queued collections finish", func() bool {
+			if err := drain.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			all, err := st.ListCollections(ctx, store.CollectionQuery{ResourceID: target.ID, Limit: 100})
+			if err != nil {
+				t.Fatal(err)
+			}
+			open = open[:0]
+			for _, job := range all {
+				if !store.CollectionTerminal(job.State) {
+					open = append(open, job)
+				}
+			}
+			return len(open) == 0
+		})
 		restartEnd := time.Now().UTC().Add(-time.Second).Truncate(time.Millisecond)
 		pending, err := collector.Request(ctx, target.ID, "qualification", restartEnd)
 		if err != nil {
+			all, _ := st.ListCollections(ctx, store.CollectionQuery{ResourceID: target.ID, Limit: 100})
+			for _, job := range all {
+				if !store.CollectionTerminal(job.State) {
+					t.Log("open collection", job.ID, job.State, job.Trigger, job.WindowStart, job.WindowEnd)
+				}
+			}
 			t.Fatal(err)
 		}
 		if _, err = st.ClaimCollection(ctx, pending.ID, "qualification-interrupted", time.Second); err != nil {

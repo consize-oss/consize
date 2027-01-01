@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/consize-oss/consize/internal/limit"
 )
 
 const (
@@ -46,6 +48,8 @@ type Config struct {
 	PublicURL string `json:"public_url,omitempty"`
 	// TrustedProxies lists the addresses whose X-Forwarded-* headers count.
 	TrustedProxies []string `json:"trusted_proxies,omitempty"`
+	// Limits adjusts how guessing is slowed down. It cannot be turned off.
+	Limits limit.Config `json:"limits,omitzero"`
 }
 
 type Identity struct {
