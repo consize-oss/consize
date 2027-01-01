@@ -75,8 +75,41 @@ func Send(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return &SendError{Reason: ReasonRejected, Permanent: true}
 	}
+	return withServer(ctx, s, sender, func(client *smtp.Client) error {
+		if err := client.Mail(sender); err != nil {
+			return failure(ReasonRejected, err)
+		}
+		if err := client.Rcpt(recipient); err != nil {
+			return failure(ReasonRejected, err)
+		}
+		w, err := client.Data()
+		if err != nil {
+			return failure(ReasonRejected, err)
+		}
+		if _, err := w.Write(body); err != nil {
+			return failure(ReasonRejected, err)
+		}
+		if err := w.Close(); err != nil {
+			return failure(ReasonRejected, err)
+		}
+		return nil
+	})
+}
+
+// Check connects, encrypts and signs in, and sends no message.
+func Check(ctx context.Context, s Settings) error {
+	sender, err := address(s.SenderAddress)
+	if err != nil {
+		return &SendError{Reason: ReasonSettings}
+	}
+	return withServer(ctx, s, sender, func(*smtp.Client) error { return nil })
+}
+
+// withServer gives use a connection that is encrypted and signed in.
+func withServer(ctx context.Context, s Settings, sender string, use func(*smtp.Client) error) error {
 	secure := &tls.Config{ServerName: strings.TrimSuffix(s.Host, "."), MinVersion: tls.VersionTLS12}
 	if s.CACertificate != "" {
+		var err error
 		if secure.RootCAs, err = x509.SystemCertPool(); err != nil {
 			secure.RootCAs = x509.NewCertPool()
 		}
@@ -140,23 +173,10 @@ func Send(ctx context.Context, s Settings, m Message) error {
 			return failure(ReasonAuthentication, err)
 		}
 	}
-	if err := client.Mail(sender); err != nil {
-		return failure(ReasonRejected, err)
+	if err := use(client); err != nil {
+		return err
 	}
-	if err := client.Rcpt(recipient); err != nil {
-		return failure(ReasonRejected, err)
-	}
-	w, err := client.Data()
-	if err != nil {
-		return failure(ReasonRejected, err)
-	}
-	if _, err := w.Write(body); err != nil {
-		return failure(ReasonRejected, err)
-	}
-	if err := w.Close(); err != nil {
-		return failure(ReasonRejected, err)
-	}
-	// It is accepted; how the connection ends does not change that.
+	// The work is done; how the connection ends does not change that.
 	_ = client.Quit()
 	return nil
 }
