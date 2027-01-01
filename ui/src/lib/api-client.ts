@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { problemSchema } from "@/schemas";
 
 export class ApiError extends Error {
@@ -8,6 +8,31 @@ export class ApiError extends Error {
   ) {
     super(problem?.title ?? (status === 0 ? "Network unreachable" : `Request failed (${status})`));
   }
+
+  // The contract's stable reason. Branch on this, never on the message.
+  get code(): string | undefined {
+    return this.problem?.code;
+  }
+}
+
+// The authentication operations answer with { error, code }.
+const accessErrorSchema = z.object({ error: z.string(), code: z.string() });
+
+const SESSION_ENDED = new Set(["not_signed_in", "session_expired"]);
+const sessionEndedListeners = new Set<() => void>();
+
+// Called whenever a request shows the session is over. Listeners must expect
+// one call per failed request and act once.
+export function onSessionEnded(listener: () => void): () => void {
+  sessionEndedListeners.add(listener);
+  return () => sessionEndedListeners.delete(listener);
+}
+
+// The API sets this cookie for the page to copy into a header on changes.
+function csrfHeaders(): Record<string, string> {
+  if (typeof document === "undefined") return {};
+  const csrf = /(?:^|;\s*)consize_csrf=([^;]*)/.exec(document.cookie)?.[1];
+  return csrf ? { "X-Consize-CSRF": csrf } : {};
 }
 
 // Ensure development mocks are ready before retrying API requests.
@@ -42,8 +67,18 @@ export function reloadForMockConnectionFailure(error: unknown): boolean {
 async function readApiResponse<T>(res: Response, schema: z.ZodType<T>): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => undefined);
-    const parsed = problemSchema.safeParse(body);
-    throw new ApiError(res.status, parsed.success ? parsed.data : undefined);
+    const problem = problemSchema.safeParse(body);
+    const access = accessErrorSchema.safeParse(body);
+    const error = new ApiError(
+      res.status,
+      problem.success ? problem.data
+        : access.success ? { title: access.data.error, status: res.status, code: access.data.code }
+          : undefined,
+    );
+    if (res.status === 401 && SESSION_ENDED.has(error.code ?? "")) {
+      sessionEndedListeners.forEach((listener) => listener());
+    }
+    throw error;
   }
 
   let json: unknown;
@@ -75,14 +110,38 @@ export async function apiGet<T>(path: string, schema: z.ZodType<T>, signal?: Abo
   return readApiResponse(res, schema);
 }
 
-// Commands such as discovery use POST without a request body.
-export async function apiPost<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
-  let res: Response;
+type Method = "POST" | "PUT" | "PATCH" | "DELETE";
+
+async function send(method: Method, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+  const headers = { ...csrfHeaders(), ...(body === undefined ? {} : { "Content-Type": "application/json" }) };
   try {
     await prepareApiRetry();
-    res = await fetch(path, { method: "POST", signal, cache: "no-store" });
+    return await fetch(path, {
+      method,
+      signal,
+      cache: "no-store",
+      ...(Object.keys(headers).length ? { headers } : {}),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
   } catch {
     throw new ApiError(0);
   }
-  return readApiResponse(res, schema);
+}
+
+// Commands such as discovery use POST without a request body.
+export async function apiPost<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+  return readApiResponse(await send("POST", path, undefined, signal), schema);
+}
+
+// A change with a JSON body.
+export async function apiSend<T>(
+  method: Method, path: string, schema: z.ZodType<T>, body?: unknown, signal?: AbortSignal,
+): Promise<T> {
+  return readApiResponse(await send(method, path, body, signal), schema);
+}
+
+// A change answered with 204 and no body, such as signing out.
+export async function apiCommand(method: Method, path: string, body?: unknown, signal?: AbortSignal): Promise<void> {
+  const res = await send(method, path, body, signal);
+  if (!res.ok) await readApiResponse(res, z.never());
 }
