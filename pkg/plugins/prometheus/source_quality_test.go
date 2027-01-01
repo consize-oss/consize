@@ -50,7 +50,7 @@ func TestSourceQualityCountsActualScrapesNotEvaluations(t *testing.T) {
 		inventory.Points[i].Value = 1
 	}
 	facts := mappedCollection{inventory: MapSeries(mapResource(), "inventory", []Series{inventory}, OwnershipSeries{}, MappingConfig{})}
-	encoded, identity, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), facts, MappingResult{Status: "mapped"})
+	encoded, identity, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), facts, MappingResult{Status: "mapped"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestSourceQualityDoesNotTurnRepeatedOrInvalidSamplesIntoCoverage(t *testing
 			raw := sourceObservationSeries(values)
 			client := &sourceObservationClient{series: []Series{raw}}
 			p := NewWithClient(client, Config{Step: 4 * time.Second, SourceScrapeInterval: 2 * time.Second, SourceTimestampQueries: map[string]string{"cpu_cores": "timestamp(fixture_source)"}})
-			encoded, _, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), mappedCollection{}, MappingResult{Status: "mapped"})
+			encoded, _, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), mappedCollection{}, MappingResult{Status: "mapped"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +107,7 @@ func TestSourceQualityUsesSignalCadenceAndCopiesConfiguration(t *testing.T) {
 	p := NewWithClient(client, cfg)
 	intervals["cpu_cores"] = time.Hour
 	queries["cpu_cores"] = "changed"
-	encoded, _, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), mappedCollection{}, MappingResult{Status: "mapped"})
+	encoded, _, err := p.sourceQuality(context.Background(), mapResource(), "cpu_cores", "", mapAt, mapAt.Add(4*time.Second), mappedCollection{}, MappingResult{Status: "mapped"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

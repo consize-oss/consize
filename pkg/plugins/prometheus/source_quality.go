@@ -16,7 +16,7 @@ import (
 // Source timestamp queries must preserve the original scrape timestamp as their
 // VALUE (timestamp(raw_selector), before joins/arithmetic). Query evaluation
 // timestamps are deliberately not used as evidence of independent observations.
-func (p *Plugin) sourceQuality(ctx context.Context, res resource.Resource, key, scope string, start, end time.Time, facts mappedCollection, mapping MappingResult) (string, string, error) {
+func (p *Plugin) sourceQuality(ctx context.Context, res resource.Resource, key, scope string, start, end time.Time, facts mappedCollection, mapping MappingResult, history []deploymentState) (string, string, error) {
 	configured := p.sourceTimestampQueries[key]
 	if configured == "" {
 		return "", "", nil
@@ -112,6 +112,7 @@ func (p *Plugin) sourceQuality(ctx context.Context, res resource.Resource, key, 
 	if maximumGap > 0 {
 		result.SourceMaxGap = maximumGap.String()
 	}
+	p.applyTopology(&result, res, history, facts.inventory.Series, mapped.Series, first, last)
 	encoded, err := quality.EncodeContext(result)
 	return encoded, identity, err
 }
