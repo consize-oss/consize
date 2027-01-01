@@ -622,6 +622,7 @@ func (c *Controller) saveAt(ctx context.Context, job store.Job, state, message s
 	}
 	job.Attempts = 0
 	job.NextRun = next
+	job.Outcome = store.JobOutcome(job)
 	// A run that is still collecting ends with the verification phase, so health
 	// never reports a pending verification for a job that has moved on.
 	if run := job.VerificationRun; run != nil && !run.State.Terminal() && state != "verifying" {
@@ -642,7 +643,7 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 	}
 	if !job.Deadline.IsZero() && !c.now().Before(job.Deadline) {
 		if job.State == "verifying" || job.State == "waiting_rollout" || job.State == "applying" {
-			return c.fail(ctx, job, "timeout: "+retryMessage(job.FailureCode), job.Verification.RollbackOnTimeout)
+			return c.fail(ctx, job, store.TriggerDeadlineExceeded, "timeout: "+retryMessage(job.FailureCode), job.Verification.RollbackOnTimeout)
 		}
 		return c.save(ctx, job, "manual_intervention", "Recovery deadline exceeded: "+retryMessage(job.FailureCode))
 	}
@@ -651,7 +652,19 @@ func (c *Controller) retry(ctx context.Context, job store.Job, err error) error 
 	return c.st.SaveJob(ctx, job, "Retry scheduled: "+retryMessage(job.FailureCode))
 }
 
-func (c *Controller) fail(ctx context.Context, job store.Job, message string, rollback bool) error {
+// fail records the decision before any restoration starts, so retries and
+// restarts find one request rather than making another.
+func (c *Controller) fail(ctx context.Context, job store.Job, trigger, message string, rollback bool) error {
+	if job.Rollback == nil {
+		response := store.RollbackManual
+		if rollback {
+			response = store.RollbackAutomatic
+		}
+		job.Rollback = &store.RollbackDecision{Version: store.RollbackDecisionVersion, Response: response, Trigger: trigger, Reason: message, DecidedAt: c.now().UTC()}
+		if job.VerificationRun != nil {
+			job.Rollback.RunID = job.VerificationRun.ID
+		}
+	}
 	if !rollback {
 		return c.save(ctx, job, "manual_intervention", message+"; policy requires manual recovery")
 	}
@@ -747,7 +760,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		if job.State == "rollback_pending" || job.State == "rolling_back" || job.State == "rollback_verifying" {
 			return c.save(ctx, job, "manual_intervention", "Rollback deadline exceeded; recovery requires operator attention")
 		}
-		return c.fail(ctx, job, "Action or verification deadline exceeded", job.Verification.RollbackOnTimeout)
+		return c.fail(ctx, job, store.TriggerDeadlineExceeded, "Action or verification deadline exceeded", job.Verification.RollbackOnTimeout)
 	}
 	switch job.State {
 	case "prepared":
@@ -832,7 +845,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		return c.save(ctx, job, "waiting_rollout", "Apply reconciled; waiting for workload readiness")
 	case "waiting_rollout":
 		if state != plugin.StateApplied {
-			return c.fail(ctx, job, "Applied state no longer present", job.Verification.RollbackOnFailure)
+			return c.fail(ctx, job, store.TriggerAppliedStateLost, "Applied state no longer present", job.Verification.RollbackOnFailure)
 		}
 		if err := recovery.Ready(ctx, job.Plan); err != nil {
 			return c.retry(ctx, job, err)
@@ -849,7 +862,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		}
 		if err := recovery.Ready(ctx, job.Plan); err != nil {
 			if !rollback {
-				return c.fail(ctx, job, "Workload readiness lost: "+err.Error(), job.Verification.RollbackOnFailure)
+				return c.fail(ctx, job, store.TriggerReadinessLost, "Workload readiness lost: "+err.Error(), job.Verification.RollbackOnFailure)
 			}
 			return c.retry(ctx, job, err)
 		}
@@ -895,7 +908,11 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 			// Jobs created before verification plans existed keep the original path.
 			result = verification.New(job.Verification).Verify(job.Baseline, after)
 		}
-		job.Result = &result
+		if rollback {
+			job.RollbackResult = &result
+		} else {
+			job.Result = &result
+		}
 		if result.Status == verification.StatusInconclusive {
 			return c.retry(ctx, job, errors.New("verification evidence incomplete"))
 		}
@@ -903,7 +920,7 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 			if rollback {
 				return c.save(ctx, job, "manual_intervention", fmt.Sprintf("Rollback state restored but health checks failed: %v", result.Reasons))
 			}
-			return c.fail(ctx, job, fmt.Sprintf("Health checks failed: %v", result.Reasons), job.Verification.RollbackOnFailure)
+			return c.fail(ctx, job, store.TriggerVerificationFailed, fmt.Sprintf("Health checks failed: %v", result.Reasons), job.Verification.RollbackOnFailure)
 		}
 		if result.RequiresReview {
 			return c.save(ctx, job, "manual_intervention", fmt.Sprintf("Mandatory checks passed but advisory checks did not, and the warning policy requires review: %v", result.Reasons))
@@ -912,6 +929,13 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 		terminal := "verified"
 		if rollback {
 			terminal = "rolled_back"
+			if run := job.VerificationRun; run != nil && run.Rollback.Eligible {
+				restored, err := run.MarkRolledBack(c.now())
+				if err != nil {
+					return c.save(ctx, job, "manual_intervention", err.Error())
+				}
+				job.VerificationRun = &restored
+			}
 		}
 		return c.save(ctx, job, terminal, "Resource state, readiness and isolated metrics checks passed")
 	case "rollback_pending":

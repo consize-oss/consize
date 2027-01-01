@@ -14,6 +14,7 @@ import (
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/internal/testevidence"
+	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 )
@@ -99,6 +100,8 @@ type testMetrics struct {
 	now             *time.Time
 	action          *testAction
 	failed, missing bool
+	// persists keeps the failure after the original state is restored.
+	persists bool
 	// read, when set, shapes each post-action read; it may return an error.
 	read func(start, end time.Time, s plugin.MetricsSnapshot) (plugin.MetricsSnapshot, error)
 }
@@ -113,7 +116,7 @@ func (m *testMetrics) ReadMetrics(context.Context, resource.Resource) (plugin.Me
 }
 func (m *testMetrics) ReadMetricsBetween(_ context.Context, _ resource.Resource, start time.Time, end time.Time) (plugin.MetricsSnapshot, error) {
 	s := m.snapshot(100)
-	if m.action.state == plugin.StateApplied {
+	if m.action.state == plugin.StateApplied || m.persists {
 		if m.failed {
 			s = m.snapshot(200)
 		}
@@ -287,6 +290,17 @@ func TestFailedVerificationRollsBackAndVerifiesRestoration(t *testing.T) {
 	h.observe(t)
 	if job := h.job(t); job.State != "rolled_back" || h.action.rollbacks != 1 || h.action.state != plugin.StateOriginal {
 		t.Fatalf("rollback: %#v", job)
+	}
+	job := h.job(t)
+	if job.Outcome != store.JobRolledBack || job.Rollback.Response != store.RollbackAutomatic || job.Rollback.Trigger != store.TriggerVerificationFailed {
+		t.Fatalf("outcome=%s decision=%+v", job.Outcome, job.Rollback)
+	}
+	// The failure that caused the rollback survives the check of the restore.
+	if job.Result.Status != verification.StatusFailed || job.RollbackResult == nil || job.RollbackResult.Status != verification.StatusPassed {
+		t.Fatalf("forward=%+v restore=%+v", job.Result, job.RollbackResult)
+	}
+	if job.VerificationRun.Outcome != verification.OutcomeRolledBack {
+		t.Fatalf("run outcome=%s", job.VerificationRun.Outcome)
 	}
 }
 

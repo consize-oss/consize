@@ -1620,10 +1620,30 @@ export interface components {
             /** Format: date-time */
             deadline: string;
             last_error?: string;
+            /** @description Check of the applied change. Kept through a rollback. */
             verification_result?: components["schemas"]["VerificationResult"];
+            /** @description Check of the restored workload. */
+            rollback_result?: components["schemas"]["VerificationResult"];
+            rollback_decision?: components["schemas"]["RollbackDecision"];
+            /**
+             * @description Set when the job ends. It says nothing about billing.
+             * @enum {string}
+             */
+            outcome?: "operationally_verified" | "rolled_back" | "restored_unhealthy" | "rollback_failed" | "manual_attention" | "canceled";
             plugin_result?: components["schemas"]["ActionResult"];
             /** Format: date-time */
             updated_at: string;
+        };
+        RollbackDecision: {
+            version: string;
+            /** @enum {string} */
+            response: "automatic" | "manual";
+            /** @enum {string} */
+            trigger: "verification_failed" | "verification_timeout" | "readiness_lost" | "applied_state_lost" | "deadline_exceeded";
+            reason: string;
+            run_id?: string;
+            /** Format: date-time */
+            decided_at: string;
         };
         Stats: {
             projected_savings_monthly: number;
