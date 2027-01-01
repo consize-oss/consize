@@ -139,6 +139,7 @@ Everyone else receives the same events without those details, and without those 
 | `invitation.expired` | authorization | CON-116 |
 | `sso.settings_changed` | configuration | identity store |
 | `sso.tested` | configuration | identity store |
+| `sso.test_failed` | configuration | API |
 | `sso.identity_linked` | security | identity store |
 | `sso.sign_in_denied` | security | CON-96 |
 | `sso.access_mapping_changed` | authorization | CON-106 |
@@ -159,7 +160,8 @@ Everyone else receives the same events without those details, and without those 
 
 Notes on individual events:
 
-- `sso.tested` is written the first time SSO is verified. Later calls change nothing and write nothing.
+- `sso.tested` is written for each passed connection test and test sign-in, and the first time SSO is verified.
+- `sso.test_failed` names the failed check in `details.error_code`.
 - `sso.settings_changed` lists the names of what changed in `details.changed_fields`. It never holds the settings, which can include provider details.
 - `mfa.factor_added` is written when a factor is confirmed and can be used, not when enrolment starts.
 - `mfa.recovery_codes_replaced` is written instead of `mfa.recovery_codes_generated` when a set of unused codes already existed. Only the number of codes is recorded.

@@ -64,6 +64,7 @@ type Server struct {
 	evaluator         *evaluation.Evaluator
 	runs              store.EvaluationRunStore
 	evaluations       *evaluation.Runner
+	sso               ssoService
 }
 
 var requestSequence atomic.Uint64
@@ -151,6 +152,9 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		if s.hasher, err = password.NewHasher(password.Default, password.DefaultConcurrency, password.DefaultWait); err != nil {
 			return nil, fmt.Errorf("prepare password hashing: %w", err)
 		}
+	}
+	if err := s.configureSSO(st); err != nil {
+		return nil, err
 	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
@@ -980,7 +984,7 @@ func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

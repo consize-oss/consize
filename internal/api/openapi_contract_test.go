@@ -37,6 +37,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 	want := []string{
 		"GET /api/auth/status", "GET /api/auth/session", "POST /api/auth/sign-out",
 		"POST /api/auth/sign-in", "POST /api/auth/setup", "POST /api/auth/setup/verify", "POST /api/auth/reauthenticate", "POST /api/account/password",
+		"GET /api/auth/sso/callback", "GET /api/settings/sso", "PUT /api/settings/sso", "POST /api/settings/sso/test", "POST /api/settings/sso/test-sign-in",
 		"GET /api/action-records", "GET /api/actions", "GET /api/audit", "GET /api/audit/export",
 		"GET /api/audit/health", "GET /api/audit/integrity", "GET /api/dashboard", "GET /api/health", "GET /api/jobs",
 		"GET /api/verifications", "GET /api/verifications/health", "GET /api/verifications/outcomes", "GET /api/verifications/{job_id}", "GET /api/verifications/{job_id}/attempts",
