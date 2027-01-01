@@ -319,12 +319,10 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnprocessableEntity, validationError{"check the highlighted settings", "validation_failed", violations})
 		return
 	}
-	var changed []string
-	var wasEnabled bool
 	saved, err := s.sso.store.UpdateSSOProvider(r.Context(), func(current *store.SSOProvider) (store.SSOProvider, error) {
 		next := store.SSOProvider{Revision: 1}
 		if current != nil {
-			next, wasEnabled = *current, current.Enabled
+			next = *current
 		}
 		before := next
 		next.DisplayName, next.IssuerURL, next.ClientID = u.DisplayName, u.IssuerURL, u.ClientID
@@ -362,27 +360,10 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 			// A kept secret would be sent to an address it was not meant for.
 			return next, errSSOReentry
 		}
-		if current != nil {
-			for name, differs := range map[string]bool{
-				"issuer_url": newIssuer, "client_id": before.ClientID != u.ClientID, "client_credential": replaced,
-				"scopes": !slices.Equal(before.Scopes, u.Scopes), "ca_certificate": before.CACertificate != u.CACertificate,
-			} {
-				if differs {
-					changed = append(changed, name)
-				}
-			}
-			if len(changed) > 0 {
-				next.Revision++
-				next.TestedRevision, next.TestedAt, next.TestedCallback, next.TestedCredential = 0, nil, "", nil
-			}
-			for name, differs := range map[string]bool{
-				"display_name": before.DisplayName != u.DisplayName, "group_claim": before.GroupClaim != u.GroupClaim,
-				"uninvited_access": before.UninvitedAccess != u.UninvitedAccess, "default_role": before.DefaultRole != u.DefaultRole,
-			} {
-				if differs {
-					changed = append(changed, name)
-				}
-			}
+		if current != nil && (newIssuer || before.ClientID != u.ClientID || replaced ||
+			!slices.Equal(before.Scopes, u.Scopes) || before.CACertificate != u.CACertificate) {
+			next.Revision++
+			next.TestedRevision, next.TestedAt, next.TestedCallback, next.TestedCredential = 0, nil, "", nil
 		}
 		next.Enabled = *u.Enabled
 		if next.Enabled {
@@ -419,14 +400,6 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 		s.ssoUnavailable(w, err)
 		return
 	}
-	slices.Sort(changed)
-	fields := make([]any, len(changed))
-	for i, name := range changed {
-		fields[i] = name
-	}
-	s.auditSSO(r.Context(), "sso.settings_changed", audit.ResultSucceeded, "settings_changed", "Single sign-on settings saved", map[string]any{
-		"url": saved.IssuerURL, "changed_fields": fields, "status": enabledStatus(saved.Enabled), "previous_status": enabledStatus(wasEnabled),
-	})
 	view, err := s.settingsView(r.Context(), &saved)
 	if err != nil {
 		s.ssoUnavailable(w, err)
@@ -435,30 +408,18 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, view)
 }
 
-func enabledStatus(enabled bool) string {
-	if enabled {
-		return "enabled"
-	}
-	return "disabled"
-}
-
-func (s *Server) auditSSO(ctx context.Context, eventType string, result audit.Result, reason, summary string, details map[string]any) {
-	if s.audit == nil {
-		slog.Error("single sign-on change not audited", "error", "no audit store")
+// auditSSO records a test. A change to the settings is recorded by the store.
+func (s *Server) auditSSO(ctx context.Context, eventType string, details map[string]any) {
+	spec, ok := audit.Lookup(eventType)
+	if !ok || s.audit == nil {
+		slog.Error("single sign-on test not audited", "event", eventType)
 		return
 	}
-	severity := audit.SeverityInfo
-	if result != audit.ResultSucceeded {
-		severity = audit.SeverityWarning
-	}
 	// A request that ends early must not lose the record of what it did.
-	if _, err := s.audit.Append(context.WithoutCancel(ctx), audit.Input{
-		Type: eventType, Family: audit.FamilySecurity, Kind: audit.KindOutcome,
-		Actor: requestActor(ctx), Source: "api", CorrelationID: correlationFromContext(ctx),
-		Result: result, Severity: severity, Visibility: audit.VisibilitySummary,
-		ReasonCode: reason, Summary: summary, Details: details,
-	}); err != nil {
-		slog.Error("single sign-on change not audited", "error", err)
+	if _, err := s.audit.Append(context.WithoutCancel(ctx), spec.Input(audit.Occurrence{
+		Actor: requestActor(ctx), CorrelationID: correlationFromContext(ctx), Details: details, Origin: audit.OriginFromContext(ctx),
+	})); err != nil {
+		slog.Error("single sign-on test not audited", "error", err)
 	}
 }
 
@@ -523,22 +484,18 @@ type checkList struct {
 }
 
 func (s *Server) handleSSOTest(w http.ResponseWriter, r *http.Request) {
-	p, client, ok := s.savedProvider(w, r)
+	_, client, ok := s.savedProvider(w, r)
 	if !ok {
 		return
 	}
 	passed, checks := client.Test(r.Context())
-	result, reason := audit.ResultSucceeded, "checks_passed"
-	if !passed {
-		result, reason = audit.ResultFailed, "checks_failed"
-	}
-	details := map[string]any{"url": p.IssuerURL}
+	event, details := audit.EventSSOTested, map[string]any{}
 	for _, check := range checks {
 		if check.Status == "failed" {
-			details["error_code"] = check.Name
+			event, details["error_code"] = audit.EventSSOTestFailed, check.Name
 		}
 	}
-	s.auditSSO(r.Context(), "sso.connection_tested", result, reason, "Single sign-on connection tested", details)
+	s.auditSSO(r.Context(), event, details)
 	writeJSON(w, http.StatusOK, checkList{passed, checks})
 }
 
@@ -591,7 +548,6 @@ func (s *Server) handleSSOTestSignIn(w http.ResponseWriter, r *http.Request) {
 		s.ssoUnavailable(w, err)
 		return
 	}
-	s.auditSSO(r.Context(), "sso.test_sign_in_started", audit.ResultSucceeded, "test_sign_in_started", "Test sign-in started", map[string]any{"url": p.IssuerURL})
 	writeJSON(w, http.StatusOK, map[string]string{"authorization_url": target})
 }
 
@@ -622,7 +578,8 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		finish("sso_failed", "session")
 		return
 	}
-	ctx := audit.WithActor(auth.WithIdentity(r.Context(), c.identity), requestActor(auth.WithIdentity(r.Context(), c.identity)))
+	ctx := audit.WithOrigin(auth.WithIdentity(r.Context(), c.identity), s.requestOrigin(r))
+	ctx = audit.WithCorrelation(audit.WithActor(ctx, requestActor(ctx)), correlationFromContext(ctx))
 	hash := sha256.Sum256([]byte(state))
 	attempt, err := s.sso.store.TakeSSOTestAttempt(ctx, hash[:], c.session.Session.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -634,7 +591,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fail := func(code, check string) {
-		s.auditSSO(ctx, "sso.test_sign_in_finished", audit.ResultFailed, "test_sign_in_failed", "Test sign-in failed", map[string]any{"error_code": check})
+		s.auditSSO(ctx, audit.EventSSOTestFailed, map[string]any{"error_code": check})
 		finish(code, check)
 	}
 	if query.Has("error") {
@@ -664,7 +621,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		fail("sso_failed", "client_credential")
 		return
 	}
-	identity, err := client.Exchange(ctx, attempt.CallbackURL, query.Get("code"), attempt.Nonce, attempt.CodeVerifier)
+	_, err = client.Exchange(ctx, attempt.CallbackURL, query.Get("code"), attempt.Nonce, attempt.CodeVerifier)
 	if err != nil {
 		var failure *sso.Failure
 		if !errors.As(err, &failure) {
@@ -701,7 +658,5 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		s.ssoUnavailable(w, err)
 		return
 	}
-	s.auditSSO(ctx, "sso.test_sign_in_finished", audit.ResultSucceeded, "test_sign_in_succeeded", "Test sign-in succeeded",
-		map[string]any{"url": identity.Issuer, "target": identity.Subject})
 	finish("", "")
 }

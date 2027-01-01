@@ -265,7 +265,7 @@ func TestSSOSecretIsNeverReturnedOrAudited(t *testing.T) {
 	var seen []string
 	seen = append(seen, h.send("GET", "/api/settings/sso", h.admin, "").Body.String())
 	seen = append(seen, h.send("POST", "/api/settings/sso/test", h.admin, "").Body.String())
-	page, err := h.s.st.(audit.Store).QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilySecurity), Limit: 20})
+	page, err := h.s.st.(audit.Store).QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilyConfiguration), Limit: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,8 @@ func TestSSOSecretIsNeverReturnedOrAudited(t *testing.T) {
 		raw, _ := json.Marshal(e)
 		seen = append(seen, string(raw))
 	}
-	for _, want := range []string{"sso.settings_changed", "sso.connection_tested", "sso.test_sign_in_started", "sso.test_sign_in_finished"} {
+	// Saved settings and a passed test sign-in are recorded by the store.
+	for _, want := range []string{"sso.tested"} {
 		if !slices.Contains(types, want) {
 			t.Errorf("no %s event in %v", want, types)
 		}
@@ -396,6 +397,12 @@ func TestSSOCallbackRefusals(t *testing.T) {
 	wrong["client_secret"] = "not-the-right-one"
 	h.put(wrong)
 	expect(h.signInTest(), "sso_failed", "client_credential")
+	page, err := h.s.st.(audit.Store).QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilyConfiguration), Limit: 20})
+	if err != nil || !slices.ContainsFunc(page.Events, func(e audit.Event) bool {
+		return e.Type == audit.EventSSOTestFailed && e.Details["error_code"] == "client_credential" && e.Actor.ID == "admin"
+	}) {
+		t.Errorf("the failed test was not recorded: %+v %v", page.Events, err)
+	}
 	if h.data.provider.TestedRevision != 0 {
 		t.Error("a failed test marked the settings tested")
 	}

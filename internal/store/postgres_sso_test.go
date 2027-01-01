@@ -2,9 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/consize-oss/consize/internal/audit"
 )
 
 func ssoTestSave(st *Postgres, change func(*SSOProvider)) (SSOProvider, error) {
@@ -158,5 +162,38 @@ func TestPostgresSSOTestAttemptIsUsedOnce(t *testing.T) {
 	}
 	if _, err := st.TakeSSOTestAttempt(ctx, attempt.StateHash, session.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired: %v", err)
+	}
+}
+
+func TestPostgresSSOSavesAreAuditedByName(t *testing.T) {
+	ctx := context.Background()
+	st := identityTestStore(t)
+	if _, err := ssoTestSave(st, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Saving the same again records nothing.
+	if _, err := ssoTestSave(st, nil); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := ssoTestSave(st, func(p *SSOProvider) { p.TestedRevision, p.TestedAt, p.TestedCallback = 1, &now, "cb" }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ssoTestSave(st, func(p *SSOProvider) { p.Enabled, p.EnabledCallback = true, "cb" }); err != nil {
+		t.Fatal(err)
+	}
+	page, err := st.QueryAuditEvents(ctx, audit.Query{Family: string(audit.FamilyConfiguration), Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := map[string]int{}
+	for _, e := range page.Events {
+		count[e.Type]++
+		if raw, _ := json.Marshal(e.Details); strings.Contains(string(raw), "idp.example.com") {
+			t.Fatalf("a setting was recorded: %s", raw)
+		}
+	}
+	if count[audit.EventSSOSettingsChanged] != 2 || count[audit.EventSSOTested] != 1 {
+		t.Fatalf("events = %v", count)
 	}
 }

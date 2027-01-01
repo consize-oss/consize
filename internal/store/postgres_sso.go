@@ -1,9 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 
+	"github.com/consize-oss/consize/internal/audit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -35,11 +38,14 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('consize.sso_provider'))`); err != nil {
 		return SSOProvider{}, err
 	}
+	ctx = withCorrelation(ctx)
 	var current *SSOProvider
 	stored, err := scanSSOProvider(tx.QueryRow(ctx, `SELECT `+ssoColumns+` FROM sso_provider`))
 	switch {
 	case err == nil:
-		current = &stored
+		// A copy, so that what was stored can still be compared afterwards.
+		seen := stored
+		current = &seen
 	case !errors.Is(err, pgx.ErrNoRows):
 		return SSOProvider{}, err
 	}
@@ -104,7 +110,51 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	if err != nil {
 		return SSOProvider{}, err
 	}
+	if err := p.recordSSOChange(ctx, tx, current, next); err != nil {
+		return SSOProvider{}, err
+	}
 	return next, tx.Commit(ctx)
+}
+
+// recordSSOChange writes the audit events of a save. Only the names of what
+// changed are recorded, never the settings.
+func (p *Postgres) recordSSOChange(ctx context.Context, tx pgx.Tx, before *SSOProvider, after SSOProvider) error {
+	old := SSOProvider{}
+	if before != nil {
+		old = *before
+	}
+	if after.TestedAt != nil && (old.TestedAt == nil || !after.TestedAt.Equal(*old.TestedAt)) {
+		if err := p.recordIdentity(ctx, tx, audit.EventSSOTested, "test_sign_in_succeeded", nil); err != nil {
+			return err
+		}
+	}
+	var changed []string
+	for _, field := range []struct {
+		name    string
+		differs bool
+	}{
+		{"ca_certificate", old.CACertificate != after.CACertificate},
+		// Sealing the same secret under a newer key is not a change.
+		{"client_credential", old.CredentialEnv != after.CredentialEnv || old.Revision != after.Revision && !bytes.Equal(old.SealedCredential, after.SealedCredential)},
+		{"client_id", old.ClientID != after.ClientID},
+		{"default_role", old.DefaultRole != after.DefaultRole},
+		{"display_name", old.DisplayName != after.DisplayName},
+		{"enabled", old.Enabled != after.Enabled || after.EnabledCallback != "" && old.EnabledCallback != after.EnabledCallback},
+		{"group_claim", old.GroupClaim != after.GroupClaim},
+		{"issuer_url", old.IssuerURL != after.IssuerURL},
+		{"scopes", !slices.Equal(old.Scopes, after.Scopes)},
+		{"uninvited_access", old.UninvitedAccess != after.UninvitedAccess},
+	} {
+		if field.differs {
+			changed = append(changed, field.name)
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	status := map[bool]string{true: "enabled", false: "disabled"}
+	return p.recordIdentity(ctx, tx, audit.EventSSOSettingsChanged, "sso_provider_saved",
+		map[string]any{"changed_fields": changed, "status": status[after.Enabled], "previous_status": status[old.Enabled]})
 }
 
 func (p *Postgres) CreateSSOTestAttempt(ctx context.Context, a SSOTestAttempt) error {
