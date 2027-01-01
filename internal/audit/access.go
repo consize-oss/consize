@@ -74,6 +74,7 @@ const (
 	EventInvitationExpired     = "invitation.expired"
 	EventSSOSettingsChanged    = "sso.settings_changed"
 	EventSSOTested             = "sso.tested"
+	EventSSOTestFailed         = "sso.test_failed"
 	EventSSOIdentityLinked     = "sso.identity_linked"
 	EventSSOSignInDenied       = "sso.sign_in_denied"
 	EventSSOAccessMapChanged   = "sso.access_mapping_changed"
@@ -153,6 +154,7 @@ var Catalogue = []Spec{
 	// SSO.
 	spec(EventSSOSettingsChanged, FamilyConfiguration, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_settings_changed", "Sign-in settings changed"),
 	spec(EventSSOTested, FamilyConfiguration, KindObservation, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_tested", "Single sign-on tested"),
+	spec(EventSSOTestFailed, FamilyConfiguration, KindObservation, ResultFailed, SeverityWarning, VisibilitySummary, "sso_test_failed", "Single sign-on test failed"),
 	spec(EventSSOIdentityLinked, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_identity_linked", "Single sign-on identity linked"),
 	restricted(spec(EventSSOSignInDenied, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "sso_sign_in_denied", "Single sign-on sign-in denied")),
 	spec(EventSSOAccessMapChanged, FamilyAuthorization, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_access_mapping_changed", "Access from single sign-on groups changed"),

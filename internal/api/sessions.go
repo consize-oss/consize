@@ -98,8 +98,8 @@ type ssoStatus struct {
 	Enabled bool `json:"enabled"`
 }
 
-// handleSignInStatus tells a signed-out page what to show. SSO, email and
-// passkeys stay false until the tickets that add them set them.
+// handleSignInStatus tells a signed-out page what to show. Email and passkeys
+// stay false until the tickets that add them set them.
 func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 	connection := s.transport.Describe(r)
 	status := signInStatus{
@@ -116,6 +116,13 @@ func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		status.SetupRequired = instance.SetupCompletedAt == nil
 		status.LocalSignInEnabled = instance.LocalSignInEnabled
+		enabled, err := s.ssoActive(r.Context())
+		if err != nil {
+			slog.Error("sign-in status unavailable", "error", err)
+			refuseUnavailable.write(w)
+			return
+		}
+		status.SSO.Enabled = enabled
 	}
 	writeJSON(w, http.StatusOK, status)
 }

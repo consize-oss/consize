@@ -83,6 +83,9 @@ func publicOrigin(value string) (string, error) {
 	return u.Scheme + "://" + host, nil
 }
 
+// PublicOrigin is the configured public address, or empty.
+func (t *Transport) PublicOrigin() string { return t.public }
+
 // Connection is how one request reached Consize.
 type Connection struct {
 	// Secure means the browser used HTTPS.

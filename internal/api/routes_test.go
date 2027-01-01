@@ -19,6 +19,11 @@ import (
 var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
+	"GET /api/auth/sso/callback public",
+	"GET /api/settings/sso access.manage",
+	"PUT /api/settings/sso access.manage recent",
+	"POST /api/settings/sso/test access.manage recent",
+	"POST /api/settings/sso/test-sign-in access.manage recent",
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
 	"POST /api/auth/sign-in public",
@@ -123,7 +128,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			}
 		}
 		for verb, permission := range rt.needs {
-			got = append(got, verb+" "+rt.pattern+" "+string(permission))
+			entry := verb + " " + rt.pattern + " " + string(permission)
+			if slices.Contains(rt.recent, verb) {
+				entry += " recent"
+			}
+			got = append(got, entry)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
@@ -233,6 +242,10 @@ func TestPermissionMatrix(t *testing.T) {
 					want = 405
 				} else if slices.Contains(p.expected, permission) {
 					want = 204
+					// A token with the permission is still not a person.
+					if rt.signedIn {
+						want = 401
+					}
 				}
 				if code := call(verb, bearer(p.name)); code != want || reached != (want == 204) {
 					t.Errorf("%s %s %s: %d, want %d", p.name, verb, rt.pattern, code, want)
