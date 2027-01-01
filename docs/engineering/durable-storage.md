@@ -71,17 +71,21 @@ TOTP secrets are sealed with AES-256-GCM. The key lives outside the database and
 
 The server reads the key from `CONSIZE_IDENTITY_SECRET_KEY` (32 random bytes in base64), names it with `CONSIZE_IDENTITY_SECRET_KEY_ID` (default `primary`), and reads older keys from `CONSIZE_IDENTITY_PREVIOUS_SECRET_KEYS` as `id=base64` pairs separated by commas. See [Multi-factor authentication](multi-factor-authentication.md).
 
+Keys can also be listed in `auth.encryption_keys`; see [Configuration](../reference/configuration.md#authentication). If that list is set, it is used and the environment variables above are not, so keep to one of the two.
+
+The same key seals the SMTP password and messages waiting to be sent. See [Email delivery](email.md).
+
 To rotate the key:
 
 1. Generate a new 32-byte key with a new ID. Keep the old key.
 2. Configure every API and worker process with the new key as primary and the old key as a previous key, then restart them all. Secrets sealed under the old key stay readable.
-3. Call `RotateSecretKey`. It re-seals every TOTP secret under the primary key in one transaction. If any secret cannot be opened, nothing changes. Running it again finds nothing to do.
-4. Check that no row still names the old key: `SELECT count(*) FROM mfa_factors WHERE secret_key_id = '<old id>'` returns 0.
+3. Call `RotateSecretKey`. It re-seals every TOTP secret, the SMTP password and waiting messages under the primary key in one transaction. If any secret cannot be opened, nothing changes. Running it again finds nothing to do.
+4. Check that no row still names the old key: `SELECT count(*) FROM mfa_factors WHERE secret_key_id = '<old id>'` returns 0, and so does the same count of `credential_key_id` in `email_settings` and `key_id` in `email_messages`.
 5. Remove the old key from the configuration and restart. Keep it in your secret store until a backup taken before the rotation is no longer needed, because that backup can only be opened with the old key.
 
 ### Backups hold sensitive records
 
-A PostgreSQL backup now contains password hashes, session and token hashes, recovery-code hashes, sealed TOTP secrets, passkey public keys and people's email addresses. Treat a backup as sensitive data: encrypt it, restrict who can read it, and do not copy it to a less protected environment. The secret key is not in the backup, so a restored database needs the same key (or the keys that sealed its secrets) before TOTP sign-in works. Restoring an old backup also restores old sessions; revoke them if the backup is older than a known compromise.
+A PostgreSQL backup now contains password hashes, session and token hashes, recovery-code hashes, sealed TOTP secrets, the sealed SMTP password, sealed waiting messages, passkey public keys and people's email addresses. Treat a backup as sensitive data: encrypt it, restrict who can read it, and do not copy it to a less protected environment. The secret key is not in the backup, so a restored database needs the same key (or the keys that sealed its secrets) before TOTP sign-in works. Restoring an old backup also restores old sessions; revoke them if the backup is older than a known compromise.
 
 `storage status` reports `users`, `sessions`, `mfa_factors` and `invitations` counts, and never any value.
 

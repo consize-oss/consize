@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/internal/email"
 	"github.com/consize-oss/consize/pkg/evidence/quality"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/plugin/marketplace"
@@ -31,6 +32,7 @@ type Config struct {
 	Verification    VerificationConfig           `json:"verification"`
 	Audit           AuditConfig                  `json:"audit"`
 	Auth            auth.Config                  `json:"auth"`
+	Email           email.Config                 `json:"email,omitzero"`
 	Policy          PolicyConfig                 `json:"policy,omitempty"`
 	Pricing         PricingConfig                `json:"pricing"`
 	Preflight       PreflightConfig              `json:"preflight,omitempty"`
