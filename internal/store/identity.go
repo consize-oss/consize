@@ -33,16 +33,16 @@ const (
 	UserActive   = "active"
 	UserDisabled = "disabled"
 
-	TokenSetup             = "setup"
-	TokenInvitation        = "invitation"
-	TokenEmailVerification = "email_verification"
-	TokenPasswordReset     = "password_reset"
+	PurposeSetup             = "setup"
+	PurposeInvitation        = "invitation"
+	PurposeEmailVerification = "email_verification"
+	PurposeReset             = "password_reset"
 
 	FactorTOTP    = "totp"
 	FactorPasskey = "passkey"
 
-	AuthPassword = "password"
-	AuthOIDC     = "oidc"
+	AuthLocal = "password"
+	AuthOIDC  = "oidc"
 
 	MFANotRequired = "not_required"
 	MFAPending     = "pending"
@@ -69,7 +69,7 @@ var (
 	ErrInvalidIdentityInput   = &identityFault{"invalid identity input"}
 	ErrLastAdministrator      = &identityFault{"the last active administrator cannot be disabled, demoted or removed"}
 	ErrSetupCompleted         = &identityFault{"first-administrator setup is already complete"}
-	ErrTokenInvalid           = &identityFault{"token is invalid, expired or already used"}
+	ErrSingleUseInvalid       = &identityFault{"token is invalid, expired or already used"}
 	ErrExternalIdentityLinked = &identityFault{"external identity is already linked"}
 	ErrRecoveryCodeUsed       = &identityFault{"recovery code is already used or revoked"}
 	ErrSessionInactive        = &identityFault{"session is revoked or expired"}
@@ -77,9 +77,9 @@ var (
 	ErrInvitationUnavailable  = &identityFault{"invitation is not pending"}
 	ErrPasskeyRegistered      = &identityFault{"passkey credential is already registered"}
 	ErrPasskeyCounter         = &identityFault{"passkey signature counter did not increase; the authenticator may be cloned"}
-	ErrSecretKeyMissing       = &identityFault{"the identity secret key is not configured"}
-	ErrSecretKeyUnknown       = &identityFault{"the key that sealed this secret is not in the configured keyring"}
-	ErrSecretKeyWrong         = &identityFault{"the configured identity secret key cannot decrypt this secret; check the key"}
+	ErrKeyMissing             = &identityFault{"the identity secret key is not configured"}
+	ErrKeyUnknown             = &identityFault{"the key that sealed this secret is not in the configured keyring"}
+	ErrKeyWrong               = &identityFault{"the configured identity secret key cannot decrypt this secret; check the key"}
 )
 
 // IdentityError reports a database failure without the database's own message,
@@ -261,7 +261,7 @@ type IdentityInstance struct {
 }
 
 type IdentityPurge struct {
-	Tokens   int `json:"tokens"`
+	OneTime  int `json:"one_time"`
 	Sessions int `json:"sessions"`
 }
 
@@ -438,13 +438,13 @@ func validateRole(role string) error {
 // NewOneTimeSecret returns a random 256-bit secret for a link or a session
 // cookie, and the SHA-256 hash the store keeps. The secret itself is shown to
 // the person once and never stored.
-func NewOneTimeSecret() (secret string, hash []byte, err error) {
+func NewOneTimeSecret() (value string, hash []byte, err error) {
 	raw := make([]byte, 32)
 	if _, err = rand.Read(raw); err != nil {
 		return "", nil, err
 	}
-	secret = base64.RawURLEncoding.EncodeToString(raw)
-	return secret, HashOneTimeSecret(secret), nil
+	value = base64.RawURLEncoding.EncodeToString(raw)
+	return value, HashOneTimeSecret(value), nil
 }
 
 // HashOneTimeSecret is the hash the store expects for a secret from

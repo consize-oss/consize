@@ -103,19 +103,19 @@ func TestKeyringSealsBindsToOwnerAndNamesTheFailure(t *testing.T) {
 	if got, err := ring.Open(keyID, sealed, []byte("owner-a")); err != nil || !bytes.Equal(got, secret) {
 		t.Fatalf("open: %q %v", got, err)
 	}
-	if _, err := ring.Open(keyID, sealed, []byte("owner-b")); !errors.Is(err, ErrSecretKeyWrong) {
+	if _, err := ring.Open(keyID, sealed, []byte("owner-b")); !errors.Is(err, ErrKeyWrong) {
 		t.Fatalf("a secret moved to another owner opened: %v", err)
 	}
 	wrong, _ := NewKeyring(key("k1", 2))
-	if _, err := wrong.Open(keyID, sealed, []byte("owner-a")); !errors.Is(err, ErrSecretKeyWrong) {
+	if _, err := wrong.Open(keyID, sealed, []byte("owner-a")); !errors.Is(err, ErrKeyWrong) {
 		t.Fatalf("wrong key: %v", err)
 	}
 	other, _ := NewKeyring(key("k2", 1))
-	if _, err := other.Open(keyID, sealed, []byte("owner-a")); !errors.Is(err, ErrSecretKeyUnknown) {
+	if _, err := other.Open(keyID, sealed, []byte("owner-a")); !errors.Is(err, ErrKeyUnknown) {
 		t.Fatalf("unknown key id: %v", err)
 	}
 	var none *Keyring
-	if _, _, err := none.Seal(secret, nil); !errors.Is(err, ErrSecretKeyMissing) {
+	if _, _, err := none.Seal(secret, nil); !errors.Is(err, ErrKeyMissing) {
 		t.Fatalf("missing keyring: %v", err)
 	}
 	if _, err := NewKeyring(SecretKey{ID: "short", Key: []byte("too short")}); err == nil {
@@ -124,7 +124,7 @@ func TestKeyringSealsBindsToOwnerAndNamesTheFailure(t *testing.T) {
 	if _, err := NewKeyring(key("k1", 1), key("k1", 2)); err == nil {
 		t.Fatal("a duplicate key id was accepted")
 	}
-	for _, err := range []error{ErrSecretKeyMissing, ErrSecretKeyUnknown, ErrSecretKeyWrong} {
+	for _, err := range []error{ErrKeyMissing, ErrKeyUnknown, ErrKeyWrong} {
 		if !strings.Contains(err.Error(), "key") {
 			t.Errorf("%q does not say a key is the problem", err)
 		}

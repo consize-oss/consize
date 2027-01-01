@@ -69,7 +69,7 @@ func (k *Keyring) PrimaryID() string {
 // onto another row fails to open.
 func (k *Keyring) Seal(plaintext, additional []byte) (keyID string, sealed []byte, err error) {
 	if k == nil {
-		return "", nil, ErrSecretKeyMissing
+		return "", nil, ErrKeyMissing
 	}
 	aead, err := newAEAD(k.keys[k.primary.ID])
 	if err != nil {
@@ -87,23 +87,23 @@ func (k *Keyring) Seal(plaintext, additional []byte) (keyID string, sealed []byt
 // add the old key back, or correct the key that is configured.
 func (k *Keyring) Open(keyID string, sealed, additional []byte) ([]byte, error) {
 	if k == nil {
-		return nil, ErrSecretKeyMissing
+		return nil, ErrKeyMissing
 	}
 	key, ok := k.keys[keyID]
 	if !ok {
-		return nil, ErrSecretKeyUnknown
+		return nil, ErrKeyUnknown
 	}
 	aead, err := newAEAD(key)
 	if err != nil {
 		return nil, err
 	}
 	if len(sealed) < aead.NonceSize()+aead.Overhead() {
-		return nil, ErrSecretKeyWrong
+		return nil, ErrKeyWrong
 	}
 	nonce, body := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
 	plaintext, err := aead.Open(nil, nonce, body, additional)
 	if err != nil {
-		return nil, ErrSecretKeyWrong
+		return nil, ErrKeyWrong
 	}
 	return plaintext, nil
 }

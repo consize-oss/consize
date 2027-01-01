@@ -22,16 +22,16 @@ type identityQuerier interface {
 }
 
 const (
-	userColumns    = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at`
-	factorColumns  = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at`
-	sessionColumns = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
-	tokenColumns   = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
-	inviteColumns  = `id::text, email, role, can_approve, invited_by::text, status, COALESCE(token_id::text, ''), created_at, accepted_at, COALESCE(accepted_user_id::text, ''), revoked_at`
+	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at`
+	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at`
+	sessionColumns   = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
+	singleUseColumns = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
+	inviteColumns    = `id::text, email, role, can_approve, invited_by::text, status, COALESCE(token_id::text, ''), created_at, accepted_at, COALESCE(accepted_user_id::text, ''), revoked_at`
 )
 
 // SetIdentityKeyring sets the keys that seal TOTP secrets. Call it once at
 // startup, before the store is used. Without a keyring, TOTP operations fail
-// with ErrSecretKeyMissing rather than storing anything unsealed.
+// with ErrKeyMissing rather than storing anything unsealed.
 func (p *Postgres) SetIdentityKeyring(keyring *Keyring) { p.keyring = keyring }
 
 func (p *Postgres) identityNow() time.Time { return p.now().UTC().Truncate(time.Microsecond) }
@@ -172,26 +172,26 @@ func setPasswordHash(ctx context.Context, q identityQuerier, userID, hash string
 
 func consumeToken(ctx context.Context, q identityQuerier, purpose string, hash []byte, now time.Time) (OneTimeToken, error) {
 	if err := validateTokenHash(hash); err != nil {
-		return OneTimeToken{}, ErrTokenInvalid
+		return OneTimeToken{}, ErrSingleUseInvalid
 	}
 	// One conditional UPDATE: of any number of simultaneous calls, exactly one
 	// finds the row still unused and changes it.
 	token, err := scanToken(q.QueryRow(ctx, `UPDATE one_time_tokens SET used_at = $3
         WHERE token_hash = $1 AND purpose = $2 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $3
-        RETURNING `+tokenColumns, hash, purpose, now))
+        RETURNING `+singleUseColumns, hash, purpose, now))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return OneTimeToken{}, ErrTokenInvalid
+		return OneTimeToken{}, ErrSingleUseInvalid
 	}
 	return token, err
 }
 
 func insertToken(ctx context.Context, q identityQuerier, input NewOneTimeToken, now time.Time) (OneTimeToken, error) {
 	switch input.Purpose {
-	case TokenSetup, TokenInvitation:
+	case PurposeSetup, PurposeInvitation:
 		if input.UserID != "" {
 			return OneTimeToken{}, fmt.Errorf("%w: %s tokens do not belong to a user", ErrInvalidIdentityInput, input.Purpose)
 		}
-	case TokenEmailVerification, TokenPasswordReset:
+	case PurposeEmailVerification, PurposeReset:
 		if input.UserID == "" {
 			return OneTimeToken{}, fmt.Errorf("%w: %s tokens need a user", ErrInvalidIdentityInput, input.Purpose)
 		}
@@ -209,7 +209,7 @@ func insertToken(ctx context.Context, q identityQuerier, input NewOneTimeToken, 
 		user = input.UserID
 	}
 	return scanToken(q.QueryRow(ctx, `INSERT INTO one_time_tokens (purpose, token_hash, user_id, created_at, expires_at)
-        VALUES ($1, $2, $3, $4, $5) RETURNING `+tokenColumns, input.Purpose, input.Hash, user, now, input.ExpiresAt.UTC().Truncate(time.Microsecond)))
+        VALUES ($1, $2, $3, $4, $5) RETURNING `+singleUseColumns, input.Purpose, input.Hash, user, now, input.ExpiresAt.UTC().Truncate(time.Microsecond)))
 }
 
 // ---- users ----
@@ -291,7 +291,7 @@ func (p *Postgres) GetPasswordCredential(ctx context.Context, userID string) (Pa
 
 func (p *Postgres) AddTOTPFactor(ctx context.Context, userID, label string, secret []byte) (MFAFactor, error) {
 	if p.keyring == nil {
-		return MFAFactor{}, ErrSecretKeyMissing
+		return MFAFactor{}, ErrKeyMissing
 	}
 	if len(secret) == 0 {
 		return MFAFactor{}, fmt.Errorf("%w: a TOTP secret is required", ErrInvalidIdentityInput)
@@ -367,7 +367,7 @@ func (p *Postgres) RecordMFAFactorUse(ctx context.Context, id string, signCount 
 
 func (p *Postgres) OpenTOTPSecret(ctx context.Context, factorID string) ([]byte, error) {
 	if p.keyring == nil {
-		return nil, ErrSecretKeyMissing
+		return nil, ErrKeyMissing
 	}
 	var userID, keyID string
 	var sealed []byte
@@ -380,7 +380,7 @@ func (p *Postgres) OpenTOTPSecret(ctx context.Context, factorID string) ([]byte,
 
 func (p *Postgres) RotateSecretKey(ctx context.Context) (int, error) {
 	if p.keyring == nil {
-		return 0, ErrSecretKeyMissing
+		return 0, ErrKeyMissing
 	}
 	rotated := 0
 	err := p.identityTx(ctx, "rotate secret key", func(tx pgx.Tx) error {
@@ -496,7 +496,7 @@ func (p *Postgres) CreateSession(ctx context.Context, input NewSession) (Session
 	if err := validateTokenHash(input.TokenHash); err != nil {
 		return Session{}, err
 	}
-	if input.AuthMethod != AuthPassword && input.AuthMethod != AuthOIDC {
+	if input.AuthMethod != AuthLocal && input.AuthMethod != AuthOIDC {
 		return Session{}, fmt.Errorf("%w: unknown authentication method", ErrInvalidIdentityInput)
 	}
 	if input.MFAState != MFANotRequired && input.MFAState != MFAPending && input.MFAState != MFAVerified {
@@ -619,7 +619,7 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 	var out OneTimeToken
 	err := p.identityTx(ctx, "create token", func(tx pgx.Tx) error {
 		now := p.identityNow()
-		if input.Purpose == TokenSetup {
+		if input.Purpose == PurposeSetup {
 			var completed *time.Time
 			if err := tx.QueryRow(ctx, `SELECT setup_completed_at FROM identity_instance FOR SHARE`).Scan(&completed); err != nil {
 				return err
@@ -672,7 +672,7 @@ func (p *Postgres) CreateInvitation(ctx context.Context, input NewInvitation) (I
 		if _, err := tx.Exec(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE email_normalized = $1 AND status = 'pending'`, normalized, now); err != nil {
 			return err
 		}
-		token, err := insertToken(ctx, tx, NewOneTimeToken{Purpose: TokenInvitation, Hash: input.TokenHash, ExpiresAt: input.ExpiresAt}, now)
+		token, err := insertToken(ctx, tx, NewOneTimeToken{Purpose: PurposeInvitation, Hash: input.TokenHash, ExpiresAt: input.ExpiresAt}, now)
 		if err != nil {
 			return err
 		}
@@ -726,7 +726,7 @@ func (p *Postgres) AcceptInvitation(ctx context.Context, input AcceptInvitationI
 	var out User
 	err := p.identityTx(ctx, "accept invitation", func(tx pgx.Tx) error {
 		now := p.identityNow()
-		token, err := consumeToken(ctx, tx, TokenInvitation, input.TokenHash, now)
+		token, err := consumeToken(ctx, tx, PurposeInvitation, input.TokenHash, now)
 		if err != nil {
 			return err
 		}
@@ -784,7 +784,7 @@ func (p *Postgres) CreateFirstAdministrator(ctx context.Context, input FirstAdmi
 		if completed != nil {
 			return ErrSetupCompleted
 		}
-		if _, err := consumeToken(ctx, tx, TokenSetup, input.SetupTokenHash, now); err != nil {
+		if _, err := consumeToken(ctx, tx, PurposeSetup, input.SetupTokenHash, now); err != nil {
 			return err
 		}
 		user, err := insertUser(ctx, tx, NewUser{Username: input.Username, Email: input.Email, DisplayName: input.DisplayName, Role: RoleAdmin, CanApprove: true}, now)
@@ -851,7 +851,7 @@ func (p *Postgres) PurgeExpiredIdentity(ctx context.Context, before time.Time) (
 		if err != nil {
 			return err
 		}
-		out = IdentityPurge{Tokens: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected())}
+		out = IdentityPurge{OneTime: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected())}
 		return nil
 	})
 	return out, err

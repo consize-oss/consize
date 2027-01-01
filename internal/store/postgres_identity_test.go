@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const identityTestPasswordHash = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21l$aGFzaGhhc2hoYXNoaGFzaGhhc2g"
+const fixturePasswordHash = "$argon2id$v=19$example$c29tZXNhbHRzb21l$aGFzaGhhc2hoYXNoaGFzaGhhc2g"
+
+func fixtureHash(fill byte) []byte { return bytes.Repeat([]byte{fill}, 32) }
 
 func identityTestKey(id string, fill byte) SecretKey {
 	return SecretKey{ID: id, Key: bytes.Repeat([]byte{fill}, 32)}
@@ -238,36 +240,36 @@ func TestPostgresIdentityOneTimeTokenIsConsumedExactlyOnce(t *testing.T) {
 	ctx := context.Background()
 	st := identityTestStore(t)
 	user := identityTestUser(t, st, "alice", RoleAdmin)
-	hash, _ := identityTestToken(t, st, TokenPasswordReset, user.ID, time.Hour)
+	hash, _ := identityTestToken(t, st, PurposeReset, user.ID, time.Hour)
 	results := runTogether(24, func(int) error {
-		_, err := st.ConsumeOneTimeToken(ctx, TokenPasswordReset, hash)
+		_, err := st.ConsumeOneTimeToken(ctx, PurposeReset, hash)
 		return err
 	})
 	ok, failures := countErrors(results)
-	if ok != 1 || failures[ErrTokenInvalid] != 23 {
+	if ok != 1 || failures[ErrSingleUseInvalid] != 23 {
 		t.Fatalf("24 simultaneous uses gave %d successes and %v", ok, failures)
 	}
 	// Wrong purpose, unknown, malformed, expired and revoked tokens all fail the same way.
-	other, _ := identityTestToken(t, st, TokenEmailVerification, user.ID, time.Hour)
-	if _, err := st.ConsumeOneTimeToken(ctx, TokenPasswordReset, other); !errors.Is(err, ErrTokenInvalid) {
+	other, _ := identityTestToken(t, st, PurposeEmailVerification, user.ID, time.Hour)
+	if _, err := st.ConsumeOneTimeToken(ctx, PurposeReset, other); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("a token was accepted for the wrong purpose: %v", err)
 	}
-	if _, err := st.ConsumeOneTimeToken(ctx, TokenEmailVerification, []byte("short")); !errors.Is(err, ErrTokenInvalid) {
+	if _, err := st.ConsumeOneTimeToken(ctx, PurposeEmailVerification, []byte("short")); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("a malformed token was accepted: %v", err)
 	}
-	expiring, _ := identityTestToken(t, st, TokenEmailVerification, user.ID, time.Minute)
+	expiring, _ := identityTestToken(t, st, PurposeEmailVerification, user.ID, time.Minute)
 	st.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
-	if _, err := st.ConsumeOneTimeToken(ctx, TokenEmailVerification, expiring); !errors.Is(err, ErrTokenInvalid) {
+	if _, err := st.ConsumeOneTimeToken(ctx, PurposeEmailVerification, expiring); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("an expired token was accepted: %v", err)
 	}
 	st.now = time.Now
-	if _, err := st.ConsumeOneTimeToken(ctx, TokenEmailVerification, other); err != nil {
+	if _, err := st.ConsumeOneTimeToken(ctx, PurposeEmailVerification, other); err != nil {
 		t.Fatalf("a valid token was refused: %v", err)
 	}
-	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: TokenPasswordReset, Hash: other, ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrInvalidIdentityInput) {
+	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeReset, Hash: other, ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrInvalidIdentityInput) {
 		t.Fatalf("a reset token without a user was accepted: %v", err)
 	}
-	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: TokenSetup, Hash: []byte("plaintext token"), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrInvalidCredential) {
+	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: []byte("plaintext token"), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrInvalidCredential) {
 		t.Fatalf("a plaintext token was stored: %v", err)
 	}
 }
@@ -275,11 +277,11 @@ func TestPostgresIdentityOneTimeTokenIsConsumedExactlyOnce(t *testing.T) {
 func TestPostgresIdentityFirstAdministratorIsAtomicWithTheSetupToken(t *testing.T) {
 	ctx := context.Background()
 	st := identityTestStore(t)
-	secretHash, _ := identityTestToken(t, st, TokenSetup, "", time.Hour)
+	fixtureSetupHash, _ := identityTestToken(t, st, PurposeSetup, "", time.Hour)
 	// A failure after the token is consumed must put the token back: the
 	// username collides with an existing account.
 	identityTestUser(t, st, "taken", RoleViewer)
-	_, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: secretHash, Username: "taken", Email: "root@example.com", PasswordHash: identityTestPasswordHash})
+	_, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: fixtureSetupHash, Username: "taken", Email: "root@example.com", PasswordHash: fixturePasswordHash})
 	if !errors.Is(err, ErrIdentifierTaken) {
 		t.Fatalf("collision: %v", err)
 	}
@@ -289,7 +291,7 @@ func TestPostgresIdentityFirstAdministratorIsAtomicWithTheSetupToken(t *testing.
 	}
 	// Eight people race with the same token: exactly one becomes the administrator.
 	results := runTogether(8, func(i int) error {
-		_, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: secretHash, Username: "root" + string(rune('a'+i)), Email: "root" + string(rune('a'+i)) + "@example.com", PasswordHash: identityTestPasswordHash})
+		_, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: fixtureSetupHash, Username: "root" + string(rune('a'+i)), Email: "root" + string(rune('a'+i)) + "@example.com", PasswordHash: fixturePasswordHash})
 		return err
 	})
 	ok, failures := countErrors(results)
@@ -297,7 +299,7 @@ func TestPostgresIdentityFirstAdministratorIsAtomicWithTheSetupToken(t *testing.
 		t.Fatalf("%d first administrators were created: %v", ok, failures)
 	}
 	for err := range failures {
-		if !errors.Is(err, ErrSetupCompleted) && !errors.Is(err, ErrTokenInvalid) {
+		if !errors.Is(err, ErrSetupCompleted) && !errors.Is(err, ErrSingleUseInvalid) {
 			t.Fatalf("unexpected loser error: %v", err)
 		}
 	}
@@ -314,7 +316,7 @@ func TestPostgresIdentityFirstAdministratorIsAtomicWithTheSetupToken(t *testing.
 		t.Fatal("setup was not marked complete")
 	}
 	// Setup can never be reopened, with a new token or by editing the row.
-	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: TokenSetup, Hash: secretHash, ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrSetupCompleted) {
+	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: fixtureSetupHash, ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrSetupCompleted) {
 		t.Fatalf("a setup token was issued after setup: %v", err)
 	}
 	if _, err := st.pool.Exec(ctx, `UPDATE identity_instance SET setup_completed_at = NULL`); err == nil {
@@ -325,12 +327,12 @@ func TestPostgresIdentityFirstAdministratorIsAtomicWithTheSetupToken(t *testing.
 func TestPostgresIdentityLiveSetupTokenIsUnique(t *testing.T) {
 	ctx := context.Background()
 	st := identityTestStore(t)
-	first, _ := identityTestToken(t, st, TokenSetup, "", time.Hour)
-	second, _ := identityTestToken(t, st, TokenSetup, "", time.Hour)
-	if _, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: first, Username: "rootone", Email: "r@example.com", PasswordHash: identityTestPasswordHash}); !errors.Is(err, ErrTokenInvalid) {
+	first, _ := identityTestToken(t, st, PurposeSetup, "", time.Hour)
+	second, _ := identityTestToken(t, st, PurposeSetup, "", time.Hour)
+	if _, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: first, Username: "rootone", Email: "r@example.com", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("a replaced setup token still works: %v", err)
 	}
-	if _, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: second, Username: "rootone", Email: "r@example.com", PasswordHash: identityTestPasswordHash}); err != nil {
+	if _, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: second, Username: "rootone", Email: "r@example.com", PasswordHash: fixturePasswordHash}); err != nil {
 		t.Fatalf("the current setup token was refused: %v", err)
 	}
 }
@@ -422,7 +424,7 @@ func TestPostgresIdentityTOTPSecretIsSealedAndKeyFailuresAreClear(t *testing.T) 
 	if _, err := st.pool.Exec(ctx, `UPDATE mfa_factors SET sealed_secret = $2 WHERE id = $1`, thief.ID, stored); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.OpenTOTPSecret(ctx, thief.ID); !errors.Is(err, ErrSecretKeyWrong) {
+	if _, err := st.OpenTOTPSecret(ctx, thief.ID); !errors.Is(err, ErrKeyWrong) {
 		t.Fatalf("a moved secret opened: %v", err)
 	}
 	// The database refuses a TOTP factor that is not sealed.
@@ -431,19 +433,19 @@ func TestPostgresIdentityTOTPSecretIsSealedAndKeyFailuresAreClear(t *testing.T) 
 	}
 	wrong, _ := NewKeyring(identityTestKey("k1", 9))
 	st.SetIdentityKeyring(wrong)
-	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrSecretKeyWrong) {
+	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrKeyWrong) {
 		t.Fatalf("wrong key: %v", err)
 	}
 	unknown, _ := NewKeyring(identityTestKey("k2", 1))
 	st.SetIdentityKeyring(unknown)
-	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrSecretKeyUnknown) {
+	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrKeyUnknown) {
 		t.Fatalf("unknown key id: %v", err)
 	}
 	st.SetIdentityKeyring(nil)
-	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrSecretKeyMissing) {
+	if _, err := st.OpenTOTPSecret(ctx, factor.ID); !errors.Is(err, ErrKeyMissing) {
 		t.Fatalf("missing key: %v", err)
 	}
-	if _, err := st.AddTOTPFactor(ctx, user.ID, "phone", secret); !errors.Is(err, ErrSecretKeyMissing) {
+	if _, err := st.AddTOTPFactor(ctx, user.ID, "phone", secret); !errors.Is(err, ErrKeyMissing) {
 		t.Fatalf("a secret was stored without a key: %v", err)
 	}
 }
@@ -464,7 +466,7 @@ func TestPostgresIdentitySecretKeyRotation(t *testing.T) {
 	// Rotation needs the old key to read and the new key to write.
 	onlyNew, _ := NewKeyring(identityTestKey("k2", 2))
 	st.SetIdentityKeyring(onlyNew)
-	if _, err := st.RotateSecretKey(ctx); !errors.Is(err, ErrSecretKeyUnknown) {
+	if _, err := st.RotateSecretKey(ctx); !errors.Is(err, ErrKeyUnknown) {
 		t.Fatalf("rotation without the old key: %v", err)
 	}
 	var stillOld int
@@ -498,7 +500,7 @@ func TestPostgresIdentityRefusesPlaintextCredentials(t *testing.T) {
 			t.Errorf("password %q: %v", plain, err)
 		}
 	}
-	if err := st.SetPasswordHash(ctx, user.ID, identityTestPasswordHash); err != nil {
+	if err := st.SetPasswordHash(ctx, user.ID, fixturePasswordHash); err != nil {
 		t.Fatal(err)
 	}
 	// The same refusal comes from the database for code that skips the store.
@@ -515,7 +517,7 @@ func TestPostgresIdentityRefusesPlaintextCredentials(t *testing.T) {
 		t.Fatalf("a plaintext recovery code was accepted: %v", err)
 	}
 	cred, err := st.GetPasswordCredential(ctx, user.ID)
-	if err != nil || cred.Hash != identityTestPasswordHash {
+	if err != nil || cred.Hash != fixturePasswordHash {
 		t.Fatalf("credential: %v", err)
 	}
 	encoded, _ := json.Marshal(cred)
@@ -595,7 +597,7 @@ func TestPostgresIdentitySessionsExpireAndRevoke(t *testing.T) {
 	base := time.Now()
 	st.now = func() time.Time { return base }
 	_, hash, _ := NewOneTimeSecret()
-	session, err := st.CreateSession(ctx, NewSession{TokenHash: hash, UserID: user.ID, AuthMethod: AuthPassword, MFAState: MFAPending, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(12 * time.Hour)})
+	session, err := st.CreateSession(ctx, NewSession{TokenHash: hash, UserID: user.ID, AuthMethod: AuthLocal, MFAState: MFAPending, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(12 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,21 +634,21 @@ func TestPostgresIdentitySessionsExpireAndRevoke(t *testing.T) {
 	}
 	// Disabling a person revokes their sessions and stops new ones.
 	other := identityTestUser(t, st, "bobby", RoleOperator)
-	_, otherHash, _ := NewOneTimeSecret()
-	if _, err := st.CreateSession(ctx, NewSession{TokenHash: otherHash, UserID: other.ID, AuthMethod: AuthOIDC, MFAState: MFANotRequired, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); err != nil {
+	_, fixtureOtherHash, _ := NewOneTimeSecret()
+	if _, err := st.CreateSession(ctx, NewSession{TokenHash: fixtureOtherHash, UserID: other.ID, AuthMethod: AuthOIDC, MFAState: MFANotRequired, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DisableUser(ctx, other.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.GetSessionByTokenHash(ctx, otherHash); !errors.Is(err, ErrSessionInactive) {
+	if _, err := st.GetSessionByTokenHash(ctx, fixtureOtherHash); !errors.Is(err, ErrSessionInactive) {
 		t.Fatalf("a disabled person's session survived: %v", err)
 	}
-	_, freshHash, _ := NewOneTimeSecret()
-	if _, err := st.CreateSession(ctx, NewSession{TokenHash: freshHash, UserID: other.ID, AuthMethod: AuthPassword, MFAState: MFANotRequired, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); !errors.Is(err, ErrIdentityNotFound) {
+	_, fixtureFreshHash, _ := NewOneTimeSecret()
+	if _, err := st.CreateSession(ctx, NewSession{TokenHash: fixtureFreshHash, UserID: other.ID, AuthMethod: AuthLocal, MFAState: MFANotRequired, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); !errors.Is(err, ErrIdentityNotFound) {
 		t.Fatalf("a disabled person started a session: %v", err)
 	}
-	if _, err := st.CreateSession(ctx, NewSession{TokenHash: freshHash, UserID: user.ID, AuthMethod: AuthPassword, MFAState: MFANotRequired, IdleExpiresAt: base.Add(3 * time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); !errors.Is(err, ErrInvalidIdentityInput) {
+	if _, err := st.CreateSession(ctx, NewSession{TokenHash: fixtureFreshHash, UserID: user.ID, AuthMethod: AuthLocal, MFAState: MFANotRequired, IdleExpiresAt: base.Add(3 * time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)}); !errors.Is(err, ErrInvalidIdentityInput) {
 		t.Fatalf("an idle expiry after the absolute expiry was accepted: %v", err)
 	}
 }
@@ -660,16 +662,16 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if err != nil || invitation.Status != InvitationPending {
 		t.Fatalf("create: %+v %v", invitation, err)
 	}
-	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "admin1@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: bytes.Repeat([]byte{7}, 32), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrIdentifierTaken) {
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "admin1@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(7), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrIdentifierTaken) {
 		t.Fatalf("an existing person was invited: %v", err)
 	}
 	// Eight people race to accept one link: one account is created.
 	results := runTogether(8, func(i int) error {
-		_, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: hash, Username: "newbie" + string(rune('a'+i)), PasswordHash: identityTestPasswordHash})
+		_, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: hash, Username: "newbie" + string(rune('a'+i)), PasswordHash: fixturePasswordHash})
 		return err
 	})
 	ok, failures := countErrors(results)
-	if ok != 1 || failures[ErrTokenInvalid] != 7 {
+	if ok != 1 || failures[ErrSingleUseInvalid] != 7 {
 		t.Fatalf("accepting gave %d successes and %v", ok, failures)
 	}
 	user, err := st.FindUser(ctx, "new.person@example.com")
@@ -696,7 +698,7 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h1, Username: "later1", PasswordHash: identityTestPasswordHash}); !errors.Is(err, ErrTokenInvalid) {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h1, Username: "later1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("a superseded invitation link still works: %v", err)
 	}
 	// An SSO invitation links the external identity in the same step.
@@ -707,7 +709,7 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if linked, err := st.FindExternalIdentity(ctx, "https://idp.example.com", "sub-77"); err != nil || linked.UserID != sso.ID {
 		t.Fatalf("external identity: %+v %v", linked, err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h2, Username: "later3", PasswordHash: identityTestPasswordHash, External: &ExternalIdentityInput{Issuer: "i", Subject: "s"}}); !errors.Is(err, ErrInvalidIdentityInput) {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h2, Username: "later3", PasswordHash: fixturePasswordHash, External: &ExternalIdentityInput{Issuer: "i", Subject: "s"}}); !errors.Is(err, ErrInvalidIdentityInput) {
 		t.Fatalf("a password and an external identity together were accepted: %v", err)
 	}
 	// A revoked invitation cannot be accepted, and a failed accept does not burn the link.
@@ -716,13 +718,13 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "admin1", PasswordHash: identityTestPasswordHash}); !errors.Is(err, ErrIdentifierTaken) {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "admin1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrIdentifierTaken) {
 		t.Fatalf("a taken username: %v", err)
 	}
 	if _, err := st.RevokeInvitation(ctx, pending.ID); err != nil {
 		t.Fatalf("the link was burned by the failed accept, so revoking found nothing: %v", err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "third1", PasswordHash: identityTestPasswordHash}); !errors.Is(err, ErrTokenInvalid) {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "third1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("a revoked invitation was accepted: %v", err)
 	}
 	if _, err := st.RevokeInvitation(ctx, current.ID); !errors.Is(err, ErrInvitationUnavailable) {
@@ -763,24 +765,24 @@ func TestPostgresIdentityPurgeRemovesExpiredRecordsButNotAuditEvents(t *testing.
 	// Records created in the past so that they are already expired.
 	past := base.Add(-48 * time.Hour)
 	st.now = func() time.Time { return past }
-	identityTestToken(t, st, TokenEmailVerification, user.ID, time.Hour)
-	identityTestToken(t, st, TokenPasswordReset, user.ID, time.Hour)
+	identityTestToken(t, st, PurposeEmailVerification, user.ID, time.Hour)
+	identityTestToken(t, st, PurposeReset, user.ID, time.Hour)
 	_, h1, _ := NewOneTimeSecret()
-	if _, err := st.CreateSession(ctx, NewSession{TokenHash: h1, UserID: user.ID, AuthMethod: AuthPassword, MFAState: MFAVerified, IdleExpiresAt: past.Add(time.Hour), AbsoluteExpiresAt: past.Add(2 * time.Hour)}); err != nil {
+	if _, err := st.CreateSession(ctx, NewSession{TokenHash: h1, UserID: user.ID, AuthMethod: AuthLocal, MFAState: MFAVerified, IdleExpiresAt: past.Add(time.Hour), AbsoluteExpiresAt: past.Add(2 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	st.now = time.Now
-	liveHash, _ := identityTestToken(t, st, TokenEmailVerification, user.ID, time.Hour)
+	liveHash, _ := identityTestToken(t, st, PurposeEmailVerification, user.ID, time.Hour)
 	_, h2, _ := NewOneTimeSecret()
-	live, err := st.CreateSession(ctx, NewSession{TokenHash: h2, UserID: user.ID, AuthMethod: AuthPassword, MFAState: MFAVerified, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)})
+	live, err := st.CreateSession(ctx, NewSession{TokenHash: h2, UserID: user.ID, AuthMethod: AuthLocal, MFAState: MFAVerified, IdleExpiresAt: base.Add(time.Hour), AbsoluteExpiresAt: base.Add(2 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	purged, err := st.PurgeExpiredIdentity(ctx, base.Add(-time.Hour))
-	if err != nil || purged.Tokens != 2 || purged.Sessions != 1 {
+	if err != nil || purged.OneTime != 2 || purged.Sessions != 1 {
 		t.Fatalf("purge removed %+v, %v", purged, err)
 	}
-	if _, err := st.ConsumeOneTimeToken(ctx, TokenEmailVerification, liveHash); err != nil {
+	if _, err := st.ConsumeOneTimeToken(ctx, PurposeEmailVerification, liveHash); err != nil {
 		t.Fatalf("a live token was purged: %v", err)
 	}
 	if _, err := st.GetSessionByTokenHash(ctx, h2); err != nil {
@@ -808,16 +810,16 @@ func TestPostgresIdentityErrorsCarryNeitherCredentialsNorConnectionSecrets(t *te
 	failures := []error{duplicate}
 	_, err = st.GetUser(ctx, user.ID)
 	failures = append(failures, err)
-	failures = append(failures, st.SetPasswordHash(ctx, user.ID, identityTestPasswordHash))
+	failures = append(failures, st.SetPasswordHash(ctx, user.ID, fixturePasswordHash))
 	_, err = st.FindUser(ctx, "alice")
 	failures = append(failures, err)
-	_, err = st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: bytes.Repeat([]byte{1}, 32), Username: "alice", Email: "alice@example.com", PasswordHash: identityTestPasswordHash})
+	_, err = st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: fixtureHash(1), Username: "alice", Email: "alice@example.com", PasswordHash: fixturePasswordHash})
 	failures = append(failures, err)
 	for _, err := range failures {
 		if err == nil {
 			t.Fatal("an operation succeeded on a closed store")
 		}
-		for _, secret := range []string{"consize-test-only", "postgres://", "127.0.0.1", identityTestPasswordHash, "alice@example.com", "password="} {
+		for _, secret := range []string{"consize-test-only", "postgres://", "127.0.0.1", fixturePasswordHash, "alice@example.com", "password="} {
 			if strings.Contains(err.Error(), secret) {
 				t.Errorf("error %q contains %q", err, secret)
 			}
