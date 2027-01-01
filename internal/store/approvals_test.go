@@ -195,6 +195,12 @@ func TestApprovalContractPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	// The audit history refers to stored resources.
+	res := completeResource("approval-resource")
+	res.ID = approvalRequest(1, time.Now()).ResourceID
+	if _, err := st.UpsertResource(context.Background(), res); err != nil {
+		t.Fatal(err)
+	}
 	advance, now := approvalClock(time.Now().UTC().Truncate(time.Microsecond))
 	st.now = now
 	checkApprovalContract(t, st, advance, now)
