@@ -136,7 +136,7 @@ paths:
       operationId: getDiscoveryRuns
       x-consize-access: discovery.run
       summary: Inspect durable discovery runs
-      description: Requires administrator authorization. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
+      description: Requires the discovery.run permission. Supply id for one run or plugin_id for the latest 100 matching runs; neither filter returns the latest 100 globally. Scope, completeness, attempt history, safe errors and lifecycle counts are retained across restart.
       parameters:
         - {name: id, in: query, description: Run ID; mutually exclusive with plugin_id., schema: {type: string, maxLength: 512}}
         - {name: plugin_id, in: query, description: Configured discovery provider., schema: {type: string, maxLength: 128}}
@@ -161,7 +161,7 @@ paths:
       operationId: queueDiscoveryRun
       x-consize-access: discovery.run
       summary: Queue a durable manual rescan
-      description: Requires administrator authorization. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
+      description: Requires the discovery.run permission. Uses the configured provider scope and authenticated actor. Equivalent requests within the same interval deduplicate; different pending runs for the same scope return 409. Scope, endpoints, credentials and lifecycle thresholds cannot be overridden. No provider call occurs inside the HTTP request.
       requestBody:
         required: true
         content:
