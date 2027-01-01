@@ -2931,6 +2931,32 @@ export interface components {
             /** Format: date-time */
             lease_until: string;
         };
+        /** @description Expiring, single-dispatch permission bound to the accepted review and the checks behind it. */
+        Authorization: {
+            id: string;
+            /** Format: int64 */
+            recommendation_id: number;
+            resource_id: string;
+            resource_fingerprint: string;
+            mode: string;
+            plan_digest: string;
+            dispatch_id: string;
+            preflight_report_id: string;
+            policy_config_digest?: string;
+            plugin_id: string;
+            plugin_version: string;
+            plugin_artifact_digest?: string;
+            requested_by: string;
+            reviewed_by: string;
+            /** Format: date-time */
+            reviewed_at: string;
+            /** Format: date-time */
+            issued_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            consumed_at?: string;
+        };
         Job: {
             /** Format: int64 */
             version?: number;
@@ -2942,6 +2968,7 @@ export interface components {
             plan_digest?: string;
             dispatch_id?: string;
             preflight_report?: components["schemas"]["PreflightReport"];
+            authorization?: components["schemas"]["Authorization"];
             /** Format: int64 */
             id: number;
             /** Format: int64 */

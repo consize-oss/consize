@@ -97,6 +97,12 @@ func RequiredIndexes() []string {
 		"evidence_collections(next_run,id) pending",
 		"evidence_collections(resource_id,created_at,id)",
 		"verification_attempts(job_id,run_attempt,slot) unique append-only",
+		"user_identifiers(normalized) unique",
+		"one_time_tokens(token_hash) unique",
+		"one_time_tokens(purpose) live setup unique",
+		"auth_sessions(token_hash) unique",
+		"external_identities(issuer,subject) unique",
+		"invitations(email_normalized) pending unique",
 	}
 }
 
