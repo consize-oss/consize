@@ -4,7 +4,62 @@
 
 `openapi/openapi.yaml` is the canonical contract for the HTTP API implemented by the v0.3 backend and consumed by the frontend. It prevents the handler responses, UI declarations, and integration documentation from becoming separate versions of the same API.
 
-The contract describes behavior that exists today. Adding a future operation to the document does not create a handler and is not permitted as a substitute for implementation work.
+The contract describes behavior that exists today, with one marked exception: [planned operations](#planned-operations). Adding an operation to the document does not create a handler and is not a substitute for implementation work.
+
+## Planned operations
+
+An operation may be agreed before it is built, so the backend and frontend can work in parallel. It must carry:
+
+- `x-consize-status: planned` and a description that starts by saying it is not served
+- `x-consize-ticket`, the ticket that builds it
+- `x-stability-level: alpha`, which lets its shape change without failing the compatibility check
+
+A test calls every planned operation and expects `404`. The change that implements one removes all three markers, adds the route to the inventory in `openapi_contract_test.go`, and from then on the compatibility gate protects it. Do not call a planned operation from shipped UI code; build against its examples with mocks.
+
+## Authentication and access contract
+
+These rules apply to the planned operations tagged `Access` (CON-78). The decisions behind them are in [ADR 0005](adr-0005-authentication-and-access.md).
+
+**Credentials.** Signed-in people use the `consize_session` cookie. Service credentials and configured tokens use `bearerAuth`, and cannot manage access or approve changes. Existing operations accept only `bearerAuth` until CON-85 adds the cookie to them. The UI and API must be served from the same host (ports may differ) or behind one origin, because the UI reads the CSRF cookie: `127.0.0.1:3030` with `127.0.0.1:8080` works, `app.example.com` with `api.example.com` does not. The UI sends requests with credentials. CORS allows credentials only for the one configured UI origin, so CON-85 must drop the current three-port default for cookie requests. Cookies ignore ports, so any other service on the same host receives them; run Consize on a host that is not shared with untrusted services.
+
+**CSRF.** A state-changing request that uses the cookie sends `X-Consize-CSRF`, copied from the `consize_csrf` cookie. The server binds that value to the session and refuses a foreign `Origin` with `csrf_failed`. Public operations that change state refuse a foreign `Origin` the same way, and any body that is not `application/json` with `invalid_request`. Requests carrying a secret over public plain HTTP get `insecure_transport`.
+
+**Partial sessions.** A correct password gives `mfa_required` or `mfa_enrolment_required`, lasting at most 10 minutes. `mfa_required` can only answer the challenge, never enrol a factor, so a stolen password cannot add one. `mfa_enrolment_required` can only enrol. Both can read the current session and sign out. The cookie is replaced whenever the state or authentication strength changes.
+
+**Permissions.** `x-consize-access` states what each operation needs:
+
+| Value | Who may call |
+| --- | --- |
+| `public` | Anyone |
+| `public-or-session` | Anyone; some purposes also need a session |
+| `any-session` | A session in any state |
+| `session-or-bearer` | A session in any state, or a bearer credential |
+| `mfa-challenge` | A session in `mfa_required` only |
+| `mfa-enrolment` | A session in `mfa_enrolment_required`, or an active session (which also needs recent authentication to add a factor) |
+| `signed-in` | Any active session |
+| a `Permission` value | An active session (or, on approval requests, a bearer credential) holding that permission |
+
+`x-consize-recent-authentication: true` also needs a sign-in or confirmation in the last 10 minutes. The current-session response returns the caller's permissions; the UI decides what to show from those, never from the role name. CON-86 owns which role grants which permission.
+
+**SSO accounts.** An SSO sign-in relies on the provider's MFA and has no partial state, so require MFA at the provider for anyone who can administer or approve. Group mappings and the default role apply only to accounts provisioned at SSO sign-in without an invitation. Accounts created locally or by invitation, whether accepted with a password or SSO, keep their assigned role, so linking cannot demote an administrator and a sign-in cannot undo a manual change.
+
+**Privilege changes.** MFA requirement is checked on every request. A change that adds a role or permission revokes the person's sessions. A change must never leave no active Instance administrator who can sign in, whether it is made to a user, a group mapping, the SSO provider, sign-in settings or a linked identity. A sign-in method counts only while it is enabled. Disabling a person, or removing their `access.manage`, cancels their pending invitations and revokes service credentials they created or rotated.
+
+**Approvals.** Approving queues the change, and the requester's permission, the approver, policy and state are checked again when it starts. Once CON-28 enforces approval, `POST /api/recommendations/{recommendation_id}/execute` must refuse a change that needs a second person with the stable code `approval_required`, for sessions and bearer credentials alike; otherwise the queue can be bypassed. Configured tokens cannot request approval, because they have no recorded owner, so after CON-28 they cannot make changes that need a second person; use a managed service credential. CON-28 also decides whether `recover` needs approval. An administrator who invites a second account they control could approve their own request through it; invitations and approvals are audited, but the API cannot detect this.
+
+**Rate limits.** Sign-in, setup, invitation, MFA and reset limits count unknown identifiers the same way as real ones, and must delay and not permanently lock an account (CON-94).
+
+**Errors.** The body is `{"error": "...", "code": "..."}`. Branch on `code`, never on `error`. This extends the current `{"error": "..."}` shape and the existing safety conflicts, so no client breaks. SSO failures arrive as `error=` on the redirect, with the values listed on `completeSso`. RFC 9457 `application/problem+json` was not chosen because replacing `error` would break existing clients. The UI's `problemSchema` requires `title` and therefore discards today's error bodies; CON-91 changes it to read `error` and `code`.
+
+**Link tokens.** Setup, invitation, verification and reset tokens travel only in request bodies. Emailed and copied links put the token in the URL fragment (`/invite#token=...`), which browsers do not send to servers.
+
+**Secrets.** Secret inputs are `writeOnly`, and settings report only whether one is stored. A value marked `x-consize-one-time` is returned once. The contract test fails if a response gains an unmarked secret-looking field.
+
+**Public responses.** Sign-in and password-reset requests answer the same way whether or not an account exists. An invitation holder is told when a username is taken, because they have already proven the invitation.
+
+**Pagination.** Users, invitations, sessions and approvals take `limit` (default 50, at most 200) and an opaque `cursor`, and return `next_cursor` and `has_more`.
+
+**Mock data.** Every success and error body has an example that lint checks against its schema. Use those as mock fixtures.
 
 ## Namespaces
 
@@ -75,7 +130,7 @@ CI fetches complete history and calculates a merge base with the pull request ta
 
 ## What automation proves
 
-The gate proves that the description is structurally valid, required operation metadata and response headers exist, generated declarations are deterministic and current, documented routes match the implemented route inventory, and detected incompatible schema changes block CI.
+The gate proves that the description is structurally valid, required operation metadata and response headers exist, generated declarations are deterministic and current, documented routes match the implemented route inventory, planned routes are not served, and detected incompatible schema changes block CI.
 
 It does **not** prove runtime semantics, authorization correctness, latency, idempotency, ordering, side effects, error meaning, or that every response produced by every code path conforms to the schema. Backend tests, integration tests, security review, and human contract review remain required. Future work may add runtime request/response validation, but it must not silently change production behavior.
 
@@ -83,6 +138,6 @@ It does **not** prove runtime semantics, authorization correctness, latency, ide
 
 - **Stale generated declarations:** run `npm --prefix ui run api:generate` and commit the result.
 - **Invalid comparison base:** fetch full history and pass a reachable commit or branch. Do not bypass the check.
-- **Lint error:** fix the source contract; do not create a broad ignore file.
+- **Lint error:** fix the source contract; do not create a broad ignore file. `.redocly.lint-ignore.yaml` holds single-location exceptions, each with its reason.
 - **Bundle checksum changed:** expected when the contract changes. Confirm the source diff and generated declarations are part of the same review.
 - **Compatibility warning:** read the `API compatibility review` section in the job summary, explain the expected consumer impact in the pull request, and obtain acknowledgement from an API-contract reviewer before merge. Do not treat a green check as automatic approval of WARN findings.
