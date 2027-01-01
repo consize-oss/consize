@@ -87,7 +87,7 @@ func TestServiceCredentialPermissionMatrix(t *testing.T) {
 				reached := false
 				w := httptest.NewRecorder()
 				guarded(s, rt, &reached)(w, browser(verb, strings.ReplaceAll(rt.pattern, "{id}", "1"), "", "Authorization", "Bearer "+value))
-				if want := permission == granted && !rt.person; reached != want {
+				if want := permission == granted && !rt.signedIn; reached != want {
 					t.Errorf("granted %s, %s %s: reached=%t (%d)", granted, verb, rt.pattern, reached, w.Code)
 				}
 			}
@@ -115,7 +115,7 @@ func TestServiceCredentialRefusals(t *testing.T) {
 		refused(t, name, send(s, "POST", "/api/service-credentials", admin, tc.body), tc.status, tc.code)
 	}
 	refused(t, "operator", send(s, "GET", "/api/service-credentials", signIn(t, s, "operator", false), ""), 403, "permission_denied")
-	refused(t, "static admin token", viaBearer(s, "GET", "/api/service-credentials", bearer("admin")), 403, "permission_denied")
+	refused(t, "static admin token", viaBearer(s, "GET", "/api/service-credentials", bearer("admin")), 401, "not_signed_in")
 	refused(t, "no CSRF", send(s, "POST", "/api/service-credentials", admin, `{}`, session.CSRFHeader, ""), 403, "csrf_failed")
 
 	st.Now = st.Now.Add(20 * time.Minute)

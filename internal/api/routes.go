@@ -26,11 +26,10 @@ type route struct {
 	handler http.HandlerFunc
 	// session serves one method to a signed-in person, whatever their role.
 	session *sessionRoute
-	// person admits only a signed-in person, never a bearer credential or the
-	// loopback mode.
-	person bool
-	// recent lists the methods that need the person to have confirmed their
-	// identity recently.
+	// signedIn refuses tokens and the local caller: only a person's session
+	// may use the route.
+	signedIn bool
+	// recent lists the methods that need recent authentication.
 	recent []string
 }
 
@@ -72,14 +71,21 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/sign-in", public: true, handler: write(s.handleSignIn)},
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
-		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, person: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
-		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), person: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
-		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), person: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
+		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, signedIn: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
+		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
+		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
+		// The provider redirects the browser here; the handler identifies it.
+		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
+		{pattern: "/api/settings/sso", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSSOSettings,
+			signedIn: true, recent: []string{http.MethodPut}},
+		{pattern: "/api/settings/sso/test", needs: post(access), handler: write(s.handleSSOTest), signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/settings/sso/test-sign-in", needs: post(access), handler: write(s.handleSSOTestSignIn), signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
 		{pattern: "/api/plugins", needs: get(read), handler: s.handlePlugins},
 
+		{pattern: "/api/onboarding", needs: get(integrations), handler: readOnly(s.handleOnboarding)},
 		{pattern: "/api/discovery", needs: post(discover), handler: s.handleDiscovery},
 		{pattern: "/api/discovery/runs", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleDiscoveryRuns},
 		{pattern: "/api/evidence/collections", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleCollections},
@@ -152,13 +158,13 @@ func validateRoutes(routes []route) error {
 			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
 		}
 		seen[rt.pattern] = true
-		if len(rt.recent) > 0 && !rt.person {
-			return fmt.Errorf("route %s needs recent sign-in and so must admit only a person", rt.pattern)
-		}
 		for _, verb := range rt.recent {
-			if _, ok := rt.needs[verb]; !ok {
-				return fmt.Errorf("route %s marks %s recent but does not serve it", rt.pattern, verb)
+			if rt.needs[verb] == "" || !rt.signedIn {
+				return fmt.Errorf("route %s %s needs recent authentication and so a permission and a session", verb, rt.pattern)
 			}
+		}
+		if rt.signedIn && rt.public {
+			return fmt.Errorf("route %s is public and also needs a session", rt.pattern)
 		}
 		for verb, permission := range rt.needs {
 			if !permission.Valid() {
@@ -233,9 +239,8 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))
 			return
 		}
-		if rt.person && c.session == nil {
-			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
-			writeConflict(w, http.StatusForbidden, "permission_denied", "sign in as a person to use this operation")
+		if rt.signedIn && c.session == nil {
+			writeConflict(w, http.StatusUnauthorized, "not_signed_in", "sign in as an administrator to use this")
 			return
 		}
 		if slices.Contains(rt.recent, r.Method) && !s.sessions.Recent(*c.session) {

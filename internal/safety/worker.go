@@ -123,7 +123,7 @@ func (c *Controller) revalidateDispatch(ctx context.Context, job store.Job, acti
 	if err := matchingRelease(job.Plan, action); err != nil {
 		return err
 	}
-	if err := c.checkRequester(ctx, job); err != nil {
+	if err := c.checkRequester(ctx, job.Actor); err != nil {
 		return err
 	}
 	return c.checkAuthorization(job, rec, res)

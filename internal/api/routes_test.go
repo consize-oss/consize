@@ -19,6 +19,11 @@ import (
 var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
+	"GET /api/auth/sso/callback public",
+	"GET /api/settings/sso access.manage",
+	"PUT /api/settings/sso access.manage recent",
+	"POST /api/settings/sso/test access.manage recent",
+	"POST /api/settings/sso/test-sign-in access.manage recent",
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
 	"POST /api/auth/sign-in public",
@@ -35,6 +40,7 @@ var routePermissions = []string{
 	"POST /api/resources integrations.manage",
 	"GET /api/resources/inventory read",
 	"GET /api/plugins read",
+	"GET /api/onboarding integrations.manage",
 	"POST /api/discovery discovery.run",
 	"GET /api/discovery/runs discovery.run",
 	"POST /api/discovery/runs discovery.run",
@@ -111,11 +117,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			got = append(got, sr.method+" "+rt.pattern+" "+level)
 		}
 		for verb, permission := range rt.needs {
-			access := string(permission)
+			entry := verb + " " + rt.pattern + " " + string(permission)
 			if slices.Contains(rt.recent, verb) {
-				access += " recent"
+				entry += " recent"
 			}
-			got = append(got, verb+" "+rt.pattern+" "+access)
+			got = append(got, entry)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
@@ -223,8 +229,12 @@ func TestPermissionMatrix(t *testing.T) {
 				want := 403
 				if !served {
 					want = 405
-				} else if slices.Contains(p.expected, permission) && !rt.person {
+				} else if slices.Contains(p.expected, permission) {
 					want = 204
+					// A token with the permission is still not a person.
+					if rt.signedIn {
+						want = 401
+					}
 				}
 				if code := call(verb, bearer(p.name)); code != want || reached != (want == 204) {
 					t.Errorf("%s %s %s: %d, want %d", p.name, verb, rt.pattern, code, want)

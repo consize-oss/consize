@@ -186,6 +186,22 @@ paths:
         '405': {$ref: '#/components/responses/ErrorResponse'}
         '409': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/onboarding:
+    get:
+      tags: [Product]
+      operationId: getOnboarding
+      x-consize-access: integrations.manage
+      summary: Read how far the first connection has got
+      description: Requires the integrations.manage permission. Read from provider health and stored discovery runs on every request. A changed discovery scope counts as not yet discovered. Provider credentials and endpoints are not returned.
+      responses:
+        '200':
+          description: Connection and first discovery progress.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Onboarding'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/discovery:
     post:
       tags: [Product]
@@ -1831,10 +1847,7 @@ paths:
       tags: [Access]
       operationId: completeSso
       summary: "Finish an SSO flow"
-      description: "Planned in CON-89, not served yet. The provider's redirect lands here. It always answers with a redirect to a UI path. Failure adds error=<code> to that path, one of sso_failed, sso_cancelled, sso_not_allowed, sso_email_mismatch, sso_provider_unavailable, sso_identity_mismatch, sso_already_linked. A failure never falls back to local sign-in. Reauthenticate requires a new auth_time and the same issuer and subject as the session (else sso_identity_mismatch). Accepting an invitation requires email_verified and the invited address (else sso_email_mismatch). Link completes only in the session that started it, if that session is still active, and never matches accounts by email."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-89
+      description: "The provider's redirect lands here. It finishes an administrator's test sign-in, in the session that started it: no session changes and no account is created or linked. It always answers with a redirect to a UI path, with sso_test=passed, or with error=sso_failed, sso_cancelled or sso_provider_unavailable and check naming what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, dns, tls, discovery, issuer, features or keys. The user sign-in, invitation, reauthentication and link flows are not served yet."
       x-consize-access: public
       security: []
       parameters: [{"name": "state", "in": "query", "schema": {"type": "string"}, "description": "Value Consize created for this attempt."}, {"name": "code", "in": "query", "schema": {"type": "string"}, "description": "Authorization code from the provider."}, {"name": "error", "in": "query", "schema": {"type": "string"}, "description": "Error reported by the provider."}]
@@ -1848,14 +1861,11 @@ paths:
       tags: [Access]
       operationId: getSsoSettings
       summary: "Get SSO settings"
-      description: "Planned in CON-96, not served yet. Reports whether a client secret is set, never the value."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-96
+      description: "Reports whether a client secret is set, never the value. enabled is true only while a test sign-in has succeeded with the current settings and public address. sso_only_users is how many people would lose their only way to sign in if single sign-on were turned off; warn with it before disabling."
       x-consize-access: access.manage
       security: [{cookieAuth: []}]
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoSettings"}, "example": {"configured": false, "enabled": false, "client_credential_stored": false, "callback_url": "https://consize.example.com/api/auth/sso/callback", "uninvited_access": "deny", "default_role": "viewer"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoSettings"}, "example": {"configured": false, "state": "not_configured", "enabled": false, "client_credential_stored": false, "callback_url": "https://consize.example.com/api/auth/sso/callback", "uninvited_access": "deny", "default_role": "viewer", "sso_only_users": 0}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "mfa_required or mfa_enrolment_required or permission_denied", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
@@ -1863,21 +1873,18 @@ paths:
       tags: [Access]
       operationId: updateSsoSettings
       summary: "Update SSO settings"
-      description: "Planned in CON-96, not served yet. Omit client_secret to keep it; changing issuer_url requires it again. Administrator cannot be the default role. Changing the issuer, client ID or secret clears verification. While local sign-in is disabled, disabling SSO or changing those values is refused."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-96
+      description: "Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must be declared for the issuer in auth.client_credentials. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoSettingsUpdate"}}}}
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoSettings"}, "example": {"configured": false, "enabled": false, "client_credential_stored": false, "callback_url": "https://consize.example.com/api/auth/sso/callback", "uninvited_access": "deny", "default_role": "viewer"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoSettings"}, "example": {"configured": false, "state": "not_configured", "enabled": false, "client_credential_stored": false, "callback_url": "https://consize.example.com/api/auth/sso/callback", "uninvited_access": "deny", "default_role": "viewer", "sso_only_users": 0}}}}
         '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required or insecure_transport", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}, "insecure_transport": {"$ref": "#/components/examples/insecure_transport"}}}}}
-        '409': {"description": "sso_required_for_sign_in or last_administrator", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"sso_required_for_sign_in": {"$ref": "#/components/examples/sso_required_for_sign_in"}, "last_administrator": {"$ref": "#/components/examples/last_administrator"}}}}}
+        '409': {"description": "sso_required_for_sign_in or last_administrator or sso_not_verified", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"sso_required_for_sign_in": {"$ref": "#/components/examples/sso_required_for_sign_in"}, "last_administrator": {"$ref": "#/components/examples/last_administrator"}, "sso_not_verified": {"$ref": "#/components/examples/sso_not_verified"}}}}}
         '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
@@ -1886,16 +1893,30 @@ paths:
       tags: [Access]
       operationId: testSsoConnection
       summary: "Test the SSO provider"
-      description: "Planned in CON-96, not served yet. Checks the saved settings and reports each check."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-96
+      description: "Checks the saved settings and reports dns, tls, discovery, issuer, features and keys separately. It does not check the client ID, secret or callback address; a test sign-in does."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
       responses:
         '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CheckList"}, "example": {"ok": false, "checks": [{"name": "discovery", "status": "failed", "message": "issuer did not respond"}]}}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '409': {"description": "feature_not_configured", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"feature_not_configured": {"$ref": "#/components/examples/feature_not_configured"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/settings/sso/test-sign-in:
+    post:
+      tags: [Access]
+      operationId: testSsoSignIn
+      summary: "Start a test sign-in"
+      description: "Returns the provider address to send the administrator to. The provider returns to the callback, which records the test. The attempt is single use, lasts ten minutes and belongs to this session."
+      x-consize-access: access.manage
+      x-consize-recent-authentication: true
+      security: [{cookieAuth: []}]
+      parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
+      responses:
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SsoTestSignIn"}, "example": {"authorization_url": "https://idp.example.com/authorize?client_id=consize"}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '409': {"description": "feature_not_configured", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"feature_not_configured": {"$ref": "#/components/examples/feature_not_configured"}}}}}
@@ -3403,6 +3424,7 @@ components:
         failure_code: {type: string}
         plan_digest: {type: string}
         dispatch_id: {type: string}
+        recovery_requested_by: {type: string, description: "Who asked for this rollback, when someone did."}
         preflight_report: {$ref: '#/components/schemas/PreflightReport'}
         authorization: {$ref: '#/components/schemas/Authorization'}
         id: {type: integer, format: int64}
@@ -3804,6 +3826,53 @@ components:
         assessment: {$ref: '#/components/schemas/EvidenceQualityAssessment'}
         pruned: {type: boolean}
 
+    Onboarding:
+      type: object
+      required: [metrics, infrastructure, first_discovery_completed]
+      properties:
+        metrics:
+          type: object
+          required: [connected, sources]
+          properties:
+            connected: {type: boolean, description: At least one metrics provider is healthy or degraded.}
+            sources:
+              type: array
+              items:
+                type: object
+                required: [plugin_id, status]
+                properties:
+                  plugin_id: {type: string}
+                  status: {type: string, enum: [healthy, degraded, unavailable]}
+        infrastructure:
+          type: object
+          required: [connected, sources]
+          properties:
+            connected: {type: boolean, description: At least one discovery provider is healthy or degraded.}
+            sources:
+              type: array
+              items:
+                type: object
+                required: [plugin_id, status, scope, scope_digest, discovered]
+                properties:
+                  plugin_id: {type: string}
+                  status: {type: string, enum: [healthy, degraded, unavailable]}
+                  scope:
+                    type: object
+                    description: Configured scope, not what has been read.
+                    additionalProperties: {type: string}
+                  scope_digest: {type: string}
+                  discovered: {type: boolean, description: A run completed for this exact scope.}
+                  last_run:
+                    type: object
+                    required: [id, state, requested_at, resources]
+                    properties:
+                      id: {type: string}
+                      state: {type: string, enum: [pending, running, retry_wait, succeeded, failed]}
+                      error_code: {type: string}
+                      requested_at: {type: string, format: date-time}
+                      finished_at: {type: string, format: date-time}
+                      resources: {type: integer, minimum: 0}
+        first_discovery_completed: {type: boolean}
     DiscoveryRun:
       type: object
       required: [id, plugin_id, scope, scope_digest, scope_key, requested_at, actor, trigger, state, health, attempts, max_attempts, fence, history, next_run, created_at, updated_at, stale_after, tombstone_after, resource_ids, reconciliation]
@@ -3944,7 +4013,7 @@ components:
     SessionPage: {"type": "object", "additionalProperties": false, "required": ["sessions", "has_more"], "properties": {"sessions": {"type": "array", "items": {"$ref": "#/components/schemas/SessionSummary"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
     User: {"type": "object", "additionalProperties": false, "required": ["id", "username", "email", "email_verified", "display_name", "role", "can_approve", "status", "sign_in_methods", "mfa_enrolled", "created_at"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "status": {"type": "string", "enum": ["active", "disabled"]}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}, "mfa_enrolled": {"type": "boolean"}, "last_sign_in_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}}}
     UserPage: {"type": "object", "additionalProperties": false, "required": ["users", "has_more"], "properties": {"users": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
-    UserUpdate: {"type": "object", "additionalProperties": false, "properties": {"role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}}, "minProperties": 1}
+    UserUpdate: {"type": "object", "additionalProperties": false, "required": ["version"], "properties": {"role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "version": {"type": "integer", "minimum": 1, "description": "The version of the user that was read."}}, "minProperties": 2}
     Invitation: {"type": "object", "additionalProperties": false, "required": ["id", "email", "role", "can_approve", "status", "invited_by", "created_at", "expires_at", "delivery"], "properties": {"id": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "status": {"type": "string", "enum": ["pending", "accepted", "expired", "cancelled"]}, "invited_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "delivery": {"type": "string", "enum": ["sent", "failed", "not_configured"]}}}
     InvitationPage: {"type": "object", "additionalProperties": false, "required": ["invitations", "has_more"], "properties": {"invitations": {"type": "array", "items": {"$ref": "#/components/schemas/Invitation"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
     InvitationCreate: {"type": "object", "additionalProperties": false, "required": ["email", "role"], "properties": {"email": {"type": "string", "format": "email", "maxLength": 254}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}}}
@@ -3953,9 +4022,10 @@ components:
     InvitationAcceptance: {"type": "object", "additionalProperties": false, "required": ["token", "username", "password"], "properties": {"token": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 512, "description": "Single-use value from the link fragment. Send it only in a request body."}, "username": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$", "description": "3 to 64 letters, digits, dot, underscore or hyphen. Compared without case."}, "display_name": {"type": "string", "minLength": 1, "maxLength": 128}, "password": {"type": "string", "writeOnly": true, "minLength": 15, "maxLength": 1024}}}
     SsoStart: {"type": "object", "additionalProperties": false, "required": ["purpose"], "properties": {"purpose": {"type": "string", "enum": ["sign_in", "accept_invitation", "reauthenticate", "link"]}, "invitation_token": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 512, "description": "Single-use value from the link fragment. Send it only in a request body."}, "return_to": {"type": "string", "pattern": "^/([\\x21-\\x2E\\x30-\\x5B\\x5D-\\x7E][\\x21-\\x5B\\x5D-\\x7E]*)?$", "maxLength": 512, "description": "Relative UI path. Absolute and protocol-relative URLs are refused."}}}
     SsoRedirect: {"type": "object", "additionalProperties": false, "required": ["authorization_url"], "properties": {"authorization_url": {"type": "string", "format": "uri"}}}
-    SsoSettings: {"type": "object", "additionalProperties": false, "required": ["configured", "enabled", "callback_url", "client_credential_stored", "uninvited_access", "default_role"], "properties": {"configured": {"type": "boolean"}, "enabled": {"type": "boolean"}, "display_name": {"type": "string"}, "issuer_url": {"type": "string", "format": "uri"}, "client_id": {"type": "string"}, "client_credential_stored": {"type": "boolean"}, "callback_url": {"type": "string", "format": "uri"}, "uninvited_access": {"type": "string", "enum": ["deny", "default_role"]}, "default_role": {"type": "string", "enum": ["viewer", "operator"]}, "verified_at": {"type": "string", "format": "date-time"}}}
-    SsoSettingsUpdate: {"type": "object", "additionalProperties": false, "required": ["display_name", "issuer_url", "client_id", "enabled", "uninvited_access", "default_role"], "properties": {"display_name": {"type": "string", "minLength": 1, "maxLength": 128}, "issuer_url": {"type": "string", "format": "uri", "pattern": "^https://"}, "client_id": {"type": "string", "minLength": 1, "maxLength": 128}, "client_secret": {"type": "string", "writeOnly": true, "maxLength": 1024, "description": "Omit to keep the stored value."}, "enabled": {"type": "boolean"}, "uninvited_access": {"type": "string", "enum": ["deny", "default_role"]}, "default_role": {"type": "string", "enum": ["viewer", "operator"]}}}
+    SsoSettings: {"type": "object", "additionalProperties": false, "required": ["configured", "enabled", "callback_url", "client_credential_stored", "uninvited_access", "default_role", "state", "sso_only_users"], "properties": {"configured": {"type": "boolean"}, "enabled": {"type": "boolean"}, "display_name": {"type": "string"}, "issuer_url": {"type": "string", "format": "uri"}, "client_id": {"type": "string"}, "client_credential_stored": {"type": "boolean"}, "callback_url": {"type": "string", "format": "uri", "description": "Register this address with the provider. Empty until auth.public_url is set."}, "uninvited_access": {"type": "string", "enum": ["deny", "default_role"]}, "default_role": {"type": "string", "enum": ["viewer", "operator"]}, "verified_at": {"type": "string", "format": "date-time"}, "state": {"type": "string", "enum": ["not_configured", "draft", "tested", "enabled", "disabled"]}, "client_env_variable": {"type": "string"}, "scopes": {"type": "array", "items": {"type": "string"}}, "group_claim": {"type": "string"}, "ca_certificate": {"type": "string"}, "tested_at": {"type": "string", "format": "date-time"}, "sso_only_users": {"type": "integer", "minimum": 0}}}
+    SsoSettingsUpdate: {"type": "object", "additionalProperties": false, "required": ["display_name", "issuer_url", "client_id", "enabled", "uninvited_access", "default_role"], "properties": {"display_name": {"type": "string", "minLength": 1, "maxLength": 128}, "issuer_url": {"type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 2048, "description": "https, or http on this machine when auth.allow_loopback_issuer is set."}, "client_id": {"type": "string", "minLength": 1, "maxLength": 128}, "client_secret": {"type": "string", "writeOnly": true, "maxLength": 1024, "description": "Omit to keep the stored value."}, "enabled": {"type": "boolean"}, "uninvited_access": {"type": "string", "enum": ["deny", "default_role"]}, "default_role": {"type": "string", "enum": ["viewer", "operator"]}, "client_env_variable": {"type": "string", "maxLength": 128, "description": "Environment variable holding the secret, in place of client_secret. auth.client_credentials must declare it for this issuer."}, "scopes": {"type": "array", "maxItems": 20, "items": {"type": "string", "minLength": 1, "maxLength": 128}, "description": "openid is always requested."}, "group_claim": {"type": "string", "maxLength": 128}, "ca_certificate": {"type": "string", "maxLength": 32768, "description": "PEM certificates for a private provider."}}}
     CheckList: {"type": "object", "additionalProperties": false, "required": ["ok", "checks"], "properties": {"ok": {"type": "boolean"}, "checks": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["name", "status"], "properties": {"name": {"type": "string"}, "status": {"type": "string", "enum": ["passed", "failed", "skipped"]}, "message": {"type": "string"}}}}}}
+    SsoTestSignIn: {"type": "object", "additionalProperties": false, "required": ["authorization_url"], "properties": {"authorization_url": {"type": "string", "format": "uri"}}}
     GroupMapping: {"type": "object", "additionalProperties": false, "required": ["id", "group", "role", "can_approve"], "properties": {"id": {"type": "string"}, "group": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}}}
     GroupMappingInput: {"type": "object", "additionalProperties": false, "required": ["group", "role"], "properties": {"group": {"type": "string", "minLength": 1, "maxLength": 256}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}}}
     GroupMappingList: {"type": "object", "additionalProperties": false, "required": ["mappings"], "properties": {"mappings": {"type": "array", "items": {"$ref": "#/components/schemas/GroupMapping"}}}}

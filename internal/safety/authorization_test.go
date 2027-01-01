@@ -166,3 +166,31 @@ func TestRevokedServiceCredentialStopsQueuedWork(t *testing.T) {
 		}
 	}
 }
+
+func TestRevokedServiceCredentialStopsTheRecoveryItAskedFor(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		h := newHarness(t)
+		h.metrics.failed = true
+		h.c.cfg.RollbackOnFailure = false
+		h.submit(t)
+		h.toWindow(t)
+		h.observe(t)
+		if _, err := h.c.Recover(h.ctx, h.id, "svc_0123"); err != nil {
+			t.Fatal(err)
+		}
+		h.c.st = &credentialStore{Memory: h.st, active: active}
+		want := "manual_intervention"
+		if active {
+			want = "rolled_back"
+			h.toWindow(t)
+			h.observe(t)
+		} else {
+			for range 3 {
+				h.tick(t)
+			}
+		}
+		if job := h.job(t); job.State != want {
+			t.Errorf("active=%t: %s %q", active, job.State, job.LastError)
+		}
+	}
+}

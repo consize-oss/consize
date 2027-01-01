@@ -39,7 +39,7 @@ func (s *Server) serviceCredential(r *http.Request) (string, bool) {
 }
 
 func (s *Server) identifyService(r *http.Request, presented string) (caller, *refusal) {
-	found, err := s.credentials.UseServiceCredential(r.Context(), credentialDigest(presented))
+	found, err := s.credentials.UseServiceCredential(r.Context(), serviceCredentialDigest(presented))
 	switch {
 	case errors.Is(err, store.ErrCredentialRejected):
 		return caller{}, refuseBearer
@@ -50,7 +50,7 @@ func (s *Server) identifyService(r *http.Request, presented string) (caller, *re
 	return caller{identity: auth.Identity{Subject: found.ID, Name: found.Name, Kind: auth.KindService, Grants: auth.NewPermissionSet(found.Permissions...)}}, nil
 }
 
-func credentialDigest(value string) []byte {
+func serviceCredentialDigest(value string) []byte {
 	sum := sha256.Sum256([]byte(value))
 	return sum[:]
 }
@@ -63,7 +63,7 @@ func newCredentialValue() (string, []byte, error) {
 		return "", nil, err
 	}
 	value := auth.ServiceCredentialPrefix + base64.RawURLEncoding.EncodeToString(random[:])
-	return value, credentialDigest(value), nil
+	return value, serviceCredentialDigest(value), nil
 }
 
 type serviceCredentialView struct {

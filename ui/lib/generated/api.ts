@@ -112,6 +112,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how far the first connection has got
+         * @description Requires the integrations.manage permission. Read from provider health and stored discovery runs on every request. A changed discovery scope counts as not yet discovered. Provider credentials and endpoints are not returned.
+         */
+        get: operations["getOnboarding"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/discovery": {
         parameters: {
             query?: never;
@@ -1681,7 +1701,7 @@ export interface paths {
         };
         /**
          * Finish an SSO flow
-         * @description Planned in CON-89, not served yet. The provider's redirect lands here. It always answers with a redirect to a UI path. Failure adds error=<code> to that path, one of sso_failed, sso_cancelled, sso_not_allowed, sso_email_mismatch, sso_provider_unavailable, sso_identity_mismatch, sso_already_linked. A failure never falls back to local sign-in. Reauthenticate requires a new auth_time and the same issuer and subject as the session (else sso_identity_mismatch). Accepting an invitation requires email_verified and the invited address (else sso_email_mismatch). Link completes only in the session that started it, if that session is still active, and never matches accounts by email.
+         * @description The provider's redirect lands here. It finishes an administrator's test sign-in, in the session that started it: no session changes and no account is created or linked. It always answers with a redirect to a UI path, with sso_test=passed, or with error=sso_failed, sso_cancelled or sso_provider_unavailable and check naming what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, dns, tls, discovery, issuer, features or keys. The user sign-in, invitation, reauthentication and link flows are not served yet.
          */
         get: operations["completeSso"];
         put?: never;
@@ -1701,12 +1721,12 @@ export interface paths {
         };
         /**
          * Get SSO settings
-         * @description Planned in CON-96, not served yet. Reports whether a client secret is set, never the value.
+         * @description Reports whether a client secret is set, never the value. enabled is true only while a test sign-in has succeeded with the current settings and public address. sso_only_users is how many people would lose their only way to sign in if single sign-on were turned off; warn with it before disabling.
          */
         get: operations["getSsoSettings"];
         /**
          * Update SSO settings
-         * @description Planned in CON-96, not served yet. Omit client_secret to keep it; changing issuer_url requires it again. Administrator cannot be the default role. Changing the issuer, client ID or secret clears verification. While local sign-in is disabled, disabling SSO or changing those values is refused.
+         * @description Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must be declared for the issuer in auth.client_credentials. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password.
          */
         put: operations["updateSsoSettings"];
         post?: never;
@@ -1727,9 +1747,29 @@ export interface paths {
         put?: never;
         /**
          * Test the SSO provider
-         * @description Planned in CON-96, not served yet. Checks the saved settings and reports each check.
+         * @description Checks the saved settings and reports dns, tls, discovery, issuer, features and keys separately. It does not check the client ID, secret or callback address; a test sign-in does.
          */
         post: operations["testSsoConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/sso/test-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a test sign-in
+         * @description Returns the provider address to send the administrator to. The provider returns to the callback, which records the test. The attempt is single use, lasts ten minutes and belongs to this session.
+         */
+        post: operations["testSsoSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3067,6 +3107,8 @@ export interface components {
             failure_code?: string;
             plan_digest?: string;
             dispatch_id?: string;
+            /** @description Who asked for this rollback, when someone did. */
+            recovery_requested_by?: string;
             preflight_report?: components["schemas"]["PreflightReport"];
             authorization?: components["schemas"]["Authorization"];
             /** Format: int64 */
@@ -3512,6 +3554,45 @@ export interface components {
             assessment?: components["schemas"]["EvidenceQualityAssessment"];
             pruned: boolean;
         };
+        Onboarding: {
+            metrics: {
+                /** @description At least one metrics provider is healthy or degraded. */
+                connected: boolean;
+                sources: {
+                    plugin_id: string;
+                    /** @enum {string} */
+                    status: "healthy" | "degraded" | "unavailable";
+                }[];
+            };
+            infrastructure: {
+                /** @description At least one discovery provider is healthy or degraded. */
+                connected: boolean;
+                sources: {
+                    plugin_id: string;
+                    /** @enum {string} */
+                    status: "healthy" | "degraded" | "unavailable";
+                    /** @description Configured scope, not what has been read. */
+                    scope: {
+                        [key: string]: string;
+                    };
+                    scope_digest: string;
+                    /** @description A run completed for this exact scope. */
+                    discovered: boolean;
+                    last_run?: {
+                        id: string;
+                        /** @enum {string} */
+                        state: "pending" | "running" | "retry_wait" | "succeeded" | "failed";
+                        error_code?: string;
+                        /** Format: date-time */
+                        requested_at: string;
+                        /** Format: date-time */
+                        finished_at?: string;
+                        resources: number;
+                    };
+                }[];
+            };
+            first_discovery_completed: boolean;
+        };
         DiscoveryRun: {
             id: string;
             plugin_id: string;
@@ -3846,6 +3927,8 @@ export interface components {
         UserUpdate: {
             role?: components["schemas"]["Role"];
             can_approve?: boolean;
+            /** @description The version of the user that was read. */
+            version: number;
         };
         Invitation: {
             id: string;
@@ -3921,7 +4004,10 @@ export interface components {
             issuer_url?: string;
             client_id?: string;
             client_credential_stored: boolean;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description Register this address with the provider. Empty until auth.public_url is set.
+             */
             callback_url: string;
             /** @enum {string} */
             uninvited_access: "deny" | "default_role";
@@ -3929,10 +4015,22 @@ export interface components {
             default_role: "viewer" | "operator";
             /** Format: date-time */
             verified_at?: string;
+            /** @enum {string} */
+            state: "not_configured" | "draft" | "tested" | "enabled" | "disabled";
+            client_env_variable?: string;
+            scopes?: string[];
+            group_claim?: string;
+            ca_certificate?: string;
+            /** Format: date-time */
+            tested_at?: string;
+            sso_only_users: number;
         };
         SsoSettingsUpdate: {
             display_name: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description https, or http on this machine when auth.allow_loopback_issuer is set.
+             */
             issuer_url: string;
             client_id: string;
             /** @description Omit to keep the stored value. */
@@ -3942,6 +4040,13 @@ export interface components {
             uninvited_access: "deny" | "default_role";
             /** @enum {string} */
             default_role: "viewer" | "operator";
+            /** @description Environment variable holding the secret, in place of client_secret. auth.client_credentials must declare it for this issuer. */
+            client_env_variable?: string;
+            /** @description openid is always requested. */
+            scopes?: string[];
+            group_claim?: string;
+            /** @description PEM certificates for a private provider. */
+            ca_certificate?: string;
         };
         CheckList: {
             ok: boolean;
@@ -3951,6 +4056,10 @@ export interface components {
                 status: "passed" | "failed" | "skipped";
                 message?: string;
             }[];
+        };
+        SsoTestSignIn: {
+            /** Format: uri */
+            authorization_url: string;
         };
         GroupMapping: {
             id: string;
@@ -4515,6 +4624,31 @@ export interface operations {
             403: components["responses"]["ErrorResponse"];
             405: components["responses"]["ErrorResponse"];
             409: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getOnboarding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection and first discovery progress. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Onboarding"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };
@@ -9542,11 +9676,13 @@ export interface operations {
                     /**
                      * @example {
                      *       "configured": false,
+                     *       "state": "not_configured",
                      *       "enabled": false,
                      *       "client_credential_stored": false,
                      *       "callback_url": "https://consize.example.com/api/auth/sso/callback",
                      *       "uninvited_access": "deny",
-                     *       "default_role": "viewer"
+                     *       "default_role": "viewer",
+                     *       "sso_only_users": 0
                      *     }
                      */
                     "application/json": components["schemas"]["SsoSettings"];
@@ -9610,11 +9746,13 @@ export interface operations {
                     /**
                      * @example {
                      *       "configured": false,
+                     *       "state": "not_configured",
                      *       "enabled": false,
                      *       "client_credential_stored": false,
                      *       "callback_url": "https://consize.example.com/api/auth/sso/callback",
                      *       "uninvited_access": "deny",
-                     *       "default_role": "viewer"
+                     *       "default_role": "viewer",
+                     *       "sso_only_users": 0
                      *     }
                      */
                     "application/json": components["schemas"]["SsoSettings"];
@@ -9650,7 +9788,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description sso_required_for_sign_in or last_administrator */
+            /** @description sso_required_for_sign_in or last_administrator or sso_not_verified */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9725,6 +9863,86 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["CheckList"];
+                };
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description feature_not_configured */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    testSsoSignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succeeded. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "authorization_url": "https://idp.example.com/authorize?client_id=consize"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["SsoTestSignIn"];
                 };
             };
             /** @description not_signed_in or session_expired */

@@ -62,14 +62,14 @@ func (c *Controller) checkAuthorization(job store.Job, rec store.Recommendation,
 
 // checkRequester stops queued work whose service credential has since been
 // revoked or has expired. A store without credentials cannot have issued one.
-func (c *Controller) checkRequester(ctx context.Context, job store.Job) error {
+func (c *Controller) checkRequester(ctx context.Context, actor string) error {
 	credentials, ok := c.st.(interface {
 		ServiceCredentialActive(context.Context, string) (bool, error)
 	})
-	if !ok || !strings.HasPrefix(job.Actor, "svc_") {
+	if !ok || !strings.HasPrefix(actor, "svc_") {
 		return nil
 	}
-	active, err := credentials.ServiceCredentialActive(ctx, job.Actor)
+	active, err := credentials.ServiceCredentialActive(ctx, actor)
 	if err != nil {
 		return err
 	}
