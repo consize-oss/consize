@@ -59,6 +59,8 @@ func run(ctx context.Context, args []string) (resultErr error) {
 		return runLogs(ctx, args[1:])
 	case "first-run":
 		return runFirstRun(ctx, args[1:])
+	case "setup-token":
+		return runSetupToken(ctx, args[1:])
 	case "storage":
 		return runStorage(ctx, args[1:])
 	case "discover":
@@ -370,7 +372,7 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 }
 
 func usage() error {
-	return fmt.Errorf("usage: consize <init|doctor|up|down|status|logs|first-run|discover|plugins|health|metrics|recommend|plan|execute|run|serve|storage> [flags]")
+	return fmt.Errorf("usage: consize <init|doctor|up|down|status|logs|first-run|discover|plugins|health|metrics|recommend|plan|execute|run|serve|setup-token|storage> [flags]")
 }
 
 const defaultStorageOperationTimeout = 30 * time.Second

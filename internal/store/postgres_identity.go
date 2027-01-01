@@ -768,8 +768,9 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 	err := p.identityTx(ctx, "create token", func(tx pgx.Tx) error {
 		now := p.identityNow()
 		if input.Purpose == PurposeSetup {
+			// The lock makes simultaneous requests replace each other in turn.
 			var completed *time.Time
-			if err := tx.QueryRow(ctx, `SELECT setup_completed_at FROM identity_instance FOR SHARE`).Scan(&completed); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT setup_completed_at FROM identity_instance FOR UPDATE`).Scan(&completed); err != nil {
 				return err
 			}
 			if completed != nil {
@@ -791,6 +792,14 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 		return nil
 	})
 	return out, err
+}
+
+func (p *Postgres) GetOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error) {
+	if err := validateTokenHash(hash); err != nil {
+		return OneTimeToken{}, ErrIdentityNotFound
+	}
+	token, err := scanToken(p.pool.QueryRow(ctx, `SELECT `+singleUseColumns+` FROM one_time_tokens WHERE token_hash = $1 AND purpose = $2`, hash, purpose))
+	return token, identityFailure("get token", err)
 }
 
 func (p *Postgres) ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error) {

@@ -149,7 +149,7 @@ failures. No event holds a code, a key or a hash.
 - **First factor.** Someone who knows only an administrator's password, and reaches
   them before they have set up a factor, can set up their own. The first
   administrator and invited people set their own password and factor in the same
-  flow (CON-103, CON-116), which closes this for accounts made by Consize. An
+  flow (CON-103, CON-116), which closes this for accounts made by Consize. The first administrator is created with a one-time setup token and sets up their factor on their first sign-in. An
   administrator who resets another person's access (CON-115) should also end
   their factors.
 - **Passkeys.** `method: passkey` returns `invalid_request` until CON-114.

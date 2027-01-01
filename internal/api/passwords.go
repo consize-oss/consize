@@ -43,6 +43,22 @@ func decodeAccess(w http.ResponseWriter, r *http.Request, into any) bool {
 	return false
 }
 
+// decodePublic reads a request made before sign-in. It must come from Consize's
+// own page over a connection that cannot be read, so another site cannot sign
+// a browser in to its own account or reach setup through a rebound DNS name.
+func (s *Server) decodePublic(w http.ResponseWriter, r *http.Request, into any) bool {
+	connection := s.transport.Describe(r)
+	if !connection.Secure && !connection.Loopback {
+		refuseInsecure.write(w)
+		return false
+	}
+	if !s.transport.SameOrigin(connection, r.Header.Get("Origin")) {
+		refuseCSRF.write(w)
+		return false
+	}
+	return decodeAccess(w, r, into)
+}
+
 // validPasswordField is the limit on any submitted password. The full policy
 // applies only to a new one.
 func validPasswordField(value string) bool {
@@ -66,21 +82,11 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		refuseNoLocalSignIn.write(w)
 		return
 	}
-	connection := s.transport.Describe(r)
-	if !connection.Secure && !connection.Loopback {
-		refuseInsecure.write(w)
-		return
-	}
-	// Another site must not be able to sign a browser in to its own account.
-	if !s.transport.SameOrigin(connection, r.Header.Get("Origin")) {
-		refuseCSRF.write(w)
-		return
-	}
 	var in struct {
 		Identifier string `json:"identifier"`
 		Password   string `json:"password"`
 	}
-	if !decodeAccess(w, r, &in) {
+	if !s.decodePublic(w, r, &in) {
 		return
 	}
 	if in.Identifier == "" || utf8.RuneCountInString(in.Identifier) > maxIdentifierLength || !validPasswordField(in.Password) {
@@ -166,6 +172,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.upgradePassword(ctx, credential, in.Password)
+	connection := s.transport.Describe(r)
 	s.endReplacedSession(r, connection)
 	s.giveSession(w, connection, token, view)
 }
@@ -341,8 +348,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, c 
 		return
 	}
 	if problem := password.Check(in.New, user.Username, user.Email); problem != "" {
-		writeJSON(w, http.StatusUnprocessableEntity, validationError{Error: "some fields need attention", Code: "validation_failed",
-			Violations: []violation{{Field: "new_password", Message: problem}}})
+		writeViolations(w, violation{Field: "new_password", Message: problem})
 		return
 	}
 	correct, err := s.hasher.Verify(ctx, credential.Hash, in.Current)

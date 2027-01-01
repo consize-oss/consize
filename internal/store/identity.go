@@ -209,6 +209,9 @@ type OneTimeToken struct {
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
 
+// SetupLifetime is how long a setup token works, set in ADR 0005.
+const SetupLifetime = time.Hour
+
 type NewOneTimeToken struct {
 	Purpose   string
 	Hash      []byte
@@ -338,6 +341,8 @@ type IdentityStore interface {
 	FindExternalIdentity(ctx context.Context, issuer, subject string) (ExternalIdentity, error)
 
 	CreateOneTimeToken(ctx context.Context, token NewOneTimeToken) (OneTimeToken, error)
+	// GetOneTimeToken returns a token in any state, without using it.
+	GetOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error)
 	// ConsumeOneTimeToken marks a token used. Of any number of simultaneous
 	// calls with the same token, exactly one succeeds.
 	ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error)

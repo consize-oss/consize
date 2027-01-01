@@ -52,7 +52,8 @@ it("normal app static imports cannot load development fixtures", () => {
     }
   }
   visit(new URL("app/layout.tsx", root));
-  visit(new URL("app/page.tsx", root));
-  visit(new URL("app/resources/page.tsx", root));
-  visit(new URL("app/plugins/page.tsx", root));
+  visit(new URL("app/(app)/page.tsx", root));
+  visit(new URL("app/(app)/layout.tsx", root));
+  visit(new URL("app/(app)/resources/page.tsx", root));
+  visit(new URL("app/(app)/plugins/page.tsx", root));
 });
