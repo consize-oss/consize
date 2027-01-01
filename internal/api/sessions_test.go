@@ -136,8 +136,8 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 			}
 			writes++
 			for name, headers := range map[string][]string{
-				"no token":              {session.CSRFHeader, ""},
-				"wrong token":           {session.CSRFHeader, "guess"},
+				"no CSRF value":         {session.CSRFHeader, ""},
+				"wrong CSRF value":      {session.CSRFHeader, "guess"},
 				"another session":       {session.CSRFHeader, session.CSRFToken(other)},
 				"no origin":             {"Origin", ""},
 				"null origin":           {"Origin", "null"},
@@ -201,28 +201,28 @@ func TestUnfinishedMFAReachesOnlyTheSession(t *testing.T) {
 
 func TestSessionFollowsTheStoredRoleAndEndsWhenRevoked(t *testing.T) {
 	s, st := withSessions(t)
-	token := signIn(t, s, "operator", false)
+	held := signIn(t, s, "operator", false)
 	path := "/api/policies/reload"
-	if w := do(s, browser("GET", "/api/resources", token)); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+	if w := do(s, browser("GET", "/api/resources", held)); w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %v", w.Code, w.Header())
 	}
-	refused(t, "operator reloads policies", do(s, browser("POST", path, token)), 403, "permission_denied")
+	refused(t, "operator reloads policies", do(s, browser("POST", path, held)), 403, "permission_denied")
 	// The refusal is recorded against the person, not the token.
 	page, err := s.st.(audit.Store).QueryAuditEvents(context.Background(), audit.Query{Family: string(audit.FamilyAuthorization), Limit: 5})
 	if err != nil || len(page.Events) != 1 || page.Events[0].Actor.ID != "operator" {
 		t.Fatalf("%+v %v", page.Events, err)
 	}
 	st.SetUser("operator", func(u *store.User) { u.Status = store.UserDisabled })
-	refused(t, "disabled person", do(s, browser("GET", "/api/resources", token)), 401, "session_expired")
+	refused(t, "disabled person", do(s, browser("GET", "/api/resources", held)), 401, "session_expired")
 
-	token = signIn(t, s, "viewer", false)
+	held = signIn(t, s, "viewer", false)
 	st.Advance(session.IdleLifetime)
-	refused(t, "idle session", do(s, browser("GET", "/api/resources", token)), 401, "session_expired")
+	refused(t, "idle session", do(s, browser("GET", "/api/resources", held)), 401, "session_expired")
 	refused(t, "unknown session", do(s, browser("GET", "/api/resources", "made-up")), 401, "not_signed_in")
 	// A bad cookie is not rescued by a good bearer token.
 	refused(t, "unknown session with a token", do(s, browser("GET", "/api/resources", "made-up", "Authorization", "Bearer "+bearer("admin"))), 401, "not_signed_in")
 	st.Err = errors.New("postgres://user:secret@db refused")
-	w := do(s, browser("GET", "/api/resources", token))
+	w := do(s, browser("GET", "/api/resources", held))
 	refused(t, "database down", w, 503, "unavailable")
 	if strings.Contains(w.Body.String(), "secret") {
 		t.Fatal("the database error was returned")
@@ -356,7 +356,7 @@ func TestSessionTokenNeverLeavesTheCookie(t *testing.T) {
 	}
 	events, _ := json.Marshal(page.Events)
 	for where, text := range map[string]string{"responses": bodies.String(), "logs": logs.String(), "audit": string(events), "database": st.Stored()} {
-		for name, secret := range map[string]string{"session token": token, "CSRF token": session.CSRFToken(token)} {
+		for name, secret := range map[string]string{"session token": token, "CSRF value": session.CSRFToken(token)} {
 			if strings.Contains(text, secret) {
 				t.Errorf("the %s is in the %s", name, where)
 			}
@@ -390,7 +390,9 @@ func TestPostgresSessionSurvivesARestart(t *testing.T) {
 	if strings.Contains(base, "?") {
 		separator = "&"
 	}
-	t.Setenv("CON85_TOKEN", bearer("admin"))
+	t.Setenv("CON85_ADMIN", bearer("admin"))
+	callers := []auth.TokenConfig{{Subject: "admin", Role: auth.RoleAdmin}}
+	callers[0].TokenEnv = "CON85_ADMIN"
 	open := func() (*Server, *store.Postgres) {
 		t.Helper()
 		st, err := store.OpenPostgres(ctx, base+separator+"search_path="+schema)
@@ -398,7 +400,7 @@ func TestPostgresSessionSurvivesARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		s, err := NewServer(st, plugin.NewManager(), policy.NewEngine(), bootstrap.Config{Auth: auth.Config{Enabled: true,
-			Tokens: []auth.TokenConfig{{Subject: "admin", Role: auth.RoleAdmin, TokenEnv: "CON85_TOKEN"}}, PublicURL: siteOrigin, TrustedProxies: []string{"10.0.0.5"}}})
+			Tokens: callers, PublicURL: siteOrigin, TrustedProxies: []string{"10.0.0.5"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
