@@ -90,6 +90,10 @@ guessing is slowed down; see [Attempt limits](access.md#attempt-limits).
 Give every entry a different token. Duplicate values are not rejected, and the
 first match decides the identity and role.
 
+`auth.tokens` is deprecated and will be removed in v0.5.0. Use
+[service credentials](access.md#service-credentials) for scripts. With the
+PostgreSQL store the list may be empty.
+
 Startup fails if authentication is enabled and a variable is missing or short.
 Tokens are read once; restart to change or revoke one. `consize init -auth`
 writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run

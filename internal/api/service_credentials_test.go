@@ -1,18 +1,25 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/session/sessiontest"
 	"github.com/consize-oss/consize/internal/store"
+	"github.com/consize-oss/consize/pkg/plugin"
 )
 
 func withServiceCredentials(t *testing.T) (*Server, *sessiontest.Store, string) {
@@ -192,6 +199,50 @@ func TestServiceCredentialRotationExpiryAndRevocation(t *testing.T) {
 	works("revoked", fifth.Value, false)
 	works("revoked, previous value", fourth.Value, false)
 	refused(t, "rotate revoked", send(s, "POST", "/api/service-credentials/"+first.Credential.ID+"/rotate", admin, ""), 404, "not_found")
+}
+
+// The repository's secret scanner must catch a real value.
+func TestSecretScannerRuleMatchesIssuedValues(t *testing.T) {
+	config, err := os.ReadFile("../../.gitleaks.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rule, found := strings.Cut(string(config), `id = "consize-service-credential"`)
+	match := regexp.MustCompile(`regex = '''(.+)'''`).FindStringSubmatch(rule)
+	if !found || match == nil {
+		t.Fatal("no scanner rule for service credentials")
+	}
+	value, _, err := newCredentialValue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := regexp.MustCompile(match[1]).FindString("key: " + value + "\n"); got != value {
+		t.Fatalf("the rule matched %d of %d characters", len(got), len(value))
+	}
+}
+
+// Configured tokens can be removed once accounts exist, but not before.
+func TestAuthenticationWithoutStaticTokensNeedsAccounts(t *testing.T) {
+	_, err := NewServer(store.NewMemory(), plugin.NewManager(), policy.NewEngine(), bootstrap.Config{Auth: auth.Config{Enabled: true}})
+	if err == nil || !strings.Contains(err.Error(), "no tokens are configured") {
+		t.Fatalf("a server nobody can use started: %v", err)
+	}
+}
+
+// A configured token is still used, with a warning that it is going away.
+func TestStaticTokensAreWarnedAbout(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Setenv("CON98_STATIC", bearer("static"))
+	cfg := bootstrap.Config{Auth: auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "static", Role: auth.RoleViewer, TokenEnv: "CON98_STATIC"}}}}
+	if _, err := NewServer(store.NewMemory(), plugin.NewManager(), policy.NewEngine(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "deprecated") || strings.Contains(logs.String(), bearer("static")) {
+		t.Fatalf("logs: %s", logs.String())
+	}
 }
 
 func TestStaticAndManagedCredentialsWorkTogether(t *testing.T) {
