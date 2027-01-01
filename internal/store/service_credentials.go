@@ -73,6 +73,9 @@ type ServiceCredentialStore interface {
 	// UseServiceCredential returns the credential a presented digest belongs to,
 	// if it may be used now, and records that it was.
 	UseServiceCredential(ctx context.Context, digest []byte) (ServiceCredential, error)
+	// ServiceCredentialActive reports whether a credential is neither revoked
+	// nor expired, for work it queued earlier.
+	ServiceCredentialActive(ctx context.Context, id string) (bool, error)
 	// RecordExpiredServiceCredentials audits each expiry once.
 	RecordExpiredServiceCredentials(ctx context.Context) error
 }

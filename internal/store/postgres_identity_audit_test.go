@@ -290,6 +290,8 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		t.Fatal("the cleared limit names the wrong person")
 	}
 
+	exerciseServiceCredentialEvents(t, st)
+
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {
 		t.Fatalf("integrity: %+v", report)

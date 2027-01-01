@@ -137,6 +137,7 @@ func (p *Postgres) RotateServiceCredential(ctx context.Context, id string, input
 		keep := until.After(now)
 		out, err = scanServiceCredential(tx.QueryRow(ctx, `UPDATE service_credentials SET
 				previous_hash = CASE WHEN $3 THEN current_hash END, previous_expires_at = CASE WHEN $3 THEN $4::timestamptz END,
+				previous_issued_by = CASE WHEN $3 THEN COALESCE(rotated_by, created_by) END,
 				current_hash = $2, expires_at = $5, rotated_by = $6, rotated_at = $7, expiry_recorded_at = NULL
 			WHERE id = $1 RETURNING `+serviceCredentialColumns, id, input.Digest, keep, until, next, input.RotatedBy, now))
 		if err != nil {
@@ -160,7 +161,7 @@ func (p *Postgres) RevokeServiceCredential(ctx context.Context, id string) error
 		if revoked != nil {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, `UPDATE service_credentials SET revoked_at = $2, revoked_reason = 'revoked', previous_hash = NULL, previous_expires_at = NULL WHERE id = $1`, id, p.identityNow()); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE service_credentials SET revoked_at = $2, revoked_reason = 'revoked', previous_hash = NULL, previous_expires_at = NULL, previous_issued_by = NULL WHERE id = $1`, id, p.identityNow()); err != nil {
 			return err
 		}
 		return p.recordIdentity(ctx, tx, audit.EventServiceCredRevoked, "", map[string]any{"target": id, "reason": "revoked"})
@@ -170,8 +171,8 @@ func (p *Postgres) RevokeServiceCredential(ctx context.Context, id string) error
 // revokeServiceCredentialsOf revokes every credential a person created or last
 // rotated, in the transaction that removes their access.
 func (p *Postgres) revokeServiceCredentialsOf(ctx context.Context, tx pgx.Tx, userID, reason string) error {
-	rows, err := tx.Query(ctx, `UPDATE service_credentials SET revoked_at = $2, revoked_reason = $3, previous_hash = NULL, previous_expires_at = NULL
-		WHERE revoked_at IS NULL AND (created_by = $1 OR rotated_by = $1) RETURNING id`, userID, p.identityNow(), reason)
+	rows, err := tx.Query(ctx, `UPDATE service_credentials SET revoked_at = $2, revoked_reason = $3, previous_hash = NULL, previous_expires_at = NULL, previous_issued_by = NULL
+		WHERE revoked_at IS NULL AND (created_by = $1 OR rotated_by = $1 OR previous_issued_by = $1 AND previous_expires_at > $2) RETURNING id`, userID, p.identityNow(), reason)
 	if err != nil {
 		return err
 	}
@@ -198,7 +199,7 @@ func (p *Postgres) UseServiceCredential(ctx context.Context, digest []byte) (Ser
 		// The owner check backs up revocation: it holds even if access was
 		// removed by a path that did not revoke.
 		out, err = scanServiceCredential(tx.QueryRow(ctx, `SELECT `+serviceCredentialColumns+`, current_hash = $1, previous_expires_at,
-				NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (c.created_by, c.rotated_by) AND (u.status <> 'active' OR u.role <> 'admin'))
+				NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (c.created_by, c.rotated_by, CASE WHEN c.previous_hash = $1 THEN c.previous_issued_by END) AND (u.status <> 'active' OR u.role <> 'admin'))
 			FROM service_credentials c WHERE current_hash = $1 OR previous_hash = $1`, digest), &current, &previousExpires, &owned)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -243,6 +244,12 @@ func (p *Postgres) recordExpiry(ctx context.Context, tx pgx.Tx, id string) error
 	// Expiry is Consize's doing, whoever presented the value.
 	ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorConsize, ID: "consize"})
 	return p.recordIdentity(ctx, tx, audit.EventServiceCredExpired, "", map[string]any{"target": id})
+}
+
+func (p *Postgres) ServiceCredentialActive(ctx context.Context, id string) (bool, error) {
+	var active bool
+	err := p.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM service_credentials WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2)`, id, p.identityNow()).Scan(&active)
+	return active, identityFailure("check service credential", err)
 }
 
 func (p *Postgres) RecordExpiredServiceCredentials(ctx context.Context) error {

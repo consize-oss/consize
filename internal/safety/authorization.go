@@ -2,7 +2,9 @@ package safety
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,6 +56,25 @@ func (c *Controller) checkAuthorization(job store.Job, rec store.Recommendation,
 	}
 	if err := job.Authorization.Check(job, rec, fingerprint, c.now()); err != nil {
 		return &authorizationRefusal{err}
+	}
+	return nil
+}
+
+// checkRequester stops queued work whose service credential has since been
+// revoked or has expired. A store without credentials cannot have issued one.
+func (c *Controller) checkRequester(ctx context.Context, job store.Job) error {
+	credentials, ok := c.st.(interface {
+		ServiceCredentialActive(context.Context, string) (bool, error)
+	})
+	if !ok || !strings.HasPrefix(job.Actor, "svc_") {
+		return nil
+	}
+	active, err := credentials.ServiceCredentialActive(ctx, job.Actor)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return &authorizationRefusal{errors.New("the service credential that requested it was revoked or has expired")}
 	}
 	return nil
 }

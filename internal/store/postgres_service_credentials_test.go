@@ -170,3 +170,90 @@ func TestPostgresServiceCredentialEndsWithItsOwnerAndItsExpiry(t *testing.T) {
 		t.Fatalf("a revoked credential came back: %v", err)
 	}
 }
+
+// A value replaced two rotations ago is still held by whoever was given it.
+func TestPostgresServiceCredentialReplacedValueEndsWithItsHolder(t *testing.T) {
+	st := identityTestStore(t)
+	owner := identityTestUser(t, st, "owner", RoleAdmin)
+	holder := identityTestUser(t, st, "holder", RoleAdmin)
+	last := identityTestUser(t, st, "last", RoleAdmin)
+	ctx := identityAuditContext(owner.ID)
+	made, err := st.CreateServiceCredential(ctx, NewServiceCredential{Name: "ci", CreatedBy: owner.ID, ExpiresAt: time.Now().Add(48 * time.Hour),
+		Permissions: []auth.Permission{auth.PermissionRead}, Digest: serviceDigest("zero")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ by, value string }{{holder.ID, "held"}, {last.ID, "newest"}} {
+		if _, err := st.RotateServiceCredential(ctx, made.ID, ServiceCredentialRotation{RotatedBy: step.by, Digest: serviceDigest(step.value), Overlap: MaxRotationOverlap}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if active, err := st.ServiceCredentialActive(ctx, made.ID); err != nil || !active {
+		t.Fatalf("%t %v", active, err)
+	}
+	if _, err := st.DisableUser(ctx, holder.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"held", "newest"} {
+		if _, err := st.UseServiceCredential(ctx, serviceDigest(value)); !errors.Is(err, ErrCredentialRejected) {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+	if active, err := st.ServiceCredentialActive(ctx, made.ID); err != nil || active {
+		t.Fatalf("%t %v", active, err)
+	}
+}
+
+// What a credential does is attributed to it, even where the producer only has
+// its ID and assumes a person.
+func TestPostgresServiceCredentialEventsAreNotAttributedToAPerson(t *testing.T) {
+	st := identityTestStore(t)
+	owner := identityTestUser(t, st, "owner", RoleAdmin)
+	made, err := st.CreateServiceCredential(identityAuditContext(owner.ID), NewServiceCredential{Name: "ci", CreatedBy: owner.ID, ExpiresAt: time.Now().Add(time.Hour),
+		Permissions: []auth.Permission{auth.PermissionRead}, Digest: serviceDigest("v")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := audit.NewWriter(st).Append(context.Background(), audit.Input{
+		Type: "action.completed", Family: audit.FamilyAction, Kind: audit.KindOutcome, Actor: audit.Actor{Type: "user", ID: made.ID},
+		Source: "api", CorrelationID: "c", Result: audit.ResultSucceeded, Severity: audit.SeverityInfo,
+		Visibility: audit.VisibilitySummary, ReasonCode: "action_complete", Summary: "done",
+	})
+	if err != nil || stored.Actor.Type != audit.ActorServiceCredential || stored.Actor.Display != "ci (owner: owner)" {
+		t.Fatalf("%+v %v", stored.Actor, err)
+	}
+}
+
+// exerciseServiceCredentialEvents writes each event the guide says the identity
+// store emits for service credentials.
+func exerciseServiceCredentialEvents(t *testing.T, st *Postgres) {
+	t.Helper()
+	owner := identityTestUser(t, st, "credowner", RoleAdmin)
+	ctx := identityAuditContext(owner.ID)
+	create := func(value string) ServiceCredential {
+		t.Helper()
+		c, err := st.CreateServiceCredential(ctx, NewServiceCredential{Name: value, CreatedBy: owner.ID, ExpiresAt: time.Now().Add(time.Hour),
+			Permissions: []auth.Permission{auth.PermissionRead}, Digest: serviceDigest(value)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	made := create("events")
+	if _, err := st.UseServiceCredential(ctx, serviceDigest("events")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RotateServiceCredential(ctx, made.ID, ServiceCredentialRotation{RotatedBy: owner.ID, Digest: serviceDigest("events2")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeServiceCredential(ctx, made.ID); err != nil {
+		t.Fatal(err)
+	}
+	create("lapsing")
+	clock := st.now
+	st.now = func() time.Time { return clock().Add(2 * time.Hour) }
+	defer func() { st.now = clock }()
+	if err := st.RecordExpiredServiceCredentials(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

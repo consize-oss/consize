@@ -76,8 +76,10 @@ only its hash.
 `discovery.run`, `recommendations.review`, `changes.request`, `changes.recover`,
 `policies.manage` and `integrations.manage`. `access.manage` and
 `changes.approve` are never granted, so a credential cannot manage users,
-sign-in settings or other credentials, or approve a change. Reading does not
-come with the others; grant `read` too if the script reads.
+sign-in settings or other credentials, or approve a change. For the same reason
+it cannot accept a recommendation, even with `recommendations.review`: a person
+accepts, and the credential can then run the change. Reading does not come with
+the others; grant `read` too if the script reads.
 
 **Expiry and rotation.** An expiry is required and is at most 365 days away.
 Rotating returns a new value. The old one keeps working for one hour, or the
@@ -88,7 +90,10 @@ keeps the expiry unless you give a new one.
 **Revocation and owners.** Revoking takes effect on the next request. The person
 who creates a credential owns it. Disabling the owner, or whoever last rotated
 it, or removing their Instance administrator role, revokes it in the same
-change. Restoring their access does not restore it. Check for credentials you
+change. So does removing whoever was given a replaced value that still works.
+Restoring their access does not restore it. A change the credential queued is
+cancelled if it has not yet been sent when the credential is revoked or
+expires. Check for credentials you
 rely on before offboarding an administrator, and recreate them under someone
 else first.
 

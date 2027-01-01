@@ -245,6 +245,13 @@ func TestStaticTokensAreWarnedAbout(t *testing.T) {
 	}
 }
 
+// Accepting a recommendation is what lets a change run.
+func TestServiceCredentialCannotAcceptARecommendation(t *testing.T) {
+	s, st, admin := withServiceCredentials(t)
+	value := issue(t, s, st, admin, auth.PermissionReviewRecommendations, auth.PermissionRequestChanges).Value
+	refused(t, "accept", viaBearer(s, "POST", "/api/recommendations/1/accept", value), 403, "permission_denied")
+}
+
 func TestStaticAndManagedCredentialsWorkTogether(t *testing.T) {
 	s, st, admin := withServiceCredentials(t)
 	value := issue(t, s, st, admin, auth.PermissionRead).Value

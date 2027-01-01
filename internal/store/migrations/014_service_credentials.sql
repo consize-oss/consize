@@ -13,6 +13,8 @@ CREATE TABLE service_credentials (
     -- The value replaced by the last rotation, which works until the overlap ends.
     previous_hash bytea UNIQUE CHECK (octet_length(previous_hash) = 32),
     previous_expires_at timestamptz,
+    -- Who was given that value, so that it ends if they lose access.
+    previous_issued_by uuid REFERENCES users(id),
     created_by uuid NOT NULL REFERENCES users(id),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
@@ -22,7 +24,8 @@ CREATE TABLE service_credentials (
     revoked_at timestamptz,
     revoked_reason text,
     expiry_recorded_at timestamptz,
-    CONSTRAINT service_credentials_previous CHECK ((previous_hash IS NULL) = (previous_expires_at IS NULL))
+    CONSTRAINT service_credentials_previous CHECK (
+        (previous_hash IS NULL) = (previous_expires_at IS NULL) AND (previous_hash IS NULL) = (previous_issued_by IS NULL))
 );
 CREATE INDEX service_credentials_created_by ON service_credentials(created_by);
 CREATE INDEX service_credentials_rotated_by ON service_credentials(rotated_by);

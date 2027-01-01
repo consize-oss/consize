@@ -96,4 +96,11 @@ func (s *Store) UseServiceCredential(_ context.Context, digest []byte) (store.Se
 	return store.ServiceCredential{}, store.ErrCredentialRejected
 }
 
+func (s *Store) ServiceCredentialActive(_ context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.service[id]
+	return e != nil && e.credential.RevokedAt == nil && e.credential.ExpiresAt.After(s.Now), nil
+}
+
 func (s *Store) RecordExpiredServiceCredentials(context.Context) error { return nil }
