@@ -25,6 +25,9 @@ type testAction struct {
 	state                           string
 	applies, rollbacks              int
 	lostAck, rollbackError, unready bool
+	onPreflight                     func()
+	executeError                    error
+	executeLease, rollbackLease     time.Time
 }
 
 func (a *testAction) ID() string { return "test-action" }
@@ -33,6 +36,9 @@ func (a *testAction) Manifest() plugin.Manifest {
 }
 func (a *testAction) Health(context.Context) plugin.Health { return plugin.Health{Status: "healthy"} }
 func (a *testAction) Preflight(ctx context.Context, _ plugin.ActionPlan) ([]plugin.PreflightCheck, error) {
+	if a.onPreflight != nil {
+		a.onPreflight()
+	}
 	if a.preflightHangs {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -54,6 +60,32 @@ func TestQueuedActionRechecksPreflightBeforeMutation(t *testing.T) {
 	}
 }
 
+// Checks before a write take time, so the provider must see the renewed lease
+// rather than the one from when the job was claimed.
+func TestProviderReceivesRenewedLease(t *testing.T) {
+	h := newHarness(t)
+	h.submit(t)
+	h.action.onPreflight = func() { h.now = h.now.Add(10 * time.Second) }
+	for i := 0; i < 4 && h.action.applies == 0; i++ {
+		h.tick(t)
+	}
+	if want := h.now.Add(h.c.leaseDuration); !h.action.executeLease.Equal(want) {
+		t.Fatalf("lease until %s, want %s", h.action.executeLease, want)
+	}
+}
+
+func TestRetryRecordsOnlyTheSafeProviderCode(t *testing.T) {
+	h := newHarness(t)
+	h.submit(t)
+	h.action.executeError = &plugin.RuntimeError{Code: plugin.FailureInvalidRequest, Provider: &plugin.FailureDetails{Code: "forbidden"}}
+	for i := 0; i < 4 && h.job(t).LastError == ""; i++ {
+		h.tick(t)
+	}
+	if job := h.job(t); job.FailureCode != "unknown_outcome" || !strings.HasSuffix(job.LastError, "(forbidden)") {
+		t.Fatalf("%q %q", job.FailureCode, job.LastError)
+	}
+}
+
 func TestBlockedPreflightDoesNotQueueJob(t *testing.T) {
 	h := newHarness(t)
 	h.action.preflightBlocked = true
@@ -72,7 +104,13 @@ func (a *testAction) Execute(_ context.Context, plan plugin.ActionPlan) (plugin.
 	if a.blockInExecute {
 		return plugin.ActionResult{}, &plugin.PreflightError{Checks: []plugin.PreflightCheck{{ID: "test", Status: "blocked", Message: "Appeared during apply"}}}
 	}
+	if plan.Execution != nil {
+		a.executeLease = plan.Execution.LeaseUntil
+	}
 	a.applies++
+	if a.executeError != nil {
+		return plugin.ActionResult{}, a.executeError
+	}
 	a.state = plugin.StateApplied
 	if a.lostAck {
 		a.lostAck = false
@@ -82,6 +120,9 @@ func (a *testAction) Execute(_ context.Context, plan plugin.ActionPlan) (plugin.
 }
 func (a *testAction) Inspect(context.Context, plugin.ActionPlan) (string, error) { return a.state, nil }
 func (a *testAction) Rollback(_ context.Context, plan plugin.ActionPlan) (plugin.ActionResult, error) {
+	if plan.Execution != nil {
+		a.rollbackLease = plan.Execution.LeaseUntil
+	}
 	a.rollbacks++
 	if a.rollbackError {
 		return plugin.ActionResult{}, errors.New("provider unavailable")
@@ -296,7 +337,11 @@ func TestFailedVerificationRollsBackAndVerifiesRestoration(t *testing.T) {
 	if h.job(t).State != "rollback_pending" {
 		t.Fatal("failure did not authorize rollback")
 	}
+	h.action.onPreflight = nil
 	h.toWindow(t)
+	if want := h.now.Add(h.c.leaseDuration); !h.action.rollbackLease.Equal(want) {
+		t.Fatalf("rollback lease until %s, want %s", h.action.rollbackLease, want)
+	}
 	h.observe(t)
 	if job := h.job(t); job.State != "rolled_back" || h.action.rollbacks != 1 || h.action.state != plugin.StateOriginal {
 		t.Fatalf("rollback: %#v", job)

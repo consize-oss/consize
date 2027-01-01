@@ -1,0 +1,20 @@
+{
+  "change_digest": "sha256:32bd92f26e699fc318d2eb6a39884e4a364d24acd0fe0e9e9be5d5ab1634707c",
+  "changes": [
+    {
+      "container": "app",
+      "path": "spec.template.spec.containers[name=app].resources.requests.memory",
+      "resource": "memory",
+      "before": "512Mi",
+      "after": "384Mi"
+    },
+    {
+      "container": "sidecar",
+      "path": "spec.template.spec.containers[name=sidecar].resources.requests.memory",
+      "resource": "memory",
+      "before": "128Mi",
+      "after": "96Mi"
+    }
+  ],
+  "patch_type": "update"
+}

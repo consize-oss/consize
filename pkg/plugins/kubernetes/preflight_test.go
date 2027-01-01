@@ -79,7 +79,7 @@ func TestControllerAppearingAfterReviewBlocksExecution(t *testing.T) {
 	if _, err := client.AutoscalingV2().HorizontalPodAutoscalers("test").Create(ctx, utilizationHPA("late-hpa", corev1.ResourceMemory), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := p.Execute(ctx, plan)
+	_, err := p.Execute(ctx, enveloped(plan))
 	var blocked *plugin.PreflightError
 	if !errors.As(err, &blocked) {
 		t.Fatalf("late controller was not blocked: %v", err)
@@ -101,7 +101,7 @@ func TestUnknownInspectionBlocksMutation(t *testing.T) {
 	if checkStatus(t, checks, "hpa") != "unknown" {
 		t.Fatal("permission denial treated as absent controller")
 	}
-	if _, err := p.Execute(context.Background(), plan); err == nil {
+	if _, err := p.Execute(context.Background(), enveloped(plan)); err == nil {
 		t.Fatal("mutation allowed with denied inspection")
 	}
 }
@@ -120,14 +120,14 @@ func TestQoSDowngradeIsReviewableButNotExecutable(t *testing.T) {
 	if _, err = client.AppsV1().Deployments("test").Update(ctx, dep, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := p.Plan(ctx, plugin.ActionInput{Resource: resource.Resource{ID: "app", Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": "test", "name": "app"}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: 512 * 1024 * 1024, ProposedReq: 384 * 1024 * 1024, CurrentLimit: 512 * 1024 * 1024, ProposedLimit: 512 * 1024 * 1024}}})
+	plan, err := p.Plan(ctx, plugin.ActionInput{ActionType: actionPatchResources, Resource: resource.Resource{ID: "app", Type: resource.TypeKubernetesDeployment, Metadata: map[string]any{"namespace": "test", "name": "app"}}, Parameters: map[string]any{"patch": PatchDiff{Resource: "memory", CurrentReq: 512 * 1024 * 1024, ProposedReq: 384 * 1024 * 1024, CurrentLimit: 512 * 1024 * 1024, ProposedLimit: 512 * 1024 * 1024}}})
 	if err != nil {
 		t.Fatal("blocked change must remain reviewable", err)
 	}
 	if checkStatus(t, plan.Preflight, "qos") != "blocked" {
 		t.Fatalf("QoS downgrade not reported: %+v", plan.Preflight)
 	}
-	if _, err = p.Execute(ctx, plan); err == nil {
+	if _, err = p.Execute(ctx, enveloped(plan)); err == nil {
 		t.Fatal("Guaranteed downgrade allowed")
 	}
 }
@@ -188,7 +188,7 @@ func TestVPAModesAndMissingPermissions(t *testing.T) {
 func TestRollbackNotBlockedByNewController(t *testing.T) {
 	p, client, plan := recoveryFixture(t)
 	ctx := context.Background()
-	if _, err := p.Execute(ctx, plan); err != nil {
+	if _, err := p.Execute(ctx, enveloped(plan)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.AutoscalingV2().HorizontalPodAutoscalers("test").Create(ctx, utilizationHPA("late-hpa", corev1.ResourceMemory), metav1.CreateOptions{}); err != nil {
