@@ -1,76 +1,126 @@
-# API Reference
+# API reference
 
-Consize exposes a REST API (Go, under `/api/v1`) that backs the UI. It's documented here mainly so you can script against it or understand what the UI is calling, not as a standalone product surface, it isn't versioned or supported as a separate integration point yet.
-
-## Base URL and health
-
-The API is reachable at `http://<consize-api-service>:8080` inside the cluster (see [Production Installation](../getting-started/installation.md#7-verify-the-installation) for port-forwarding it locally).
-
-| Endpoint | Auth | Description |
-|---|---|---|
-| `GET /healthz` | None | Process liveness |
-| `GET /readyz` | None | Ready to serve traffic, `{"status":"ready"}` when healthy |
+The v0.3 HTTP API is served under `/api`. [`openapi/openapi.yaml`](https://github.com/consize-oss/consize/blob/main/openapi/openapi.yaml)
+is the source of truth for routes, parameters and response shapes. This page
+summarises who may call each one. It describes the `main` branch; the v0.2 API
+is different, see [v0.2 maintenance](../maintenance-0.2.md).
 
 ## Authentication
 
-Auth is optional and off by default (`CONSIZE_AUTH_REQUIRED=false`), see [Configuration](configuration.md#authentication). When enabled, there are three roles: **viewer**, **operator**, **admin**, each strictly more permissive than the last.
+`/api/health` needs no token and returns more than a status: plugins and their
+configuration diagnostics, storage details, record counts and error text.
+Restrict it at a proxy if that matters.
 
-| Endpoint | Description |
-|---|---|
-| `POST /api/v1/auth/login` | Log in, sets a session cookie |
-| `POST /api/v1/auth/logout` | Revoke the current session |
-| `POST /api/v1/auth/setup` | First-run wizard: creates the first admin account, only works while no users exist |
-| `GET /api/v1/auth/me` | Current session info. Returns `auth_enabled: false` when auth is off, so the UI degrades gracefully instead of asking for a login it doesn't need. |
+Authentication is **off unless the configuration file enables it**. While it is
+off, every request is treated as `local-operator`, who holds every permission, and the
+server refuses to listen on anything but a loopback address.
 
-## Reads — any authenticated user (viewer and above)
+When it is on, send a static bearer token:
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/v1/teams` | List teams |
-| GET | `/api/v1/workloads` | List workloads |
-| GET | `/api/v1/workloads/{id}` | Get a workload |
-| GET | `/api/v1/workloads/{id}/series` | Workload usage time series |
-| GET | `/api/v1/recommendations` | List recommendations (`workload_id`, `status`, `limit`, `offset` query params) |
-| GET | `/api/v1/savings` | Realized and projected savings |
-| GET | `/api/v1/system/status` | Collector/analysis/verifier health |
-| GET | `/api/v1/alerting/config` | Current alerting configuration |
-| GET | `/api/v1/integrations/github` | Current GitHub integration config |
-| GET | `/api/v1/reports/config` | Current savings-report configuration |
-| GET | `/api/v1/reports/savings` | Savings report data |
-| GET | `/api/v1/applies` | Apply event history (`workload_id`, `apply_event_id`, `result` query params) |
-| GET | `/api/v1/verification-runs` | Verification run history |
-| GET | `/api/v1/cost-opportunities` | List detected cloud waste |
+```sh
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/api/jobs
+```
 
-## Writes — operator or admin
+See [Authentication](configuration.md#authentication) for how tokens are
+configured and the current limits. The API also accepts a
+[browser session](access.md#browser-sessions), but there is no way to sign in and
+get one yet, and the bundled UI does not send a token.
 
-Applying anything requires at least the **operator** role. The server checks this, the client can't self-report a role.
+A missing or unknown token gets `401`; a token without the permission for a route
+gets `403`. Each role is a set of permissions, listed in
+[Roles and permissions](access.md). Roles are not ranked: an `admin` token cannot
+run a change.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/v1/recommendations/{id}/apply` | Apply a rightsizing recommendation directly |
-| POST | `/api/v1/recommendations/{id}/iac-pr` | Open an IaC pull request for a recommendation instead |
-| POST | `/api/v1/cost-opportunities/scan` | Trigger a cloud waste scan |
-| POST | `/api/v1/cost-opportunities/{id}/apply` | Clean up a detected waste item directly |
-| POST | `/api/v1/cost-opportunities/{id}/iac-pr` | Open an IaC pull request for a waste cleanup instead |
+The server does not terminate TLS and does not rate limit. Put a TLS-terminating
+proxy in front of any listener that leaves the machine. Browser requests are
+accepted only from Consize's own address (`auth.public_url`, or loopback) and from
+`allowed_origins`, by default the local UI ports. Only Consize's own address can
+use a session. A request without an `Origin` header is accepted and `Host` is not
+checked, so enable authentication even on loopback.
 
-## Governance — admin only
+## Session
 
-Ownership and integration configuration, not routine operation.
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/auth/status` | public | What a sign-in page needs to show |
+| GET | `/api/auth/session` | any caller | Who is calling and their permissions |
+| POST | `/api/auth/sign-out` | any session | End the browser session |
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/v1/teams` | Create a team |
-| PATCH | `/api/v1/teams/{id}` | Update a team |
-| PUT | `/api/v1/workloads/{id}/team` | Assign a workload to a team |
-| DELETE | `/api/v1/workloads/{id}/team` | Unassign a workload's team |
-| PUT | `/api/v1/alerting/config` | Update alerting configuration |
-| POST | `/api/v1/alerting/test` | Send a test alert |
-| PUT | `/api/v1/integrations/github` | Update GitHub integration config |
-| PUT | `/api/v1/reports/config` | Update savings-report configuration |
-| POST | `/api/v1/reports/send` | Send a savings report immediately |
+## Health and overview
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/health` | public | Health, plugin and storage diagnostics |
+| GET | `/api/dashboard` | `read` | Summary for the UI |
+| GET | `/api/plugins` | `read` | Installed plugins and their health |
+
+## Resources, discovery and evidence
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/resources` | `read` | List registered resources |
+| POST | `/api/resources` | `integrations.manage` | Register a resource |
+| GET | `/api/resources/inventory` | `read` | Paged inventory |
+| GET | `/api/discovery/runs` | `discovery.run` | Discovery run history |
+| POST | `/api/discovery/runs` | `discovery.run` | Queue a rescan |
+| POST | `/api/discovery` | `discovery.run` | Run discovery |
+| GET | `/api/evidence/collections` | `discovery.run` | Evidence collection tasks |
+| POST | `/api/evidence/collections` | `discovery.run` | Queue evidence collection |
+| GET | `/api/evidence/quality` | `discovery.run` | Evidence quality assessment |
+
+## Recommendations and safety
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/recommendations` | `read` | List recommendations |
+| POST | `/api/recommendations/generate` | `recommendations.review` | Generate recommendations |
+| GET | `/api/recommendations/{recommendation_id}` | `read` | One recommendation |
+| POST | `/api/recommendations/{recommendation_id}/accept` | `recommendations.review` | Accept a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/reject` | `recommendations.review` | Reject a recommendation |
+| POST | `/api/recommendations/{recommendation_id}/regenerate` | `recommendations.review` | Replace it from current evidence |
+| GET | `/api/evaluation-runs` | `read` | Evaluation run history |
+| POST | `/api/evaluation-runs` | `recommendations.review` | Start an evaluation run |
+| GET | `/api/evaluation-runs/{run_id}` | `read` | One evaluation run |
+| GET | `/api/recommendations/{recommendation_id}/safety` | `read` | Policy and preflight state |
+| POST | `/api/recommendations/{recommendation_id}/evaluate` | `recommendations.review` | Evaluate policy |
+| POST | `/api/recommendations/{recommendation_id}/preflight` | `recommendations.review` | Start a preflight |
+| GET | `/api/recommendations/{recommendation_id}/preflights` | `read` | Preflight history |
+| GET | `/api/preflights/{preflight_id}` | `read` | One preflight |
+| POST | `/api/preflights/{preflight_id}/cancel` | `recommendations.review` | Cancel a preflight |
+| GET | `/api/policies` | `read` | Active policies |
+| GET | `/api/policies/{policy_id}` | `read` | One policy |
+| POST | `/api/policies/validate` | `policies.manage` | Validate a policy file |
+| POST | `/api/policies/reload` | `policies.manage` | Reload policies |
+
+## Actions
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| POST | `/api/recommendations/{recommendation_id}/plan` | `recommendations.review` | Plan without changing anything |
+| POST | `/api/recommendations/{recommendation_id}/execute` | `changes.request` | Request a change |
+| POST | `/api/recommendations/{recommendation_id}/cancel` | `changes.recover` | Cancel a job that has not been dispatched |
+| POST | `/api/recommendations/{recommendation_id}/reconcile` | `changes.recover` | Compare a job with live state |
+| POST | `/api/recommendations/{recommendation_id}/recover` | `changes.recover` | Retry restoring the captured previous state |
+| GET | `/api/actions` | `read` | Action attempts |
+| GET | `/api/action-records` | `read` | Durable action records |
+| GET | `/api/jobs` | `read` | Worker jobs |
+
+On the `cancel`, `reconcile` and `recover` routes the identifier in the path is the
+job ID.
+
+The person who calls `execute` is recorded as both requester and approver.
+**Consize does not yet require a second person to approve a change.**
+
+## Audit
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/audit` | `read` | Query audit events |
+| GET | `/api/audit/export` | `read` | Export as NDJSON |
+| GET | `/api/audit/health` | `read` | Audit persistence health |
+| GET | `/api/audit/integrity` | `read` | Consistency checks |
 
 ## Next steps
 
 * [Configuration](configuration.md)
-* [The Safety Net](../concepts/safety-net.md)
-* [How Consize Works](../concepts/architecture.md)
+* [Policy and preflight API](safety-api.md)

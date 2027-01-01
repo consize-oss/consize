@@ -62,6 +62,47 @@ See [Review](recommendation-lifecycle.md#review). A preflight does not need it.
 **A report never authorizes execution.** `execute` and the worker run their own
 checks, whatever a client has seen.
 
+## Execution authorization
+
+Executing an accepted recommendation writes an `authorization` onto the job. It
+records the requester and the reviewer separately and names the resource state,
+plan, dispatch identity, preflight report and plugin release that were checked.
+
+It expires two minutes after the baseline was read, or when the recommendation
+does, whichever is first. Immediately before applying, the worker requires that
+it has not expired and that the accepted review, resource, plan and plugin
+release are unchanged. It then marks it consumed and calls the plugin. The job
+store refuses to add, change, remove or reset an authorization.
+
+```mermaid
+sequenceDiagram
+    participant R as Reviewer
+    participant Q as Requester
+    participant C as Safety controller
+    participant S as Job store
+    participant P as Plugin
+    R->>C: accept recommendation
+    Q->>C: execute
+    C->>P: preflight
+    C->>S: create job with authorization
+    C->>C: worker rechecks expiry and bindings
+    alt still valid
+        C->>S: mark consumed
+        C->>P: apply
+    else expired or changed
+        C->>S: cancel, nothing applied
+    end
+```
+
+A retry of the same dispatch, including after a restart, reuses the
+authorization while it is still valid. Otherwise the job is cancelled with no
+change made: accept and execute a new recommendation. A job queued by an earlier
+version has no authorization and is cancelled the same way.
+
+Requiring the reviewer to be a different person from the requester is not
+enforced yet. Rollback and recovery have their own checks and do not use this
+authorization.
+
 ## UI state contract
 
 Show only the modes and states the safety view returns. `available: false` means
