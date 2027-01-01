@@ -164,7 +164,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		fail(err)
 	default:
-		// No email is sent until CON-88 adds it, so the address stays unverified.
+		// No email is sent until CON-105 adds it, so the address stays unverified.
 		writeJSON(w, http.StatusCreated, setupResult{Username: user.Username})
 	}
 }
