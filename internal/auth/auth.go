@@ -105,6 +105,12 @@ func FromContext(ctx context.Context) (Identity, bool) {
 	return identity, ok
 }
 
+// Satisfies reports whether a caller holding role may use a route that needs
+// required.
+func Satisfies(role, required string) bool {
+	return roleRank(required) > 0 && roleRank(role) >= roleRank(required)
+}
+
 func validRole(role string) bool { return roleRank(role) > 0 }
 
 func roleRank(role string) int {

@@ -100,6 +100,18 @@ job ID.
 The person who calls `execute` is recorded as both requester and approver.
 **Consize does not yet require a second person to approve a change.**
 
+## Verification
+
+| Method | Route | Role | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/verifications` | viewer | Verification state of each job |
+| GET | `/api/verifications/{job_id}` | viewer | Rules, baseline, checks and commands of one job |
+| GET | `/api/verifications/{job_id}/attempts` | viewer | Observation history |
+| GET | `/api/verifications/outcomes` | viewer | Completed change counts by scope and time |
+| GET | `/api/verifications/health` | viewer | Verifier state and backlog |
+
+See the [Verification API](verification-api.md).
+
 ## Audit
 
 | Method | Route | Role | Purpose |

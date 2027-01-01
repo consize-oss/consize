@@ -28,6 +28,7 @@ import (
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
 	"github.com/consize-oss/consize/internal/store"
+	"github.com/consize-oss/consize/internal/verification"
 	"github.com/consize-oss/consize/pkg/evidence/quality"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
@@ -38,6 +39,7 @@ type Server struct {
 	collector          *collection.Collector
 	inventoryKey       [32]byte
 	inventoryNow       func() time.Time
+	verificationNow    func() time.Time
 	controller         *safety.Controller
 	auth               *auth.Authorizer
 	audit              *audit.Writer
@@ -75,6 +77,12 @@ type Stats struct {
 	RollbackRate            float64 `json:"rollback_rate"`
 	OpenRecommendations     int     `json:"open_recommendations"`
 	ExecutedActions         int     `json:"executed_actions"`
+	// The three counts below are distinct jobs, from durable job state.
+	// CompletedChanges were applied and have ended; it is the denominator of
+	// RollbackRate. None of them says anything about billing.
+	CompletedChanges  int `json:"completed_changes"`
+	VerifiedChanges   int `json:"verified_changes"`
+	RolledBackChanges int `json:"rolled_back_changes"`
 }
 
 type PluginStatus struct {
@@ -121,6 +129,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
 	s.inventoryNow = time.Now
+	s.verificationNow = time.Now
 	s.preflights = preflight.NewManager(st, preflightTTL)
 	if auditStore, ok := st.(audit.Store); ok {
 		s.audit = audit.NewWriter(auditStore)
@@ -228,6 +237,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/audit/integrity", s.protect(auth.RoleViewer, s.handleAuditIntegrity))
 	mux.HandleFunc("/api/audit", s.protect(auth.RoleViewer, s.handleAudit))
 	mux.HandleFunc("/api/jobs", s.protect(auth.RoleViewer, s.handleJobs))
+	mux.HandleFunc("/api/verifications", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleVerifications)))
+	mux.HandleFunc("/api/verifications/outcomes", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleVerificationOutcomes)))
+	mux.HandleFunc("/api/verifications/health", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleVerificationHealth)))
+	mux.HandleFunc("/api/verifications/{job_id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleVerification)))
+	mux.HandleFunc("/api/verifications/{job_id}/attempts", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleVerificationAttempts)))
 	s.registerSafety(mux)
 	return s.logRequests(mux)
 }
@@ -639,7 +653,7 @@ func (s *Server) dashboard(ctx context.Context) (Dashboard, error) {
 	return Dashboard{
 		Verification:    s.cfg.Verification,
 		Jobs:            jobs,
-		Stats:           stats(recs, actions),
+		Stats:           stats(recs, actions, jobs),
 		Resources:       resources,
 		Recommendations: recs,
 		Plugins:         plugins,
@@ -670,7 +684,7 @@ func (s *Server) pluginStatuses(ctx context.Context) ([]PluginStatus, error) {
 	return out, nil
 }
 
-func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
+func stats(recs []store.Recommendation, actions []store.ActionEvent, jobs []store.Job) Stats {
 	var out Stats
 	for _, rec := range recs {
 		if !store.RecommendationTerminal(rec.Status) && rec.Status != store.RecommendationExecuting {
@@ -683,20 +697,24 @@ func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
 		}
 	}
 	applied := map[int64]bool{}
-	rolledBack := map[int64]bool{}
 	for _, action := range actions {
 		if action.Result == string(store.ActionExecuting) || action.Result == "waiting_rollout" || action.Result == "verifying" || action.Result == "verified" {
 			applied[action.RecommendationID] = true
 		}
-		if action.Result == "rolled_back" {
-			rolledBack[action.RecommendationID] = true
-		}
 	}
 	out.ExecutedActions = len(applied)
-	if len(applied) > 0 {
-		out.RollbackRate = float64(len(rolledBack)) / float64(len(applied)) * 100
-	}
+	changes := countChanges(jobs)
+	out.CompletedChanges, out.VerifiedChanges = changes.CompletedChanges, changes.VerifiedChanges
+	out.RolledBackChanges, out.RollbackRate = changes.RolledBackChanges, changes.RollbackRate
 	return out
+}
+
+// passedAllChecks is false when a job was accepted despite an advisory warning.
+func passedAllChecks(job store.Job) bool {
+	if run := job.VerificationRun; run != nil {
+		return run.Outcome == verification.OutcomePassed
+	}
+	return job.Result != nil && job.Result.Status == verification.StatusPassed && job.Result.Outcome != verification.OutcomeWarning
 }
 
 func parseRecommendationPath(path string) (int64, string, error) {

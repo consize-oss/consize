@@ -66,6 +66,7 @@ type JobStore interface {
 	CreateJob(context.Context, Job) (Job, error)
 	SaveJob(context.Context, Job, string) error
 	ListJobs(context.Context) ([]Job, error)
+	GetJob(context.Context, int64) (Job, error)
 	VerificationAttemptStore
 }
 
@@ -249,6 +250,19 @@ func actionStatusForJob(state string) ActionStatus {
 	}
 }
 
+// GetJob returns one job, or ErrNotFound.
+func (m *Memory) GetJob(_ context.Context, id int64) (Job, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.poison != nil {
+		return Job{}, m.poison
+	}
+	job, ok := m.jobs[id]
+	if !ok {
+		return Job{}, ErrNotFound
+	}
+	return clone(job), nil
+}
 func (m *Memory) ListJobs(context.Context) ([]Job, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

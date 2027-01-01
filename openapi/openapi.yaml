@@ -315,6 +315,121 @@ paths:
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/verifications:
+    get:
+      tags: [Product]
+      operationId: listVerifications
+      summary: List verifications
+      description: >-
+        Requires viewer authorization. One row per job, most recently submitted first. Unknown or repeated parameters are refused.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}, description: "next_cursor of the previous page."}
+        - {name: active, in: query, schema: {type: boolean}, description: "Whether the worker still has work for the job."}
+        - {name: resource_id, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: List verifications.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VerificationList'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/verifications/health:
+    get:
+      tags: [Product]
+      operationId: getVerificationHealth
+      summary: Read verifier health
+      description: >-
+        Requires viewer authorization. Derived from stored jobs. An idle verifier has nothing pending; a stalled one has overdue jobs.
+      responses:
+        '200':
+          description: Read verifier health.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VerificationHealth'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/verifications/outcomes:
+    get:
+      tags: [Product]
+      operationId: getVerificationOutcomes
+      summary: Count completed changes by scope and time window
+      description: >-
+        Requires viewer authorization. Counts applied changes the worker finished or handed to an operator, each once. since is inclusive and until
+        exclusive, over the time the worker last moved each job. Jobs still running, and jobs that changed nothing, are
+        left out. The counts are operational and say nothing about billing.
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string}}
+        - {name: environment, in: query, schema: {type: string}}
+        - {name: account, in: query, schema: {type: string}}
+        - {name: since, in: query, schema: {type: string, format: date-time}}
+        - {name: until, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Completed changes in the scope and window.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VerificationOutcomes'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/verifications/{job_id}:
+    get:
+      tags: [Product]
+      operationId: getVerification
+      summary: Read one verification
+      description: >-
+        Requires viewer authorization. Rules, baseline, schedule, latest checks, rollback and restoration of one job, and the commands this caller may send now.
+      parameters:
+        - {name: job_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Read one verification.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Verification'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/verifications/{job_id}/attempts:
+    get:
+      tags: [Product]
+      operationId: listVerificationAttempts
+      summary: List observation attempts
+      description: >-
+        Requires viewer authorization. Oldest first. Raw evidence is not returned.
+      parameters:
+        - {name: job_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}, description: "next_cursor of the previous page."}
+      responses:
+        '200':
+          description: List observation attempts.
+          headers:
+            X-Request-ID: {$ref: '#/components/headers/RequestId'}
+            Cache-Control: {schema: {type: string, const: no-store}, description: "Do not cache authenticated responses."}
+          content: {application/json: {schema: {$ref: '#/components/schemas/VerificationAttemptList'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations:
     get:
       tags: [Product]
@@ -3293,16 +3408,256 @@ components:
         reason: {type: string}
         run_id: {type: string}
         decided_at: {type: string, format: date-time}
+    VerificationPhase:
+      type: string
+      enum: [queued, applying, waiting_for_rollout, warm_up, scheduled, collecting, passing_so_far, warning_so_far, failing_so_far, inconclusive, operationally_verified, warning, failed, rollback_requested, rolling_back, verifying_restoration, restored, restored_unhealthy, rollback_failed, manual_attention, canceled]
+    VerificationResource:
+      type: object
+      required: [id, name, type]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {type: string}
+    VerificationSummary:
+      type: object
+      required: [job_id, action_id, recommendation_id, resource, phase, active, overdue, updated_at]
+      properties:
+        job_id: {type: integer, format: int64}
+        action_id: {type: integer, format: int64}
+        recommendation_id: {type: integer, format: int64}
+        resource: {$ref: '#/components/schemas/VerificationResource'}
+        phase: {$ref: '#/components/schemas/VerificationPhase'}
+        active: {type: boolean, description: The worker still has work for this job.}
+        outcome: {type: string, enum: [operationally_verified, rolled_back, restored_unhealthy, rollback_failed, manual_attention, canceled]}
+        overdue: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    VerificationList:
+      type: object
+      required: [verifications, has_more, next_cursor]
+      properties:
+        verifications: {type: array, items: {$ref: '#/components/schemas/VerificationSummary'}}
+        has_more: {type: boolean}
+        next_cursor: {type: string}
+    VerificationIncreaseLimit:
+      type: object
+      required: [max_ratio, severity]
+      properties:
+        max_ratio: {type: number}
+        max_increase: {type: number}
+        severity: {type: string, enum: [mandatory, advisory]}
+    VerificationRestartLimit:
+      type: object
+      required: [max_delta, severity]
+      properties:
+        max_delta: {type: number}
+        severity: {type: string, enum: [mandatory, advisory]}
+    VerificationAvailabilityRule:
+      type: object
+      required: [enabled, min_available_ratio, require_rollout_settled, severity]
+      properties:
+        enabled: {type: boolean}
+        min_available_ratio: {type: number}
+        require_rollout_settled: {type: boolean}
+        severity: {type: string, enum: [mandatory, advisory]}
+    VerificationSignalRule:
+      type: object
+      required: [signal, statistic, mode, threshold, severity]
+      properties:
+        signal: {type: string}
+        statistic: {type: string}
+        mode: {type: string}
+        threshold: {type: number}
+        unit: {type: string}
+        severity: {type: string, enum: [mandatory, advisory]}
+    VerificationRuleSchedule:
+      type: object
+      required: [warm_up, min_window, query_step, consecutive_pass, consecutive_fail, max_deadline, max_baseline_age]
+      properties:
+        warm_up: {type: integer, format: int64, description: Nanoseconds.}
+        min_window: {type: integer, format: int64, description: Nanoseconds.}
+        query_step: {type: integer, format: int64, description: Nanoseconds.}
+        consecutive_pass: {type: integer}
+        consecutive_fail: {type: integer}
+        max_deadline: {type: integer, format: int64, description: Nanoseconds.}
+        max_baseline_age: {type: integer, format: int64, description: Nanoseconds.}
+    VerificationRollbackPolicy:
+      type: object
+      required: [on_failure, on_timeout]
+      properties:
+        on_failure: {type: boolean}
+        on_timeout: {type: boolean}
+    VerificationRuleSet:
+      type: object
+      description: Effective rules sealed into the plan.
+      required: [version, memory, cpu, restarts, availability, schedule, warning_policy, rollback]
+      properties:
+        version: {type: string}
+        memory: {$ref: '#/components/schemas/VerificationIncreaseLimit'}
+        cpu: {$ref: '#/components/schemas/VerificationIncreaseLimit'}
+        restarts: {$ref: '#/components/schemas/VerificationRestartLimit'}
+        availability: {$ref: '#/components/schemas/VerificationAvailabilityRule'}
+        signals: {type: array, items: {$ref: '#/components/schemas/VerificationSignalRule'}}
+        schedule: {$ref: '#/components/schemas/VerificationRuleSchedule'}
+        warning_policy: {type: string}
+        rollback: {$ref: '#/components/schemas/VerificationRollbackPolicy'}
+        metrics_plugin_id: {type: string}
+        quality_profile: {type: string}
+    VerificationBaseline:
+      type: object
+      description: Values measured before the change.
+      required: [resource_id, plugin_id, collected_at, window, resource_version, replicas, containers, values, quality_state, digest]
+      properties:
+        resource_id: {type: string}
+        plugin_id: {type: string}
+        collected_at: {type: string, format: date-time}
+        window: {type: string}
+        resource_version: {type: string}
+        replicas: {type: integer}
+        containers: {type: [array, "null"], items: {type: string}}
+        values: {type: [object, "null"], additionalProperties: {type: number}}
+        coverage: {type: [object, "null"], additionalProperties: {type: number}}
+        units: {type: object, additionalProperties: {type: string}}
+        quality_state: {type: string}
+        digest: {type: string}
+    VerificationSchedule:
+      type: object
+      required: [query_step_seconds, required_passes, required_failures, consecutive_passes, consecutive_failures]
+      properties:
+        window_start: {type: string, format: date-time}
+        warm_up_ends: {type: string, format: date-time}
+        min_window_ends: {type: string, format: date-time}
+        deadline: {type: string, format: date-time}
+        next_check: {type: string, format: date-time}
+        query_step_seconds: {type: number}
+        required_passes: {type: integer}
+        required_failures: {type: integer}
+        consecutive_passes: {type: integer}
+        consecutive_failures: {type: integer}
+    VerificationLimit:
+      type: object
+      required: [type, value, exceeded]
+      properties:
+        type: {type: string}
+        value: {type: number}
+        exceeded: {type: boolean}
+    VerificationCheckResult:
+      type: object
+      required: [id, kind, severity, status, reason_code, explanation]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [memory_p95, cpu_p95, restarts, availability, evidence_quality, signal]}
+        severity: {type: string, enum: [mandatory, advisory]}
+        status: {type: string, enum: [pass, fail, warn, inconclusive, unavailable]}
+        signal: {type: string}
+        statistic: {type: string}
+        unit: {type: string}
+        baseline: {type: number}
+        observed: {type: number}
+        limits: {type: array, items: {$ref: '#/components/schemas/VerificationLimit'}}
+        quality: {type: string}
+        reason_code: {type: string}
+        explanation: {type: string}
+    VerificationCommand:
+      type: object
+      required: [name, method, path, allowed]
+      properties:
+        name: {type: string, enum: [cancel, reconcile, recover]}
+        method: {type: string, enum: [POST]}
+        path: {type: string}
+        body: {type: object, additionalProperties: {type: string}, description: JSON the command must be sent with.}
+        allowed: {type: boolean}
+        reason: {type: string, enum: [permission_denied, already_dispatched, not_unresolved, plugin_unavailable, worker_busy]}
+    VerificationRestoration:
+      type: object
+      required: [status, reasons, checked_at]
+      properties:
+        status: {type: string}
+        reasons: {type: array, items: {type: string}}
+        checked_at: {type: string, format: date-time}
+    Verification:
+      allOf:
+        - {$ref: '#/components/schemas/VerificationSummary'}
+        - type: object
+          required: [has_plan, plan_intact, checks_from, checks, summary, commands, poll_after_seconds]
+          properties:
+            has_plan: {type: boolean}
+            plan_intact: {type: boolean}
+            plan_digest: {type: string}
+            metrics_plugin_id: {type: string}
+            query_versions: {type: object, additionalProperties: {type: string}}
+            rules: {$ref: '#/components/schemas/VerificationRuleSet'}
+            baseline: {$ref: '#/components/schemas/VerificationBaseline'}
+            schedule: {$ref: '#/components/schemas/VerificationSchedule'}
+            checks_from: {type: string, enum: [conclusion, latest_attempt, last_failure, result, none]}
+            checks: {type: array, items: {$ref: '#/components/schemas/VerificationCheckResult'}}
+            checked_at: {type: string, format: date-time}
+            summary: {type: string}
+            rollback_decision: {$ref: '#/components/schemas/RollbackDecision'}
+            restoration: {$ref: '#/components/schemas/VerificationRestoration'}
+            commands: {type: array, items: {$ref: '#/components/schemas/VerificationCommand'}}
+            poll_after_seconds: {type: integer, minimum: 0, description: Zero once nothing changes without an operator.}
+    VerificationAttempt:
+      type: object
+      required: [run_attempt, slot, collected_at, collection, outcome, counted, checks]
+      properties:
+        run_attempt: {type: integer}
+        slot: {type: integer, format: int64}
+        collected_at: {type: string, format: date-time}
+        collection: {type: string}
+        outcome: {type: string, enum: [pending, collecting, passed, warning, failed, inconclusive, unavailable, canceled, expired, rolled_back]}
+        counted: {type: boolean}
+        note: {type: string}
+        checks: {type: array, items: {$ref: '#/components/schemas/VerificationCheckResult'}}
+    VerificationAttemptList:
+      type: object
+      required: [attempts, has_more, next_cursor]
+      properties:
+        attempts: {type: array, items: {$ref: '#/components/schemas/VerificationAttempt'}}
+        has_more: {type: boolean}
+        next_cursor: {type: string}
+    VerificationOutcomes:
+      type: object
+      required: [completed_changes, verified_changes, warning_changes, rolled_back_changes, rollback_failed_changes, unresolved_changes, rollback_rate]
+      properties:
+        completed_changes: {type: integer}
+        verified_changes: {type: integer}
+        warning_changes: {type: integer}
+        rolled_back_changes: {type: integer}
+        rollback_failed_changes: {type: integer}
+        unresolved_changes: {type: integer, description: Stopped for an operator with the change possibly in place.}
+        rollback_rate: {type: number, description: Percent of completed_changes.}
+        since: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+    VerificationHealth:
+      type: object
+      required: [status, problems, pending, verifying, overdue, manual_attention, rollback_failed, runs_ended, runs_failed, runs_inconclusive, failure_rate, inconclusive_rate]
+      properties:
+        status: {type: string, enum: [disabled, unavailable, degraded, idle, healthy]}
+        problems: {type: array, items: {type: string, enum: [overdue_work, rollback_failed, unhealthy_changes, metrics_unavailable, metrics_degraded]}}
+        pending: {type: integer}
+        verifying: {type: integer}
+        overdue: {type: integer}
+        oldest_pending_at: {type: string, format: date-time}
+        manual_attention: {type: integer}
+        rollback_failed: {type: integer}
+        runs_ended: {type: integer}
+        runs_failed: {type: integer}
+        runs_inconclusive: {type: integer}
+        failure_rate: {type: number, description: Percent of runs_ended.}
+        inconclusive_rate: {type: number, description: Percent of runs_ended.}
     Stats:
       type: object
-      required: [projected_savings_monthly, verified_savings_monthly, pending_approvals, rollback_rate, open_recommendations, executed_actions]
+      required: [projected_savings_monthly, verified_savings_monthly, pending_approvals, rollback_rate, open_recommendations, executed_actions, completed_changes, verified_changes, rolled_back_changes]
       properties:
         projected_savings_monthly: {type: number}
         verified_savings_monthly: {type: number}
         pending_approvals: {type: integer}
-        rollback_rate: {type: number}
+        rollback_rate: {type: number, description: "Percent: rolled_back_changes of completed_changes. Zero when nothing has completed."}
         open_recommendations: {type: integer}
         executed_actions: {type: integer}
+        completed_changes: {type: integer, description: Distinct jobs that applied a change and that the worker finished or handed to an operator.}
+        verified_changes: {type: integer, description: Completed changes that passed every check. Warnings are excluded.}
+        rolled_back_changes: {type: integer, description: Completed changes whose original state was restored.}
     PolicySummary:
       type: object
       required: [id, name, mode, verification, approval_model]

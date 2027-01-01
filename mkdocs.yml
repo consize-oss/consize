@@ -129,6 +129,7 @@ nav:
       - Resource Registry: reference/resource-registry.md
       - Evidence and Provenance: reference/evidence.md
       - Verification Model: reference/verification.md
+      - Verification API: reference/verification-api.md
       - Recommendation Lifecycle: reference/recommendation-lifecycle.md
       - Recommendation and Action Contracts: engineering/recommendation-action-contracts.md
       - Durable Storage: engineering/durable-storage.md
