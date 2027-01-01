@@ -97,12 +97,14 @@ func checkReviewContract(t *testing.T, st reviewStore) {
 	// Equivalent runs cannot overlap.
 	request := EvaluationRun{Trigger: "manual", Actor: "operator", Targeted: true, ResourceIDs: []string{"reviewed", "other"}}
 	wins := make(chan EvaluationRun, 8)
+	// One base time keeps all eight run IDs distinct.
+	requested := time.Now().UTC()
 	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			run := request
-			run.RequestedAt = time.Now().UTC().Add(time.Duration(i) * time.Microsecond)
+			run.RequestedAt = requested.Add(time.Duration(i) * time.Microsecond)
 			out, err := st.EnqueueEvaluation(ctx, run)
 			switch {
 			case err == nil:
