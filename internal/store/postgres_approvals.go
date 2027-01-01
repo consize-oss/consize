@@ -94,15 +94,27 @@ func (p *Postgres) ListApprovals(ctx context.Context, limit int) ([]Approval, er
 }
 
 // changeApproval locks the row, so concurrent decisions produce one winner.
-func (p *Postgres) changeApproval(ctx context.Context, id, actor string, change func(Approval, time.Time) (Approval, error)) (Approval, error) {
+// Each guard runs in the same transaction: lock before the row is locked, and
+// permit against the locked request.
+func (p *Postgres) changeApproval(ctx context.Context, id, actor string, change func(Approval, time.Time) (Approval, error), guards ...approvalGuard) (Approval, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return Approval{}, err
 	}
 	defer tx.Rollback(ctx)
+	for _, guard := range guards {
+		if err = guard.lock(ctx, tx); err != nil {
+			return Approval{}, err
+		}
+	}
 	stored, err := getJSONTx[Approval](ctx, tx, nil, `SELECT payload FROM approvals WHERE id=$1 FOR UPDATE`, id)
 	if err != nil {
 		return Approval{}, err
+	}
+	for _, guard := range guards {
+		if err = guard.permit(ctx, tx, stored); err != nil {
+			return Approval{}, err
+		}
 	}
 	now := p.now().UTC()
 	next, changeErr := change(stored, now)
@@ -129,7 +141,45 @@ func (p *Postgres) changeApproval(ctx context.Context, id, actor string, change 
 }
 
 func (p *Postgres) DecideApproval(ctx context.Context, id string, v ApprovalVerdict) (Approval, error) {
-	return p.changeApproval(ctx, id, v.By, func(a Approval, now time.Time) (Approval, error) { return decideApproval(a, v, now) })
+	return p.changeApproval(ctx, id, v.By, func(a Approval, now time.Time) (Approval, error) { return decideApproval(a, v, now) }, p.deciderGuard(v))
+}
+
+type approvalGuard struct {
+	lock   func(context.Context, pgx.Tx) error
+	permit func(context.Context, pgx.Tx, Approval) error
+}
+
+// deciderGuard refuses a decision by a disabled account, and an approval of a
+// request made by the administrator who just reset the decider's password. A
+// subject that is not an account, such as a service credential, passes.
+func (p *Postgres) deciderGuard(v ApprovalVerdict) approvalGuard {
+	return approvalGuard{
+		// Disabling locks the account and then its approvals; so does this.
+		lock: func(ctx context.Context, tx pgx.Tx) error {
+			var status string
+			err := tx.QueryRow(ctx, `SELECT status FROM users WHERE id::text = lower($1) FOR SHARE`, v.By).Scan(&status)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err == nil && status != UserActive {
+				return ErrUserDisabled
+			}
+			return err
+		},
+		permit: func(ctx context.Context, tx pgx.Tx, a Approval) error {
+			if !v.Approve {
+				return nil
+			}
+			var reset bool
+			err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credential_resets
+                WHERE user_id::text = lower($1) AND lower(reset_by) = lower($2) AND reset_at > $3)`,
+				v.By, a.Requester, p.identityNow().Add(-ResetApprovalCooldown)).Scan(&reset)
+			if err == nil && reset {
+				return ErrApprovalCooldown
+			}
+			return err
+		},
+	}
 }
 
 func (p *Postgres) CancelApproval(ctx context.Context, id, by string) (Approval, error) {

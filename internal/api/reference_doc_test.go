@@ -65,6 +65,16 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 
+	// Accounts are managed only by a signed-in person, so a token that holds
+	// the permission is still asked to sign in.
+	person := map[string]bool{}
+	parameter := regexp.MustCompile(`\{[^}]+\}`)
+	for _, rt := range server.routes() {
+		if rt.person != nil {
+			person[parameter.ReplaceAllString(rt.pattern, "{}")] = true
+		}
+	}
+
 	// Every operation has a row and every route line parses, so a new or
 	// mistyped route cannot slip past the checks below.
 	rows := referenceRow.FindAllStringSubmatch(string(page), -1)
@@ -110,7 +120,11 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required))
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
-				if allowed == refused {
+				if person[parameter.ReplaceAllString(documented, "{}")] {
+					if want := map[bool]int{true: http.StatusUnauthorized, false: http.StatusForbidden}[allowed]; got != want {
+						t.Fatalf("%s requesting a signed-in route: %d, want %d", role, got, want)
+					}
+				} else if allowed == refused {
 					t.Fatalf("%s requesting a %s route: %d", role, required, got)
 				}
 				// A trailing slash must not reach the operation with less.
@@ -118,7 +132,7 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				slashed, body := status(method, route+"/", role)
 				unrouted := slashed == http.StatusMethodNotAllowed || slashed == http.StatusNotFound &&
 					(strings.Contains(body, "unknown recommendation") || strings.Contains(body, "page not found"))
-				if !allowed && slashed != http.StatusForbidden && !unrouted {
+				if !allowed && !person[parameter.ReplaceAllString(documented, "{}")] && slashed != http.StatusForbidden && !unrouted {
 					t.Fatalf("%s requesting %s/: %d", role, route, slashed)
 				}
 			}

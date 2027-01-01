@@ -1,6 +1,8 @@
 package safety
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +139,35 @@ func TestDriftAfterAuthorizationCancelsBeforeMutation(t *testing.T) {
 	h.tick(t)
 	if job := h.job(t); job.State != "cancelled" || h.action.applies != 0 {
 		t.Fatalf("drift: %s %q applies=%d", job.State, job.LastError, h.action.applies)
+	}
+}
+
+// accountsStore is a runtime store that also holds accounts, as PostgreSQL does.
+type accountsStore struct {
+	*store.Memory
+	disabled string
+}
+
+func (s accountsStore) GetUser(_ context.Context, id string) (store.User, error) {
+	status := store.UserActive
+	if id == s.disabled {
+		status = store.UserDisabled
+	}
+	return store.User{ID: id, Status: status}, nil
+}
+
+// Disabling the requester or the reviewer stops a change not yet sent.
+func TestDisabledAccountDoesNotDispatch(t *testing.T) {
+	for _, disabled := range []string{"requester", "operator"} {
+		h := newHarness(t)
+		if _, err := h.c.Submit(h.ctx, h.id, "requester"); err != nil {
+			t.Fatal(err)
+		}
+		claim(t, h)
+		h.c.st = accountsStore{h.st, disabled}
+		h.tick(t)
+		if job := h.job(t); job.State != "cancelled" || h.action.applies != 0 || !strings.Contains(job.LastError, "disabled") {
+			t.Fatalf("%s disabled: %s %q applies=%d", disabled, job.State, job.LastError, h.action.applies)
+		}
 	}
 }

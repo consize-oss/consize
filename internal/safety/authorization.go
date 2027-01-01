@@ -2,6 +2,7 @@ package safety
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -54,6 +55,31 @@ func (c *Controller) checkAuthorization(job store.Job, rec store.Recommendation,
 	}
 	if err := job.Authorization.Check(job, rec, fingerprint, c.now()); err != nil {
 		return &authorizationRefusal{err}
+	}
+	return nil
+}
+
+// accountsActive refuses a change that a now disabled account requested or
+// accepted. A subject that is not a stored account, such as a service
+// credential, passes.
+func (c *Controller) accountsActive(ctx context.Context, subjects ...string) error {
+	accounts, ok := c.st.(interface {
+		GetUser(context.Context, string) (store.User, error)
+	})
+	if !ok {
+		return nil
+	}
+	for _, subject := range subjects {
+		user, err := accounts.GetUser(ctx, subject)
+		if errors.Is(err, store.ErrIdentityNotFound) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("check the requesting account: %w", err)
+		}
+		if user.Status == store.UserDisabled {
+			return &authorizationRefusal{errors.New("the account that requested or accepted it is disabled")}
+		}
 	}
 	return nil
 }

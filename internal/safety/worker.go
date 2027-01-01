@@ -123,6 +123,13 @@ func (c *Controller) revalidateDispatch(ctx context.Context, job store.Job, acti
 	if err := matchingRelease(job.Plan, action); err != nil {
 		return err
 	}
+	reviewer := ""
+	if rec.Review != nil {
+		reviewer = rec.Review.Actor
+	}
+	if err := c.accountsActive(ctx, job.Actor, reviewer); err != nil {
+		return err
+	}
 	return c.checkAuthorization(job, rec, res)
 }
 

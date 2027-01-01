@@ -122,15 +122,16 @@ Everyone else receives the same events without those details, and without those 
 | `mfa.recovery_codes_generated` | security | identity store |
 | `mfa.recovery_codes_replaced` | security | identity store |
 | `password.changed` | security | identity store |
-| `password.reset_requested` | security | CON-105 |
-| `password.reset_completed` | security | CON-105 |
+| `password.reset_requested` | security | identity store |
+| `password.reset_completed` | security | identity store |
+| `password.reset_cancelled` | security | identity store |
 | `email.verified` | security | identity store |
 | `email.settings_changed` | configuration | CON-88 |
 | `email.delivery_failed` | security | CON-105 |
 | `user.role_changed` | authorization | identity store |
 | `user.approval_permission_changed` | authorization | identity store |
 | `user.disabled` | authorization | identity store |
-| `user.enabled` | authorization | CON-95 |
+| `user.enabled` | authorization | identity store |
 | `invitation.created` | authorization | identity store |
 | `invitation.resent` | authorization | CON-116 |
 | `invitation.cancelled` | authorization | identity store |

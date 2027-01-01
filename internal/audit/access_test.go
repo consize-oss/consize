@@ -16,7 +16,7 @@ var promisedEvents = map[string][]string{
 	"Sign-in":       {"sign_in.succeeded", "sign_in.failed", "sign_in.mfa_failed", "sign_in.rate_limited", "session.signed_out"},
 	"Sessions":      {"session.revoked"},
 	"MFA":           {"mfa.factor_added", "mfa.recovery_code_used", "mfa.factor_removed", "mfa.recovery_codes_generated", "mfa.recovery_codes_replaced"},
-	"Password":      {"password.changed", "password.reset_requested", "password.reset_completed"},
+	"Password":      {"password.changed", "password.reset_requested", "password.reset_completed", "password.reset_cancelled"},
 	"Email":         {"email.verified", "email.settings_changed", "email.delivery_failed"},
 	"Users":         {"user.role_changed", "user.approval_permission_changed", "user.disabled", "user.enabled"},
 	"Invitations":   {"invitation.created", "invitation.resent", "invitation.cancelled", "invitation.accepted", "invitation.expired"},

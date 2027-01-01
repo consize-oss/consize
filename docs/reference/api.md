@@ -48,6 +48,24 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
+| POST | `/api/auth/password-reset/complete` | public | Set a new password from a one-time link |
+| PATCH | `/api/account/profile` | signed in | Change your display name |
+| GET | `/api/account/sessions` | signed in | Your live sessions |
+| DELETE | `/api/account/sessions/{session_id}` | signed in | End one of your sessions |
+| POST | `/api/account/revoke-other-sessions` | signed in | End every session but this one |
+| GET | `/api/users` | `access.manage` | Find accounts |
+| GET | `/api/users/{user_id}` | `access.manage` | One account |
+| PATCH | `/api/users/{user_id}` | `access.manage` | Change role or approval permission; needs a recent confirmation |
+| POST | `/api/users/{user_id}/disable` | `access.manage` | Disable an account; needs a recent confirmation |
+| POST | `/api/users/{user_id}/enable` | `access.manage` | Enable an account; needs a recent confirmation |
+| GET | `/api/users/{user_id}/sessions` | `access.manage` | A person's live sessions |
+| DELETE | `/api/users/{user_id}/sessions/{session_id}` | `access.manage` | End one of them; needs a recent confirmation |
+| POST | `/api/users/{user_id}/revoke-sessions` | `access.manage` | End all of them; needs a recent confirmation |
+| POST | `/api/users/{user_id}/password-reset` | `access.manage` | Create a one-time reset link; needs a recent confirmation |
+| DELETE | `/api/users/{user_id}/password-reset` | `access.manage` | Cancel unused reset links; needs a recent confirmation |
+
+The `/api/users` operations accept only a signed-in person who holds the
+permission, never an API token. See [Managing accounts](access.md#managing-accounts).
 
 ## Health and overview
 

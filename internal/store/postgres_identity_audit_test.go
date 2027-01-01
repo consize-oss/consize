@@ -270,6 +270,33 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	}
 	onlyEvent(t, st, audit.EventSSOTested)
 
+	// A reset link an administrator makes, cancels and then sees used, and an
+	// account enabled again.
+	link := ResetLink{UserID: accepted.ID, CreatedBy: admin.ID, Reason: "forgot it", Hash: fixtureHash(34)}
+	if _, err := st.CreateResetLink(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CancelResetLinks(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	link.Hash = fixtureHash(35)
+	if _, err := st.CreateResetLink(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompletePasswordReset(ctx, link.Hash, "$argon2id$v=19$example$c2FsdA$aGFzaA"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DisableUser(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableUser(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	onlyEvent(t, st, audit.EventPassResetCancelled)
+	if onlyEvent(t, st, audit.EventUserEnabled).Details["target_user_id"] != accepted.ID {
+		t.Fatal("enable event names the wrong person")
+	}
+
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {
 		t.Fatalf("integrity: %+v", report)

@@ -59,6 +59,7 @@ const (
 	EventPassChanged           = "password.changed"
 	EventPassResetAsked        = "password.reset_requested"
 	EventPassResetDone         = "password.reset_completed"
+	EventPassResetCancelled    = "password.reset_cancelled"
 	EventEmailVerified         = "email.verified"
 	EventEmailSettingsChanged  = "email.settings_changed"
 	EventEmailDeliveryFailed   = "email.delivery_failed"
@@ -129,6 +130,7 @@ var Catalogue = []Spec{
 	spec(EventPassChanged, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_changed", "Password changed"),
 	spec(EventPassResetAsked, FamilySecurity, KindCommand, ResultRequested, SeverityInfo, VisibilityDetail, "password_reset_requested", "Password reset requested"),
 	spec(EventPassResetDone, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_completed", "Password reset completed"),
+	spec(EventPassResetCancelled, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_cancelled", "Password reset link cancelled"),
 
 	// Email.
 	spec(EventEmailVerified, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "email_verified", "Email address verified"),
