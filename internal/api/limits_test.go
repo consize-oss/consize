@@ -149,7 +149,7 @@ func TestUnavailableLimitsRefuseEverything(t *testing.T) {
 	for what, r := range map[string]*http.Request{
 		"sign-in":         signInRequest("viewer", phraseA),
 		"confirm":         sendJSON("/api/auth/reauthenticate", held, map[string]string{"method": "password", "password": phraseA}),
-		"change password": sendJSON("/api/account/password", held, map[string]string{"current_password": phraseA, "new_password": phraseB}),
+		"password change": sendJSON("/api/account/password", held, map[string]string{"current_password": phraseA, "new_password": phraseB}),
 		"verify setup":    sendJSON(verifyPath, "", bodyFor(verifyPath, value)),
 		"setup":           sendJSON(setupPath, "", setupBody(value)),
 	} {
