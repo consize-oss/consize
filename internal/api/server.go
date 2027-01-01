@@ -22,6 +22,7 @@ import (
 	"github.com/consize-oss/consize/internal/collection"
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/evaluation"
+	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/policy"
@@ -50,6 +51,7 @@ type Server struct {
 	identities        store.IdentityStore
 	sessions          *session.Manager
 	hasher            *password.Hasher
+	limits            *limit.Limits
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -129,6 +131,10 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
+	limits, err := limit.New(cfg.Auth.Limits)
+	if err != nil {
+		return nil, err
+	}
 	transport, err := session.NewTransport(cfg.Auth)
 	if err != nil {
 		return nil, err
@@ -137,7 +143,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{now: time.Now, preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
+	s := &Server{now: time.Now, limits: limits, preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
 	if identities, ok := st.(interface {
 		store.IdentityStore
 		session.Store

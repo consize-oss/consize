@@ -84,7 +84,8 @@ every request holds every permission and the server listens only on loopback.
 | `token_env` | Environment variable holding the token, at least 24 characters |
 
 `auth.public_url` and `auth.trusted_proxies` describe how browsers reach Consize;
-see [Address settings](access.md#address-settings).
+see [Address settings](access.md#address-settings). `auth.limits` adjusts how
+guessing is slowed down; see [Attempt limits](access.md#attempt-limits).
 
 | Field | Meaning |
 |---|---|

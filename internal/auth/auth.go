@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"github.com/consize-oss/consize/internal/limit"
 )
 
 const (
@@ -50,6 +52,8 @@ type Config struct {
 	// ClientCredentials are the environment variables that Settings may name as
 	// an OIDC client secret, each sent only to its own issuer.
 	ClientCredentials []ClientCredential `json:"client_credentials,omitempty"`
+	// Limits adjusts how guessing is slowed down. It cannot be turned off.
+	Limits limit.Config `json:"limits,omitzero"`
 }
 
 type ClientCredential struct {

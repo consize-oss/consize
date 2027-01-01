@@ -49,6 +49,7 @@ const (
 	EventSignInFailed          = "sign_in.failed"
 	EventSignInMFAFailed       = "sign_in.mfa_failed"
 	EventSignInRateLimited     = "sign_in.rate_limited"
+	EventSignInLimitCleared    = "sign_in.limit_cleared"
 	EventSignedOut             = "session.signed_out"
 	EventSessionRevoked        = "session.revoked"
 	EventMFAFactorAdded        = "mfa.factor_added"
@@ -114,6 +115,7 @@ var Catalogue = []Spec{
 	restricted(spec(EventSignInFailed, FamilySecurity, KindDecision, ResultFailed, SeverityWarning, VisibilityDetail, "sign_in_failed", "Sign-in failed")),
 	restricted(spec(EventSignInMFAFailed, FamilySecurity, KindDecision, ResultFailed, SeverityWarning, VisibilityDetail, "mfa_failed", "Second factor failed")),
 	restricted(spec(EventSignInRateLimited, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "rate_limited", "Sign-in attempts limited")),
+	spec(EventSignInLimitCleared, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "limit_cleared", "Attempt limits cleared"),
 	spec(EventSignedOut, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "signed_out", "Signed out"),
 
 	// Sessions.
