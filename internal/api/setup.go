@@ -46,6 +46,10 @@ func (s *Server) readSetup(w http.ResponseWriter, r *http.Request, into any) boo
 // liveSetupToken finds a token that could still be used. Someone without a
 // real token learns only that theirs is not valid.
 func (s *Server) liveSetupToken(w http.ResponseWriter, r *http.Request, value string) (store.OneTimeToken, bool) {
+	try, ok := s.beginAttempt(w, r, s.limits.Setup(s.source(r)))
+	if !ok {
+		return store.OneTimeToken{}, false
+	}
 	refuse := func(f *refusal) (store.OneTimeToken, bool) {
 		if err := s.recordSecurity(r.Context(), "setup.refused", audit.ResultDenied, f.code, "Setup refused",
 			audit.Actor{Type: "anonymous", ID: "anonymous"}, nil); err != nil {
@@ -63,11 +67,13 @@ func (s *Server) liveSetupToken(w http.ResponseWriter, r *http.Request, value st
 	case errors.Is(err, store.ErrIdentityNotFound):
 		return refuse(refuseBadLink)
 	case err != nil:
+		try.dropped()
 		slog.Error("setup unavailable", "error", err)
 		refuseUnavailable.write(w)
 		return store.OneTimeToken{}, false
 	case found.UsedAt != nil:
 		// Only finishing setup uses a setup token, so another request just did.
+		try.dropped()
 		refuseSetupComplete.write(w)
 		return store.OneTimeToken{}, false
 	case found.RevokedAt != nil:
@@ -75,6 +81,7 @@ func (s *Server) liveSetupToken(w http.ResponseWriter, r *http.Request, value st
 	case !found.ExpiresAt.After(s.now()):
 		return refuse(refuseOldLink)
 	}
+	try.succeeded()
 	return found, true
 }
 

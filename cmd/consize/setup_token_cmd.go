@@ -3,47 +3,26 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
-	"github.com/consize-oss/consize/internal/config"
 	"github.com/consize-oss/consize/internal/store"
 )
 
 // runSetupToken issues the token that creates the first administrator. Anyone
 // who can run it already has the installation's database credentials.
 func runSetupToken(parent context.Context, args []string) error {
-	fs := flag.NewFlagSet("setup-token", flag.ContinueOnError)
-	configPath := fs.String("config", "", "Path to the Consize configuration, if it names the database")
-	timeout := fs.Duration("timeout", defaultStorageOperationTimeout, "Maximum time to wait for PostgreSQL")
-	if err := fs.Parse(args); err != nil {
-		return exitError{exitUsage, err.Error()}
+	databaseURL, _, cfg, timeout, err := databaseCommand("setup-token", "", args)
+	if err != nil {
+		return err
 	}
-	if fs.NArg() > 0 || *timeout <= 0 {
-		return exitError{exitUsage, "usage: consize setup-token [-config path] [-timeout duration]"}
+	if cfg != nil && !cfg.Auth.Enabled {
+		fmt.Fprintln(os.Stderr, "note: authentication is off in this configuration; turn on auth.enabled to use accounts")
 	}
-	databaseURL := ""
-	if *configPath != "" {
-		cfg, err := config.LoadBootstrap(*configPath)
-		if err != nil {
-			return err
-		}
-		databaseURL = cfg.DatabaseURL
-		if !cfg.Auth.Enabled {
-			fmt.Fprintln(os.Stderr, "note: authentication is off in this configuration; turn on auth.enabled to use accounts")
-		}
-	}
-	if databaseURL == "" {
-		databaseURL = os.Getenv("CONSIZE_DATABASE_URL")
-	}
-	if databaseURL == "" {
-		return exitError{exitUsage, "accounts need PostgreSQL: set CONSIZE_DATABASE_URL, or pass -config"}
-	}
-	ctx, cancel := context.WithTimeout(parent, *timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	return issueSetupToken(ctx, databaseURL, os.Stdout, os.Stderr)
 }

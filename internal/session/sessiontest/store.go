@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/store"
 )
 
@@ -26,6 +27,9 @@ type Store struct {
 	Credentials map[string]store.PasswordCredential
 	// OneTime holds one-time tokens by their stored hash.
 	OneTime map[string]store.OneTimeToken
+	// Limits holds attempt counters, and LimitErr makes them unavailable.
+	Limits   map[limit.Key]limit.State
+	LimitErr error
 	// Err is returned by every session lookup when set.
 	Err      error
 	sessions map[string]store.Session
@@ -34,7 +38,7 @@ type Store struct {
 
 func New() *Store {
 	return &Store{Now: time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC), Users: map[string]store.User{},
-		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{}, Credentials: map[string]store.PasswordCredential{}, OneTime: map[string]store.OneTimeToken{},
+		Factors: map[string][]store.MFAFactor{}, Codes: map[string][]store.RecoveryCode{}, sessions: map[string]store.Session{}, Credentials: map[string]store.PasswordCredential{}, OneTime: map[string]store.OneTimeToken{}, Limits: map[limit.Key]limit.State{},
 		Instance: store.IdentityInstance{LocalSignInEnabled: true}}
 }
 
@@ -169,6 +173,24 @@ func (s *Store) ListUnusedRecoveryCodes(_ context.Context, userID string) ([]sto
 
 func (s *Store) GetIdentityInstance(context.Context) (store.IdentityInstance, error) {
 	return s.Instance, s.Err
+}
+
+func (s *Store) ReserveAttempt(_ context.Context, rules []limit.Rule) (limit.Decision, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.LimitErr != nil {
+		return limit.Decision{}, s.LimitErr
+	}
+	return limit.Reserve(rules, s.Limits, s.Now), nil
+}
+
+func (s *Store) SettleAttempt(_ context.Context, counted []limit.Rule, succeeded bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rule := range counted {
+		s.Limits[rule.Key()] = rule.Settle(s.Limits[rule.Key()], succeeded, s.Now)
+	}
+	return nil
 }
 
 func (s *Store) GetOneTimeToken(_ context.Context, purpose string, hash []byte) (store.OneTimeToken, error) {

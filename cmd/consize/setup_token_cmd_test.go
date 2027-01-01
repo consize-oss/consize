@@ -25,28 +25,8 @@ func TestSetupTokenNeedsADatabase(t *testing.T) {
 }
 
 func TestPostgresSetupTokenIsShownOnce(t *testing.T) {
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
 	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("consize_cli_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
-		_ = admin.Close(ctx)
-	})
-	separator := "?"
-	if strings.Contains(base, "?") {
-		separator = "&"
-	}
-	address := base + separator + "search_path=" + schema
+	admin, schema, address := commandDatabase(t)
 	issue := func() (string, string) {
 		t.Helper()
 		var out, notes bytes.Buffer
@@ -86,4 +66,31 @@ func TestPostgresSetupTokenIsShownOnce(t *testing.T) {
 	if err := issueSetupToken(ctx, address, &out, &out); err == nil || out.Len() != 0 {
 		t.Fatalf("after setup: %v %q", err, out.String())
 	}
+}
+
+// commandDatabase returns an empty database for a command to work on.
+func commandDatabase(t *testing.T) (admin *pgx.Conn, schema, address string) {
+	t.Helper()
+	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema = fmt.Sprintf("consize_cli_%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+		_ = admin.Close(ctx)
+	})
+	separator := "?"
+	if strings.Contains(base, "?") {
+		separator = "&"
+	}
+	return admin, schema, base + separator + "search_path=" + schema
 }
