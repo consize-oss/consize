@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -122,10 +123,9 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	refuse := func(reason string) {
 		details := map[string]any{}
 		if known {
-			details["target"] = user.ID
+			details["target_user_id"] = user.ID
 		}
-		if err := s.recordSecurity(ctx, "session.sign_in_failed", audit.ResultDenied, reason, "Sign-in refused",
-			audit.Actor{Type: "anonymous", ID: "anonymous"}, details); err != nil {
+		if err := s.recordSignIn(r, audit.EventSignInFailed, reason, audit.Actor{Type: "anonymous", ID: "anonymous"}, details); err != nil {
 			slog.Error("failed sign-in not audited", "error", err)
 		}
 		refuseCredentials.write(w)
@@ -157,8 +157,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Access is given only if the sign-in is on record.
-	err = s.recordSecurity(ctx, "session.signed_in", audit.ResultSucceeded, string(current.State), "Signed in with a password",
-		audit.Actor{Type: "user", ID: user.ID}, nil)
+	err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: user.ID}, map[string]any{"method": "local"})
 	var view sessionView
 	if err == nil {
 		view, err = s.personView(r, current)
@@ -174,6 +173,22 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	connection := s.transport.Describe(r)
 	s.endReplacedSession(r, connection)
 	s.giveSession(w, connection, token, view)
+}
+
+// recordSignIn uses the audit catalogue, which keeps failed attempts visible to
+// administrators only. It must never be given what a person typed.
+func (s *Server) recordSignIn(r *http.Request, eventType, reason string, actor audit.Actor, details map[string]any) error {
+	if s.audit == nil {
+		return errors.New("no audit store")
+	}
+	spec, ok := audit.Lookup(eventType)
+	if !ok {
+		return fmt.Errorf("unknown audit event %q", eventType)
+	}
+	_, err := s.audit.Append(r.Context(), spec.Input(audit.Occurrence{
+		Actor: actor, CorrelationID: correlationFromContext(r.Context()), Reason: reason, Details: details, Origin: s.requestOrigin(r),
+	}))
+	return err
 }
 
 // upgradePassword stores a stronger hash when the settings have been raised.

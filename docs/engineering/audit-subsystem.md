@@ -110,8 +110,8 @@ Everyone else receives the same events without those details, and without those 
 | `setup.token_rejected` | security | API |
 | `setup.token_consumed` | security | identity store |
 | `setup.first_administrator_created` | security | identity store |
-| `sign_in.succeeded` | security | CON-93 |
-| `sign_in.failed` | security | CON-93 |
+| `sign_in.succeeded` | security | API |
+| `sign_in.failed` | security | API |
 | `sign_in.mfa_failed` | security | CON-104 |
 | `sign_in.rate_limited` | security | CON-94 |
 | `session.signed_out` | security | API |
