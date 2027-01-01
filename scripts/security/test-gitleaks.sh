@@ -94,7 +94,7 @@ rejects "trailing output" 'echo "[] panic: boom" > "$out"; exit 0'
 # The real scanner exits cleanly when Git cannot read a commit's content.
 # Copy the loose objects so that one of them can be removed.
 cp -R "$temp" "$temp-broken"
-blob="$(git -C "$temp-broken" rev-parse "$secret_commit:config/temporary.env")"
+blob="$(git -C "$temp-broken" rev-parse "${secret_commit}:config/temporary.env")"
 rm "$temp-broken/.git/objects/${blob:0:2}/${blob:2}"
 if (cd "$temp-broken" && GITLEAKS_BIN="${GITLEAKS_BIN:-gitleaks}" "$runner" history "$temp-broken.json" >/dev/null 2>&1); then
   echo "Unreadable history unexpectedly passed." >&2
