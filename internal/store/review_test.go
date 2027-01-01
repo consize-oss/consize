@@ -96,28 +96,52 @@ func checkReviewContract(t *testing.T, st reviewStore) {
 
 	// Equivalent runs cannot overlap.
 	request := EvaluationRun{Trigger: "manual", Actor: "operator", Targeted: true, ResourceIDs: []string{"reviewed", "other"}}
-	wins := make(chan EvaluationRun, 8)
+	wins, busy := make(chan EvaluationRun, 8), make(chan EvaluationRun, 8)
+	// A run's ID is a hash of its scope and RequestedAt, and an identical request
+	// is a replay that returns the stored run without an error. Each contender
+	// therefore needs a distinct RequestedAt, taken before the goroutines start.
+	// Reading the clock inside each goroutine lets two of them land on the same
+	// instant, and the replay of one would be counted as a second winner.
+	base := time.Now().UTC()
 	for i := range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			run := request
-			run.RequestedAt = time.Now().UTC().Add(time.Duration(i) * time.Microsecond)
+			run.RequestedAt = base.Add(time.Duration(i) * time.Microsecond)
 			out, err := st.EnqueueEvaluation(ctx, run)
 			switch {
 			case err == nil:
 				wins <- out
-			case !errors.Is(err, ErrEvaluationBusy) || out.ID == "":
+			case errors.Is(err, ErrEvaluationBusy) && out.ID != "":
+				busy <- out
+			default:
 				t.Error(err)
 			}
 		}()
 	}
 	wg.Wait()
 	close(wins)
-	if len(wins) != 1 {
-		t.Fatalf("%d equivalent runs were accepted", len(wins))
+	close(busy)
+	if len(wins) != 1 || len(busy) != 7 {
+		t.Fatalf("%d equivalent runs were accepted and %d reported busy, want 1 and 7", len(wins), len(busy))
 	}
 	run := <-wins
+	for loser := range busy {
+		if loser.ID != run.ID {
+			t.Fatalf("a refused run reported %s as the active run, want %s", loser.ID, run.ID)
+		}
+	}
+	// Repeating the winning request is a replay: it returns the same run and
+	// creates no second one.
+	replay := request
+	replay.RequestedAt = run.RequestedAt
+	if again, err := st.EnqueueEvaluation(ctx, replay); err != nil || again.ID != run.ID {
+		t.Fatalf("replaying the accepted request gave %q, %v; want run %s", again.ID, err, run.ID)
+	}
+	if all, err := st.ListEvaluationRuns(ctx, false, 10); err != nil || len(all) != 1 {
+		t.Fatalf("after the replay %d runs exist, %v; want 1", len(all), err)
+	}
 	claimed, err := st.ClaimEvaluation(ctx, run.ID, "first", time.Second)
 	if err != nil {
 		t.Fatal(err)
