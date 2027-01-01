@@ -140,6 +140,8 @@ See the [Verification API](verification-api.md).
 | GET | `/api/audit/health` | `read` | Audit persistence health |
 | GET | `/api/audit/integrity` | `read` | Consistency checks |
 
+Every role can read the audit history. Only an administrator sees source addresses, browser summaries and failed sign-in attempts. Other roles get the same events without them.
+
 ## Next steps
 
 * [Configuration](configuration.md)
