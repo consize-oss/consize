@@ -150,3 +150,15 @@ create namespaces and do not need nodes.
 CONSIZE_APISERVER_KUBECONFIG=/path/to/kubeconfig \
   go test -run APIServer ./pkg/plugins/kubernetes
 ```
+
+The read and write identity rules are tested against a cluster with nodes, using
+real ServiceAccount tokens and the shipped RBAC examples. Use a disposable
+cluster with an administrator kubeconfig; it takes a few minutes, mostly waiting
+out the recent change window.
+
+```sh
+kind create cluster --name consize-identity --kubeconfig /tmp/consize-identity
+CONSIZE_IDENTITY_TEST_KUBECONFIG=/tmp/consize-identity \
+  go test -run TestClusterProviderIdentities -timeout 12m ./pkg/plugins/kubernetes
+kind delete cluster --name consize-identity --kubeconfig /tmp/consize-identity
+```
