@@ -1935,6 +1935,8 @@ export interface components {
         };
         Error: {
             error: string;
+            /** @description Stable reason. 401 uses not_signed_in and 403 uses permission_denied; other errors may omit it. */
+            code?: string;
             quality?: components["schemas"]["EvidenceQualityAssessment"];
             evaluations?: components["schemas"]["RecommendationEvaluation"][];
         };

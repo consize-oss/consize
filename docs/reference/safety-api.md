@@ -5,19 +5,20 @@ without working it out itself. The schemas are in `openapi/openapi.yaml`.
 
 ## Endpoints
 
-| Method and path | Role | Purpose |
+| Method and path | Permission | Purpose |
 |---|---|---|
-| `GET /api/policies`, `GET /api/policies/{id}` | viewer | Active policy set and enforcement health |
-| `POST /api/policies/validate` | admin | Check a policy document without activating it |
-| `POST /api/policies/reload` | admin | Re-read the configured policy file |
-| `GET /api/recommendations/{id}/safety` | viewer | Policy and preflight state per action mode |
-| `POST /api/recommendations/{id}/evaluate` | operator | The same, recording the evaluations |
-| `POST /api/recommendations/{id}/preflight` | operator | Start a preflight |
-| `GET /api/recommendations/{id}/preflights` | viewer | Preflight history, newest first |
-| `GET /api/preflights/{id}` | viewer | One operation and its report |
-| `POST /api/preflights/{id}/cancel` | operator | Cancel a running preflight |
+| `GET /api/policies`, `GET /api/policies/{id}` | `read` | Active policy set and enforcement health |
+| `POST /api/policies/validate` | `policies.manage` | Check a policy document without activating it |
+| `POST /api/policies/reload` | `policies.manage` | Re-read the configured policy file |
+| `GET /api/recommendations/{id}/safety` | `read` | Policy and preflight state per action mode |
+| `POST /api/recommendations/{id}/evaluate` | `recommendations.review` | The same, recording the evaluations |
+| `POST /api/recommendations/{id}/preflight` | `recommendations.review` | Start a preflight |
+| `GET /api/recommendations/{id}/preflights` | `read` | Preflight history, newest first |
+| `GET /api/preflights/{id}` | `read` | One operation and its report |
+| `POST /api/preflights/{id}/cancel` | `recommendations.review` | Cancel a running preflight |
 
-None of these changes infrastructure.
+None of these changes infrastructure. See [Roles and permissions](access.md) for
+who holds each permission.
 
 ## Operator policy guide
 

@@ -39,7 +39,7 @@ These rules apply to the planned operations tagged `Access` (CON-78). The decisi
 | `signed-in` | Any active session |
 | a `Permission` value | An active session (or, on approval requests, a bearer credential) holding that permission |
 
-`x-consize-recent-authentication: true` also needs a sign-in or confirmation in the last 10 minutes. The current-session response returns the caller's permissions; the UI decides what to show from those, never from the role name. CON-86 owns which role grants which permission.
+`x-consize-recent-authentication: true` also needs a sign-in or confirmation in the last 10 minutes. The current-session response returns the caller's permissions; the UI decides what to show from those, never from the role name. Which role grants which permission is in [Roles and permissions](../reference/access.md).
 
 **SSO accounts.** An SSO sign-in relies on the provider's MFA and has no partial state, so require MFA at the provider for anyone who can administer or approve. Group mappings and the default role apply only to accounts provisioned at SSO sign-in without an invitation. Accounts created locally or by invitation, whether accepted with a password or SSO, keep their assigned role, so linking cannot demote an administrator and a sign-in cannot undo a manual change.
 

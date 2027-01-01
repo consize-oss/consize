@@ -13,18 +13,15 @@ func TestAuthorizerUsesEnvironmentTokenAndRole(t *testing.T) {
 	}
 	r := httptest.NewRequest("POST", "/api/recommendations/1/execute", nil)
 	r.Header.Set("Authorization", "Bearer this-is-a-long-test-token-value")
-	authorized, identity, err := a.Authorize(r, RoleOperator)
+	identity, err := a.Authenticate(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if identity.Subject != "operator@example.com" {
+	if identity.Subject != "operator@example.com" || identity.Kind != KindToken {
 		t.Fatalf("identity = %#v", identity)
 	}
-	if fromContext, ok := FromContext(authorized.Context()); !ok || fromContext != identity {
+	if fromContext, ok := FromContext(WithIdentity(r.Context(), identity)); !ok || fromContext != identity {
 		t.Fatalf("context identity = %#v, %v", fromContext, ok)
-	}
-	if _, _, err := a.Authorize(r, RoleAdmin); err == nil {
-		t.Fatal("operator was authorized as admin")
 	}
 }
 

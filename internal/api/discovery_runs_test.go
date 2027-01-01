@@ -26,9 +26,9 @@ func TestDiscoveryRunAPIRequiresAdminAndRejectsScopeOverrides(t *testing.T) {
 		t.Fatal(schedulerErr)
 	}
 	t.Setenv("CON15_ADMIN_TOKEN", "fixture-admin-token-at-least-24-characters")
-	t.Setenv("CON15_OPERATOR_TOKEN", "fixture-operator-token-at-least-24-characters")
+	t.Setenv("CON15_VIEWER_TOKEN", "fixture-viewer-token-at-least-24-characters")
 	var err error
-	s.auth, err = auth.New(auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "fixture-admin", Role: auth.RoleAdmin, TokenEnv: "CON15_ADMIN_TOKEN"}, {Subject: "fixture-operator", Role: auth.RoleOperator, TokenEnv: "CON15_OPERATOR_TOKEN"}}})
+	s.auth, err = auth.New(auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "fixture-admin", Role: auth.RoleAdmin, TokenEnv: "CON15_ADMIN_TOKEN"}, {Subject: "fixture-viewer", Role: auth.RoleViewer, TokenEnv: "CON15_VIEWER_TOKEN"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestDiscoveryRunAPIRequiresAdminAndRejectsScopeOverrides(t *testing.T) {
 		status                    int
 	}{
 		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action"}`, "", 401},
-		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action"}`, "fixture-operator-token-at-least-24-characters", 403},
+		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action"}`, "fixture-viewer-token-at-least-24-characters", 403},
 		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action","scope":{"namespaces":"*"}}`, admin, 400},
 		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action","actor":"spoof"}`, admin, 400},
 		{"POST", "/api/discovery/runs", `{"plugin_id":"kubernetes-action"} {}`, admin, 400},

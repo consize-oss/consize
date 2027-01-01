@@ -107,7 +107,7 @@ a restored permission probe remains degraded until another complete scan succeed
 A complete empty scan is a valid success; denied access is never an empty success.
 
 Run `consize discover -config PATH`, or queue a manual rescan through
-`POST /api/discovery/runs` with an admin token and
+`POST /api/discovery/runs` with an operator or admin token and
 `{"plugin_id":"kubernetes-action"}`. Inspect the returned operation ID and safe
 run diagnostics. See [continuous discovery](continuous-discovery.md) for API usage,
 scheduling, lifecycle thresholds and restart recovery.
