@@ -96,6 +96,12 @@ func TestPostgresWorkerClaimRaceAndExpiredOwnerFencing(t *testing.T) {
 	if takeover.Fence <= winner.Fence || takeover.History[0].Outcome != "lease_expired" {
 		t.Fatalf("takeover=%+v", takeover)
 	}
+	if got, err := st.GetJob(ctx, takeover.ID); err != nil || got.Fence != takeover.Fence || len(got.History) != len(takeover.History) {
+		t.Fatalf("job read by id: %+v %v", got, err)
+	}
+	if _, err := st.GetJob(ctx, takeover.ID+1000); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing job: %v", err)
+	}
 	winner.State = "applying"
 	if err := st.SaveJob(ctx, winner, "stale dispatch"); !errors.Is(err, ErrLeaseLost) {
 		t.Fatalf("stale write=%v", err)

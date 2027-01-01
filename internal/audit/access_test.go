@@ -90,7 +90,7 @@ func TestIdentityEventsRefuseSecretsAndTypedNames(t *testing.T) {
 }
 
 func TestFailedAttemptsAreRestrictedAndNothingElseIs(t *testing.T) {
-	want := map[string]bool{EventSetupTokenRejected: true, EventSignInFailed: true, EventSignInMFAFailed: true, EventSignInRateLimited: true, EventSSOSignInDenied: true}
+	want := map[string]bool{EventSetupCodeRejected: true, EventSignInFailed: true, EventSignInMFAFailed: true, EventSignInRateLimited: true, EventSSOSignInDenied: true}
 	for _, spec := range Catalogue {
 		if spec.Restricted != want[spec.Type] {
 			t.Errorf("%s restricted = %v", spec.Type, spec.Restricted)

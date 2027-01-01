@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/consize-oss/consize/internal/verification"
@@ -58,12 +59,21 @@ func JobOutcome(job Job) string {
 		switch {
 		case job.RollbackResult != nil && job.RollbackResult.Status == verification.StatusFailed:
 			return JobRestoredUnhealthy
-		case job.Rollback != nil && job.Rollback.Response == RollbackAutomatic:
+		// The captured state is back and passed; only a review is outstanding.
+		case job.RollbackResult != nil && job.RollbackResult.Status == verification.StatusPassed:
+			return JobManualAttention
+		// An operator can start a restoration that policy left manual; once
+		// started, the change can no longer be described as simply in place.
+		case job.Rollback != nil && job.Rollback.Response == RollbackAutomatic, slices.ContainsFunc(job.History, restoring):
 			return JobRollbackFailed
 		}
 		return JobManualAttention
 	}
 	return ""
+}
+
+func restoring(a JobAttempt) bool {
+	return a.Phase == "rolling_back" || a.Phase == "rollback_verifying"
 }
 
 // validateRollbackRecord keeps the decision and the evidence that triggered it

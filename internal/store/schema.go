@@ -91,6 +91,7 @@ func RequiredIndexes() []string {
 		"jobs(action_id) unique",
 		"jobs(resource_id) active unique",
 		"jobs(state,next_run)",
+		"approvals(recommendation_id) pending unique",
 		"discovery_runs(scope_key) pending unique",
 		"discovery_runs(next_run,id) pending",
 		"evidence_collections(id) unique",

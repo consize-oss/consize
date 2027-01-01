@@ -340,7 +340,7 @@ func (p *Postgres) SetPasswordHash(ctx context.Context, userID, hash string) err
 		if err := setPasswordHash(ctx, tx, userID, hash, p.identityNow()); err != nil {
 			return err
 		}
-		return p.recordIdentity(ctx, tx, audit.EventPasswordChanged, "", map[string]any{"target_user_id": userID})
+		return p.recordIdentity(ctx, tx, audit.EventPassChanged, "", map[string]any{"target_user_id": userID})
 	})
 }
 
@@ -756,7 +756,7 @@ func (p *Postgres) CreateOneTimeToken(ctx context.Context, input NewOneTimeToken
 		}
 		out = token
 		if input.Purpose == PurposeSetup {
-			return p.recordIdentity(ctx, tx, audit.EventSetupTokenIssued, "", nil)
+			return p.recordIdentity(ctx, tx, audit.EventSetupCodeIssued, "", nil)
 		}
 		return nil
 	})
@@ -960,7 +960,7 @@ func (p *Postgres) CreateFirstAdministrator(ctx context.Context, input FirstAdmi
 		}
 		// The person holding the setup token is the actor until a session exists.
 		actx := actedBy(ctx, user.ID)
-		if err := p.recordIdentity(actx, tx, audit.EventSetupTokenConsumed, "", nil); err != nil {
+		if err := p.recordIdentity(actx, tx, audit.EventSetupCodeConsumed, "", nil); err != nil {
 			return err
 		}
 		if err := p.recordIdentity(actx, tx, audit.EventFirstAdminCreated, "", map[string]any{"target_user_id": user.ID, "role": RoleAdmin}); err != nil {

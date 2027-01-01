@@ -41,9 +41,9 @@ type Spec struct {
 // Identity, access and approval event types.
 const (
 	// Setup.
-	EventSetupTokenIssued      = "setup.token_issued"
-	EventSetupTokenRejected    = "setup.token_rejected"
-	EventSetupTokenConsumed    = "setup.token_consumed"
+	EventSetupCodeIssued       = "setup.token_issued"
+	EventSetupCodeRejected     = "setup.token_rejected"
+	EventSetupCodeConsumed     = "setup.token_consumed"
 	EventFirstAdminCreated     = "setup.first_administrator_created"
 	EventSignInSucceeded       = "sign_in.succeeded"
 	EventSignInFailed          = "sign_in.failed"
@@ -56,9 +56,9 @@ const (
 	EventMFAFactorRemoved      = "mfa.factor_removed"
 	EventMFACodesGenerated     = "mfa.recovery_codes_generated"
 	EventMFACodesReplaced      = "mfa.recovery_codes_replaced"
-	EventPasswordChanged       = "password.changed"
-	EventPasswordResetAsked    = "password.reset_requested"
-	EventPasswordResetDone     = "password.reset_completed"
+	EventPassChanged           = "password.changed"
+	EventPassResetAsked        = "password.reset_requested"
+	EventPassResetDone         = "password.reset_completed"
 	EventEmailVerified         = "email.verified"
 	EventEmailSettingsChanged  = "email.settings_changed"
 	EventEmailDeliveryFailed   = "email.delivery_failed"
@@ -103,9 +103,9 @@ func restricted(s Spec) Spec { s.Restricted = true; return s }
 // event catalogue in docs/engineering/audit-subsystem.md to this list.
 var Catalogue = []Spec{
 	// Setup.
-	spec(EventSetupTokenIssued, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "setup_token_issued", "Setup token issued"),
-	restricted(spec(EventSetupTokenRejected, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilityDetail, "setup_token_rejected", "Setup token rejected")),
-	spec(EventSetupTokenConsumed, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "setup_token_consumed", "Setup token used"),
+	spec(EventSetupCodeIssued, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "setup_token_issued", "Setup token issued"),
+	restricted(spec(EventSetupCodeRejected, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilityDetail, "setup_token_rejected", "Setup token rejected")),
+	spec(EventSetupCodeConsumed, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "setup_token_consumed", "Setup token used"),
 	spec(EventFirstAdminCreated, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "first_administrator_created", "First administrator created"),
 
 	// Sign-in.
@@ -126,9 +126,9 @@ var Catalogue = []Spec{
 	spec(EventMFACodesReplaced, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "recovery_codes_replaced", "Recovery codes replaced"),
 
 	// Password.
-	spec(EventPasswordChanged, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_changed", "Password changed"),
-	spec(EventPasswordResetAsked, FamilySecurity, KindCommand, ResultRequested, SeverityInfo, VisibilityDetail, "password_reset_requested", "Password reset requested"),
-	spec(EventPasswordResetDone, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_completed", "Password reset completed"),
+	spec(EventPassChanged, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_changed", "Password changed"),
+	spec(EventPassResetAsked, FamilySecurity, KindCommand, ResultRequested, SeverityInfo, VisibilityDetail, "password_reset_requested", "Password reset requested"),
+	spec(EventPassResetDone, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_completed", "Password reset completed"),
 
 	// Email.
 	spec(EventEmailVerified, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "email_verified", "Email address verified"),

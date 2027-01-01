@@ -58,11 +58,11 @@ func onlyEvent(t *testing.T, st *Postgres, eventType string) audit.Event {
 func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	st := identityTestStore(t)
 	// The administrator comes from first-time setup, so that flow is covered too.
-	setupHash, _ := NewOneTimeSecretForTest(t)
-	if _, err := st.CreateOneTimeToken(context.Background(), NewOneTimeToken{Purpose: PurposeSetup, Hash: setupHash, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+	fixtureSetupA, _ := NewOneTimeSecretForTest(t)
+	if _, err := st.CreateOneTimeToken(context.Background(), NewOneTimeToken{Purpose: PurposeSetup, Hash: fixtureSetupA, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	admin, err := st.CreateFirstAdministrator(context.Background(), FirstAdministrator{SetupTokenHash: setupHash, Username: "admin1", Email: "admin1@example.com", PasswordHash: fixturePasswordHash})
+	admin, err := st.CreateFirstAdministrator(context.Background(), FirstAdministrator{SetupTokenHash: fixtureSetupA, Username: "admin1", Email: "admin1@example.com", PasswordHash: fixturePasswordHash})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	if err := st.SetPasswordHash(ctx, member.ID, fixturePasswordHash); err != nil {
 		t.Fatal(err)
 	}
-	if onlyEvent(t, st, audit.EventPasswordChanged).Details["target_user_id"] != member.ID {
+	if onlyEvent(t, st, audit.EventPassChanged).Details["target_user_id"] != member.ID {
 		t.Fatal("password change names the wrong person")
 	}
 	for i := 0; i < 2; i++ {
@@ -288,7 +288,7 @@ func TestPostgresIdentitySetupIsRecorded(t *testing.T) {
 	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: hash, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	issued := onlyEvent(t, st, audit.EventSetupTokenIssued)
+	issued := onlyEvent(t, st, audit.EventSetupCodeIssued)
 	if issued.Actor.Type != audit.ActorConsize {
 		t.Fatalf("issuer: %+v", issued.Actor)
 	}
@@ -297,7 +297,7 @@ func TestPostgresIdentitySetupIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	created := onlyEvent(t, st, audit.EventFirstAdminCreated)
-	consumed := onlyEvent(t, st, audit.EventSetupTokenConsumed)
+	consumed := onlyEvent(t, st, audit.EventSetupCodeConsumed)
 	if created.Actor.ID != user.ID || created.Details["target_user_id"] != user.ID || consumed.CorrelationID != created.CorrelationID {
 		t.Fatalf("setup events: %+v %+v", created, consumed)
 	}
@@ -333,7 +333,7 @@ func TestPostgresIdentityChangeFailsWhenItsAuditEventCannotBeWritten(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := len(identityEvents(t, st, audit.EventUserRoleChanged)) + len(identityEvents(t, st, audit.EventPasswordChanged))
+	before := len(identityEvents(t, st, audit.EventUserRoleChanged)) + len(identityEvents(t, st, audit.EventPassChanged))
 
 	for _, statement := range []string{
 		`CREATE FUNCTION refuse_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit unavailable'; END $$`,
@@ -379,7 +379,7 @@ func TestPostgresIdentityChangeFailsWhenItsAuditEventCannotBeWritten(t *testing.
 	if _, err := st.pool.Exec(ctx, `DROP TRIGGER refuse_audit ON audit_events`); err != nil {
 		t.Fatal(err)
 	}
-	if after := len(identityEvents(t, st, audit.EventUserRoleChanged)) + len(identityEvents(t, st, audit.EventPasswordChanged)); after != before {
+	if after := len(identityEvents(t, st, audit.EventUserRoleChanged)) + len(identityEvents(t, st, audit.EventPassChanged)); after != before {
 		t.Fatalf("events appeared without their changes: %d -> %d", before, after)
 	}
 }
@@ -393,23 +393,23 @@ func TestPostgresIdentityAuditNeverHoldsASecret(t *testing.T) {
 
 	st := identityTestStore(t)
 	ctx := identityAuditContext("actor")
-	canaryPHC := "$argon2id$v=19$example$Y2FuYXJ5c2FsdA$CanaryPhcHashValueForTheAuditTest"
+	fixtureCanaryPHC := "$argon2id$v=19$example$Y2FuYXJ5c2FsdA$CanaryPhcHashValueForTheAuditTest"
 	canarySeed := []byte("canary-totp-seed-for-audit")
 	canarySalt, canaryHash := bytes.Repeat([]byte{0xC4}, 16), bytes.Repeat([]byte{0xA7}, 32)
-	canarySetup, canaryInvite := fixtureHash(0xE1), fixtureHash(0xE2)
+	fixtureCanarySetup, fixtureCanaryInvite := fixtureHash(0xE1), fixtureHash(0xE2)
 	canaryMail := "canary.person@example.org"
 	canaryIssuer, canarySubject := "https://canary-idp.example.org", "canary-subject-7741"
 	canarySettings := `{"client_reference":"canary-client-reference-9032"}`
 
 	expires := time.Now().Add(time.Hour)
-	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: canarySetup, ExpiresAt: expires}); err != nil {
+	if _, err := st.CreateOneTimeToken(ctx, NewOneTimeToken{Purpose: PurposeSetup, Hash: fixtureCanarySetup, ExpiresAt: expires}); err != nil {
 		t.Fatal(err)
 	}
-	admin, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: canarySetup, Username: "canaryadmin", Email: "canary.admin@example.org", PasswordHash: canaryPHC})
+	admin, err := st.CreateFirstAdministrator(ctx, FirstAdministrator{SetupTokenHash: fixtureCanarySetup, Username: "canaryadmin", Email: "canary.admin@example.org", PasswordHash: fixtureCanaryPHC})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetPasswordHash(ctx, admin.ID, canaryPHC+"2"); err != nil {
+	if err := st.SetPasswordHash(ctx, admin.ID, fixtureCanaryPHC+"2"); err != nil {
 		t.Fatal(err)
 	}
 	factor, err := st.AddTOTPFactor(ctx, admin.ID, "canary-label", canarySeed)
@@ -426,11 +426,11 @@ func TestPostgresIdentityAuditNeverHoldsASecret(t *testing.T) {
 	if err := st.UseRecoveryCode(ctx, codes[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	invitation, err := st.CreateInvitation(ctx, NewInvitation{Email: canaryMail, Role: RoleViewer, InvitedBy: admin.ID, TokenHash: canaryInvite, ExpiresAt: expires})
+	invitation, err := st.CreateInvitation(ctx, NewInvitation{Email: canaryMail, Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureCanaryInvite, ExpiresAt: expires})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: canaryInvite, Username: "canaryguest", External: &ExternalIdentityInput{Issuer: canaryIssuer, Subject: canarySubject}}); err != nil {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: fixtureCanaryInvite, Username: "canaryguest", External: &ExternalIdentityInput{Issuer: canaryIssuer, Subject: canarySubject}}); err != nil {
 		t.Fatal(err)
 	}
 	_ = invitation
@@ -442,11 +442,11 @@ func TestPostgresIdentityAuditNeverHoldsASecret(t *testing.T) {
 	}
 
 	var canaries []string
-	for _, value := range [][]byte{canarySeed, canarySalt, canaryHash, canarySetup, canaryInvite} {
+	for _, value := range [][]byte{canarySeed, canarySalt, canaryHash, fixtureCanarySetup, fixtureCanaryInvite} {
 		canaries = append(canaries, string(value), base64.StdEncoding.EncodeToString(value), base64.RawStdEncoding.EncodeToString(value),
 			base64.URLEncoding.EncodeToString(value), base64.RawURLEncoding.EncodeToString(value), hex.EncodeToString(value))
 	}
-	canaries = append(canaries, canaryPHC, "CanaryPhcHashValue", canaryMail, canaryIssuer, canarySubject, "canary-client-reference", "canary-label", "canaryadmin", "canaryguest")
+	canaries = append(canaries, fixtureCanaryPHC, "CanaryPhcHashValue", canaryMail, canaryIssuer, canarySubject, "canary-client-reference", "canary-label", "canaryadmin", "canaryguest")
 	rows, err := st.pool.Query(ctx, `SELECT payload::text FROM audit_events`)
 	if err != nil {
 		t.Fatal(err)
@@ -519,7 +519,7 @@ func TestPostgresAuditQueryCanHideRestrictedEvents(t *testing.T) {
 	st := identityTestStore(t)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
-		for _, eventType := range []string{audit.EventSignInFailed, audit.EventUserRoleChanged, audit.EventSetupTokenRejected} {
+		for _, eventType := range []string{audit.EventSignInFailed, audit.EventUserRoleChanged, audit.EventSetupCodeRejected} {
 			spec, _ := audit.Lookup(eventType)
 			event, err := spec.Event(audit.Occurrence{Actor: audit.Actor{Type: audit.ActorConsize, ID: "consize"}, CorrelationID: "c"}, st.identityNow().Add(time.Duration(i)*time.Millisecond))
 			if err != nil {
@@ -538,7 +538,7 @@ func TestPostgresAuditQueryCanHideRestrictedEvents(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, event := range page.Events {
-				if hide && (event.Type == audit.EventSignInFailed || event.Type == audit.EventSetupTokenRejected) {
+				if hide && (event.Type == audit.EventSignInFailed || event.Type == audit.EventSetupCodeRejected) {
 					t.Fatalf("a restricted event came back: %s", event.Type)
 				}
 			}

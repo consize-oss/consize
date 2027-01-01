@@ -21,6 +21,7 @@ type Memory struct {
 	pluginStatuses          map[string]plugin.InstanceStatus
 	discoveryRuns           map[string]DiscoveryRun
 	evaluationRuns          map[string]EvaluationRun
+	approvals               map[string]Approval
 	collections             map[string]Collection
 	attempts                map[int64][]VerificationAttempt
 	path                    string
@@ -53,6 +54,7 @@ func NewMemory() *Memory {
 		attempts:                map[int64][]VerificationAttempt{},
 		discoveryRuns:           map[string]DiscoveryRun{},
 		evaluationRuns:          map[string]EvaluationRun{},
+		approvals:               map[string]Approval{},
 		now:                     time.Now,
 		resources:               map[string]resource.Resource{},
 		recs:                    map[int64]Recommendation{},
@@ -83,7 +85,7 @@ func (m *Memory) StorageDiagnostics(context.Context) StorageDiagnostics {
 	}
 	out.EntityCounts = map[string]int{
 		"discovery_runs": len(m.discoveryRuns), "evaluation_runs": len(m.evaluationRuns), "collections": len(m.collections), "resources": len(m.resources), "recommendations": len(m.recs), "actions": len(m.actionRecords),
-		"action_events": len(m.actions), "audit_events": len(m.auditEvents), "jobs": len(m.jobs),
+		"action_events": len(m.actions), "audit_events": len(m.auditEvents), "jobs": len(m.jobs), "approvals": len(m.approvals),
 	}
 	return out
 }
