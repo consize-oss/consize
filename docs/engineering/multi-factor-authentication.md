@@ -110,24 +110,24 @@ replacing factors, and replacing recovery codes, need it.
 
 ## Limits on guessing
 
-Every attempt is counted in the database **before** the code is looked at, so
-parallel requests cannot each see room for one more.
+Codes, recovery codes and the code step of re-authentication use the shared
+attempt limits in [Attempt limits](attempt-limits.md) (`Limits.MFA`). Every
+attempt is counted in the database **before** the code is looked at, so parallel
+requests cannot each see room for one more.
 
 | Limit | Value | When it is reached |
 |---|---|---|
-| Codes tried in one sign-in | 5 | The session ends; sign in again |
-| Codes tried by one person, over all sign-ins | 10 in 15 minutes | `429 rate_limited` with `Retry-After`, even for a correct code |
+| Codes tried in one sign-in | 5 | The fifth wrong code ends the session; sign in again |
+| Codes tried by one person, over all sign-ins | 10, then 30 s doubling to 15 min | `429 rate_limited` with `Retry-After`, even for a correct code |
 
-A correct code gives its attempt back, so normal use never runs into the limit.
-With these floors an attacker who knows a person's password gets at most about
-1,000 guesses a day at three valid six-digit codes, about 0.3% a day. Recovery
-codes have too many bits to guess at any rate.
+A correct code clears the person's count, so normal use never runs into the
+limit. The numbers and what they allow an attacker who knows the password are in
+the attempt limits document. Recovery codes have too many bits to guess at any
+rate.
 
 The limit can be used to delay a person who is signing in: someone who knows the
-password can use up the 10 attempts. Nothing is disclosed and nothing is
-unlocked by it, and the person can still use a recovery code after the window.
-The request limiter added by CON-94 sits in front of these and adds address-based
-and slowing rules; these stay as the floor.
+password can use up the free attempts. Nothing is disclosed and nothing is
+unlocked by it.
 
 ## What is recorded
 
@@ -135,8 +135,8 @@ and slowing rules; these stay as the floor.
 `mfa.recovery_codes_replaced` and `mfa.recovery_code_used` are written in the same
 transaction as the change. `sign_in.succeeded` (with `method` `totp` or
 `recovery_code`) is written before the session is opened, and access is refused
-if it cannot be written. `sign_in.mfa_failed` and `sign_in.rate_limited` record
-failures. No event holds a code, a key or a hash.
+if it cannot be written. `sign_in.mfa_failed` records a wrong code, and the
+identity store records `sign_in.rate_limited` when a limit is reached. No event holds a code, a key or a hash.
 
 ## Not done here
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -63,16 +62,6 @@ func unavailable(w http.ResponseWriter, what string, err error) {
 	refuseUnavailable.write(w)
 }
 
-// writeThrottled answers a person who has tried too many codes.
-func writeThrottled(w http.ResponseWriter, wait time.Duration, message string) {
-	seconds := int(wait.Round(time.Second) / time.Second)
-	if seconds < 1 {
-		seconds = 1
-	}
-	w.Header().Set("Retry-After", strconv.Itoa(seconds))
-	writeConflict(w, http.StatusTooManyRequests, "rate_limited", message)
-}
-
 // recordEvent writes a catalogued event. It returns the error, so a caller that
 // must not grant access without the record can stop.
 func (s *Server) recordEvent(ctx context.Context, event string, actor audit.Actor, reason string, details map[string]any) error {
@@ -97,59 +86,40 @@ func (s *Server) logEvent(ctx context.Context, event, reason string, details map
 	}
 }
 
-// reserveAttempt counts a second-factor attempt before the code is looked at.
-// It answers the request itself and returns false when the attempt is not allowed.
-//
-// Two limits apply, both in the database so they hold across requests and
-// servers: a few tries per sign-in, after which the session ends, and a larger
-// number per person over all their sign-ins. A later rate limiter may add
-// stricter rules in front of these; these stay as the floor.
-func (s *Server) reserveAttempt(w http.ResponseWriter, r *http.Request, c caller, method string) bool {
+// beginCodeAttempt counts a second-factor attempt before the code is looked at,
+// or answers the request. The limits are CON-94's, in docs/engineering/attempt-limits.md.
+func (s *Server) beginCodeAttempt(w http.ResponseWriter, r *http.Request, c caller) (*attempt, bool) {
+	return s.beginAttempt(w, r, s.limits.MFA(c.session.User.ID, c.session.Session.ID))
+}
+
+// rejectCode answers a code that was not accepted. The attempt stays counted.
+// A sign-in that has used the last attempt its rules allow is ended, so that the
+// person starts again from the password.
+func (s *Server) rejectCode(w http.ResponseWriter, r *http.Request, c caller, method, reason string, try *attempt) {
 	ctx := r.Context()
-	wait, err := s.identities.ReserveMFAAttempt(ctx, c.session.User.ID, c.session.Session.ID)
-	switch {
-	case err == nil:
-		return true
-	case errors.Is(err, store.ErrMFAThrottled):
-		s.logEvent(ctx, audit.EventSignInRateLimited, "mfa_person_limit", map[string]any{"method": method})
-		writeThrottled(w, wait, "too many codes were tried, wait before trying again")
-	case errors.Is(err, store.ErrMFAAttemptsExhausted):
-		s.logEvent(ctx, audit.EventSignInRateLimited, "mfa_session_limit", map[string]any{"method": method})
-		session.ClearCookies(w, s.transport.Describe(r))
-		writeThrottled(w, time.Second, "too many codes were tried, sign in again")
-	case errors.Is(err, store.ErrIdentityNotFound):
-		refuseExpired.write(w)
-	default:
-		unavailable(w, "second-factor attempt not counted", err)
+	s.logEvent(ctx, audit.EventSignInMFAFailed, reason, map[string]any{"method": method})
+	if try.last && c.session.State == session.MFARequired {
+		if err := s.sessions.End(ctx, c.session.Session.ID, "mfa_attempts"); err != nil {
+			slog.Error("sign-in not ended after its last attempt", "error", err)
+		}
 	}
-	return false
-}
-
-// giveBack returns the attempt that a correct code used.
-func (s *Server) giveBack(ctx context.Context, userID string) {
-	if err := s.identities.SettleMFAAttempt(ctx, userID); err != nil {
-		slog.Error("second-factor attempt not returned", "error", err)
-	}
-}
-
-// rejectCode answers a code that was not accepted.
-func (s *Server) rejectCode(w http.ResponseWriter, r *http.Request, method, reason string) {
-	s.logEvent(r.Context(), audit.EventSignInMFAFailed, reason, map[string]any{"method": method})
 	refuseMFACode.write(w)
 }
 
 // codeError turns what the store says about a code into an answer. It returns
-// true if the request has been answered.
-func (s *Server) codeError(w http.ResponseWriter, r *http.Request, method string, err error) bool {
+// true if the request has been answered. Only a code that was wrong stays counted.
+func (s *Server) codeError(w http.ResponseWriter, r *http.Request, c caller, method string, err error, try *attempt) bool {
 	switch {
 	case err == nil:
 		return false
 	case errors.Is(err, store.ErrCodeRejected), errors.Is(err, store.ErrRecoveryCodeUsed):
-		s.rejectCode(w, r, method, "wrong_code")
+		s.rejectCode(w, r, c, method, "wrong_code", try)
 	case errors.Is(err, store.ErrKeyMissing), errors.Is(err, store.ErrKeyWrong):
 		// Not the person's mistake, and not something to tell them in detail.
+		try.dropped()
 		unavailable(w, "the identity secret key does not open the stored second factors", err)
 	default:
+		try.dropped()
 		unavailable(w, "second factor check failed", err)
 	}
 	return true
@@ -255,11 +225,13 @@ func (s *Server) handleConfirmTOTP(w http.ResponseWriter, r *http.Request, c cal
 		refuseInsecure.write(w)
 		return
 	}
-	if !s.reserveAttempt(w, r, c, "totp") {
+	try, ok := s.beginCodeAttempt(w, r, c)
+	if !ok {
 		return
 	}
 	codes, hashes, err := newRecoverySet()
 	if err != nil {
+		try.dropped()
 		unavailable(w, "no random source for recovery codes", err)
 		return
 	}
@@ -268,18 +240,21 @@ func (s *Server) handleConfirmTOTP(w http.ResponseWriter, r *http.Request, c cal
 	})
 	switch {
 	case errors.Is(err, store.ErrIdentityNotFound):
+		try.dropped()
 		writeValidation(w, "enrolment_id", "this setup was not found or has expired, start again")
 		return
 	case errors.Is(err, store.ErrTooManyFactors):
+		try.dropped()
 		writeValidation(w, "factors", "this account already has the most factors allowed, remove one first")
 		return
 	case errors.Is(err, store.ErrInvalidIdentityInput):
+		try.dropped()
 		writeValidation(w, "label", "the name cannot be used")
 		return
-	case s.codeError(w, r, "totp", err):
+	case s.codeError(w, r, c, "totp", err, try):
 		return
 	}
-	s.giveBack(ctx, user.ID)
+	try.succeeded()
 	token, err := s.sessions.EnrolmentConfirmed(ctx, held)
 	if rotationError(w, "session not updated after a factor was confirmed", err) {
 		return
@@ -405,13 +380,14 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request, c calle
 		refuseInsecure.write(w)
 		return
 	}
-	if !s.reserveAttempt(w, r, c, "totp") {
+	try, ok := s.beginCodeAttempt(w, r, c)
+	if !ok {
 		return
 	}
-	if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, "totp", err) {
+	if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, c, "totp", err, try) {
 		return
 	}
-	s.giveBack(ctx, user.ID)
+	try.succeeded()
 	// Access is given only if the sign-in is on record.
 	if err := s.recordEvent(ctx, audit.EventSignInSucceeded, requestActor(ctx), "totp", map[string]any{"method": "totp"}); err != nil {
 		unavailable(w, "second factor not audited", err)
@@ -454,11 +430,13 @@ func (s *Server) handleRecoveryCode(w http.ResponseWriter, r *http.Request, c ca
 	}
 	// The password was checked to reach this session, so a recovery code is
 	// only ever accepted after the password.
-	if !s.reserveAttempt(w, r, c, "recovery_code") {
+	try, ok := s.beginCodeAttempt(w, r, c)
+	if !ok {
 		return
 	}
 	stored, err := s.identities.ListUnusedRecoveryCodes(ctx, user.ID)
 	if err != nil {
+		try.dropped()
 		unavailable(w, "recovery codes unavailable", err)
 		return
 	}
@@ -468,15 +446,15 @@ func (s *Server) handleRecoveryCode(w http.ResponseWriter, r *http.Request, c ca
 	}
 	id, matched := mfa.MatchRecoveryCode(in.Code, candidates)
 	if !matched {
-		s.rejectCode(w, r, "recovery_code", "wrong_code")
+		s.rejectCode(w, r, c, "recovery_code", "wrong_code", try)
 		return
 	}
 	// One statement uses the code up, so of two requests with the same code only
 	// one gets past here. The store records the use in the same transaction.
-	if err := s.identities.UseRecoveryCode(ctx, id); s.codeError(w, r, "recovery_code", err) {
+	if err := s.identities.UseRecoveryCode(ctx, id); s.codeError(w, r, c, "recovery_code", err, try) {
 		return
 	}
-	s.giveBack(ctx, user.ID)
+	try.succeeded()
 	if err := s.recordEvent(ctx, audit.EventSignInSucceeded, requestActor(ctx), "recovery_code", map[string]any{"method": "recovery_code"}); err != nil {
 		unavailable(w, "recovery sign-in not audited", err)
 		return

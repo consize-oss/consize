@@ -31,8 +31,9 @@ gets `403`. Each role is a set of permissions, listed in
 [Roles and permissions](access.md). Roles are not ranked: an `admin` token cannot
 run a change.
 
-The server does not terminate TLS and does not rate limit. Put a TLS-terminating
-proxy in front of any listener that leaves the machine. Browser requests are
+The server does not terminate TLS. It limits only
+[repeated attempts](access.md#attempt-limits) to sign in, confirm your identity
+or complete setup, with `429` and `Retry-After`. Put a TLS-terminating proxy in front of any listener that leaves the machine. Browser requests are
 accepted only from Consize's own address (`auth.public_url`, or loopback) and from
 `allowed_origins`, by default the local UI ports. Only Consize's own address can
 use a session. A request without an `Origin` header is accepted and `Host` is not

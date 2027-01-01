@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/limit"
 )
 
 // identityAuditContext is what the API attaches to each request.
@@ -295,6 +296,25 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		}
 	}
 	onlyEvent(t, st, audit.EventSSOTested)
+
+	// Reaching an attempt limit, and clearing it.
+	limits, err := limit.New(limit.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := limits.SignIn(admin.UsernameNormalized, "203.0.113.7")
+	for i := 0; i <= limit.DefaultAttempts+1; i++ {
+		if _, err := st.ReserveAttempt(ctx, rules); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onlyEvent(t, st, audit.EventSignInRateLimited)
+	if n, err := st.ClearAttempts(ctx, admin.Username); err != nil || n == 0 {
+		t.Fatalf("cleared %d, %v", n, err)
+	}
+	if onlyEvent(t, st, audit.EventSignInLimitCleared).Details["target_user_id"] != admin.ID {
+		t.Fatal("the cleared limit names the wrong person")
+	}
 
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {

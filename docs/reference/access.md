@@ -99,10 +99,54 @@ session apply to the next request, and sessions survive a restart.
 
 A failed sign-in gives the same answer whether the account is unknown, disabled,
 has no password, or the password is wrong. Each attempt is in the audit history,
-without what was typed. Sign-in attempts are not rate limited yet.
+without what was typed.
 
 How passwords are stored is in
 [Password hashing](../engineering/password-hashing.md).
+
+### Attempt limits
+
+Wrong passwords and setup tokens are followed by a wait, which doubles each time.
+Nobody is locked out for good.
+
+| Counted for | Attempts before a wait | First wait |
+|---|---|---|
+| One account from one address | 5 | 30 seconds |
+| One account from all addresses | 20 | 30 seconds |
+| All accounts from one address | 50 | 10 seconds |
+| Confirming your identity, in one session | 5 | 30 seconds |
+| Confirming your identity, in all sessions | 20 | 30 seconds |
+| Setup tokens from one address | 5 | 30 seconds |
+| Setup tokens from all addresses | 100 | 1 second, and it does not grow |
+
+The longest wait is 15 minutes. Counting starts again after an hour without
+attempts. If you signed in from an address in the last 30 days, attempts from
+other addresses do not hold you up there.
+
+A limited request gets `429 rate_limited` with `Retry-After`, whether or not the
+account exists. Each limited period adds one `sign_in.rate_limited` event to the
+audit history. An IPv6 `/64` counts as one address.
+
+To let someone try again at once, run this where Consize runs, with the same
+database settings as `consize setup-token`:
+
+```sh
+consize clear-sign-in-limit sam            # a username or email
+consize clear-sign-in-limit 203.0.113.9    # an address
+```
+
+You can adjust the limits, but not turn them off. Consize does not start with a
+value outside the range.
+
+| Setting | Default | Range |
+|---|---|---|
+| `auth.limits.attempts` | 5 | 3 to 10. Also sets the limits for all addresses and all sessions, at four times this |
+| `auth.limits.source_attempts` | 50 | 20 to 1000. Raise it if many people share one address |
+| `auth.limits.max_delay` | `15m` | `1m` to `1h` |
+
+Set `auth.trusted_proxies` correctly. Otherwise everyone seems to come from the
+proxy and shares one limit. The reasons for these numbers are in
+[Attempt limits](../engineering/attempt-limits.md).
 
 ### Address settings
 
@@ -162,7 +206,8 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `409` | `setup_complete` | The first administrator already exists |
 | `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
 | `422` | `validation_failed` | A field needs attention; see `violations` |
-| `503` | `unavailable` | Consize could not check the session or password |
+| `429` | `rate_limited` | Too many attempts; wait for the time in `Retry-After` |
+| `503` | `unavailable` | Consize could not check the session, password or attempt limits |
 
 A refused request changes nothing. `permission_denied` is recorded in the audit
 history as `access.denied`.

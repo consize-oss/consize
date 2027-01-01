@@ -589,36 +589,29 @@ func TestGuessingIsLimited(t *testing.T) {
 	e := newMFAEnv(t)
 	_, en := e.withFactor("ada", store.RoleAdmin, false)
 
-	// Each sign-in gets a few tries, then ends.
+	// Each sign-in gets five tries. The last wrong one ends it.
 	cookie, _ := e.signIn("ada")
-	for i := 0; i < store.MaxSessionMFAAttempts; i++ {
+	for i := 0; i < 5; i++ {
 		refused(t, "try "+strconv.Itoa(i+1), e.challenge(cookie, "000000"), 401, "mfa_code_invalid")
 	}
-	w := e.challenge(cookie, e.code(en.secret, 0))
-	refused(t, "a correct code after the tries were used", w, 429, "rate_limited")
-	if w.Header().Get("Retry-After") == "" {
-		t.Fatal("no Retry-After")
-	}
+	refused(t, "a correct code after the tries were used", e.challenge(cookie, e.code(en.secret, 0)), 401, "session_expired")
 	refused(t, "the session is gone", e.call("GET", "/api/auth/session", cookie, nil), 401, "session_expired")
 
-	// Going round again with new sign-ins does not reset the person's count.
-	used := store.MaxSessionMFAAttempts
-	for used < store.MaxUserMFAAttempts {
-		c, _ := e.signIn("ada")
-		for i := 0; i < store.MaxSessionMFAAttempts-1 && used < store.MaxUserMFAAttempts; i++ {
-			refused(t, "spread guess", e.challenge(c, "000000"), 401, "mfa_code_invalid")
-			used++
-		}
-	}
+	// Going round again with new sign-ins does not reset the person's count:
+	// five wrong codes are spent, ten are free, so five more fit.
 	c, _ := e.signIn("ada")
-	w = e.challenge(c, e.code(en.secret, 0))
+	for i := 0; i < 5; i++ {
+		refused(t, "spread guess", e.challenge(c, "000000"), 401, "mfa_code_invalid")
+	}
+	c, _ = e.signIn("ada")
+	w := e.challenge(c, e.code(en.secret, 0))
 	refused(t, "a correct code while limited", w, 429, "rate_limited")
-	if seconds, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || seconds < 1 || seconds > int(store.MFAAttemptWindow/time.Second) {
+	if seconds, err := strconv.Atoi(w.Header().Get("Retry-After")); err != nil || seconds < 1 || seconds > 15*60 {
 		t.Fatalf("Retry-After %q", w.Header().Get("Retry-After"))
 	}
 	refused(t, "a recovery code while limited", e.recovery(c, en.codes[0]), 429, "rate_limited")
-	// After the wait, the right code works, and a correct code gives its try back.
-	e.now.Advance(store.MFAAttemptWindow + time.Second)
+	// After the wait, the right code works.
+	e.now.Advance(16 * time.Minute)
 	c, _ = e.signIn("ada")
 	if w := e.challenge(c, e.code(en.secret, 0)); w.Code != 200 {
 		t.Fatalf("after the wait: %d %s", w.Code, w.Body)
@@ -628,7 +621,7 @@ func TestGuessingIsLimited(t *testing.T) {
 func TestCorrectCodesDoNotUseUpTheAllowance(t *testing.T) {
 	e := newMFAEnv(t)
 	_, en := e.withFactor("ada", store.RoleAdmin, false)
-	for i := 0; i < store.MaxUserMFAAttempts*2; i++ {
+	for i := 0; i < 20; i++ {
 		c, _ := e.signIn("ada")
 		if w := e.challenge(c, e.code(en.secret, 0)); w.Code != 200 {
 			t.Fatalf("sign-in %d: %d %s", i, w.Code, w.Body)
@@ -794,7 +787,7 @@ func TestSecondFactorEventsAreRecordedWithoutTheirSecrets(t *testing.T) {
 	for _, want := range []struct {
 		event string
 		n     int
-	}{{audit.EventMFAFactorAdded, 1}, {audit.EventMFACodesGenerated, 1}, {audit.EventMFARecoveryUsed, 1}, {audit.EventSignInMFAFailed, 1}, {audit.EventSignInSucceeded, 2}} {
+	}{{audit.EventMFAFactorAdded, 1}, {audit.EventMFACodesGenerated, 1}, {audit.EventMFARecoveryUsed, 1}, {audit.EventSignInMFAFailed, 1}} {
 		if got := len(byType[want.event]); got != want.n {
 			t.Errorf("%s recorded %d times, want %d", want.event, got, want.n)
 		}
@@ -804,11 +797,12 @@ func TestSecondFactorEventsAreRecordedWithoutTheirSecrets(t *testing.T) {
 			t.Errorf("failed second factor: %+v", event)
 		}
 	}
-	methods := map[any]bool{}
+	// Password sign-ins are recorded too; count only those finished with a code.
+	methods := map[any]int{}
 	for _, event := range byType[audit.EventSignInSucceeded] {
-		methods[event.Details["method"]] = true
+		methods[event.Details["method"]]++
 	}
-	if !methods["totp"] || !methods["recovery_code"] {
+	if methods["totp"] != 1 || methods["recovery_code"] != 1 {
 		t.Errorf("sign-in methods %v", methods)
 	}
 }

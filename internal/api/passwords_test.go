@@ -119,7 +119,7 @@ func TestSignInGivesTheRightSession(t *testing.T) {
 		}
 	}
 	events := securityEvents(t, s)
-	if len(events) != 4 || events[0].Type != "session.signed_in" || events[0].Result != audit.ResultSucceeded {
+	if len(events) != 4 || events[0].Type != audit.EventSignInSucceeded || events[0].Details["source_address"] == nil || events[0].Result != audit.ResultSucceeded {
 		t.Fatalf("%+v", events)
 	}
 }
@@ -136,7 +136,10 @@ func TestEveryFailedSignInLooksTheSame(t *testing.T) {
 		{"sso", phraseA, "no_password", "sso"},
 		{"admin", "wrong " + phraseA, "wrong_password", "admin"},
 	} {
-		before := len(securityEvents(t, s))
+		seen := map[string]bool{}
+		for _, event := range securityEvents(t, s) {
+			seen[event.ID] = true
+		}
 		w := do(s, signInRequest(tc.identifier, tc.phrase))
 		refused(t, tc.identifier, w, 401, "invalid_credentials")
 		w.Header().Del("X-Request-ID")
@@ -147,15 +150,40 @@ func TestEveryFailedSignInLooksTheSame(t *testing.T) {
 		if got != first {
 			t.Errorf("%s answers differently:\n%s\n%s", tc.identifier, got, first)
 		}
-		events := securityEvents(t, s)
-		if len(events) != before+1 {
-			t.Fatalf("%s: %d events added", tc.identifier, len(events)-before)
+		added := slices.DeleteFunc(securityEvents(t, s), func(e audit.Event) bool { return seen[e.ID] })
+		if len(added) != 1 {
+			t.Fatalf("%s: %d events added", tc.identifier, len(added))
 		}
-		event := events[slices.IndexFunc(events, func(e audit.Event) bool { return e.ReasonCode == tc.reason })]
-		target, _ := event.Details["target"].(string)
-		if event.Type != "session.sign_in_failed" || event.Actor.ID != "anonymous" || tc.target == "" && target != "" {
+		event := added[0]
+		target, _ := event.Details["target_user_id"].(string)
+		if event.Type != audit.EventSignInFailed || event.ReasonCode != tc.reason || event.Actor.ID != "anonymous" || target != tc.target || event.Details["source_address"] == nil {
 			t.Errorf("%s: %+v", tc.identifier, event)
 		}
+	}
+}
+
+func TestOnlyAdministratorsSeeFailedSignIns(t *testing.T) {
+	s, _ := withPasswords(t)
+	refused(t, "wrong password", do(s, signInRequest("admin", "wrong "+phraseA)), 401, "invalid_credentials")
+	refused(t, "unknown account", do(s, signInRequest("nobody", phraseA)), 401, "invalid_credentials")
+	for _, name := range []string{"viewer", "operator"} {
+		held := heldCookie(t, do(s, signInRequest(name, phraseA)))
+		for _, path := range []string{"/api/audit", "/api/audit/export"} {
+			w := do(s, browser("GET", path, held))
+			if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, audit.EventSignInSucceeded) ||
+				strings.Contains(body, "wrong_password") || strings.Contains(body, "unknown_account") || strings.Contains(body, "source_address") {
+				t.Errorf("%s reading %s: %d %s", name, path, w.Code, body)
+			}
+		}
+	}
+	failed := 0
+	for _, event := range audit.Restrict(securityEvents(t, s), true) {
+		if event.ReasonCode == "wrong_password" || event.ReasonCode == "unknown_account" {
+			failed++
+		}
+	}
+	if failed != 2 {
+		t.Errorf("an administrator sees %d failed sign-ins, want 2", failed)
 	}
 }
 
@@ -177,6 +205,7 @@ func TestFailedSignInsTakeComparableTime(t *testing.T) {
 	cases := []string{"viewer", "nobody", "disabled", "sso"}
 	times := map[string][]time.Duration{}
 	for range 9 {
+		clear(st.Limits)
 		for _, identifier := range cases {
 			started := time.Now()
 			refused(t, identifier, do(s, signInRequest(identifier, phraseB)), 401, "invalid_credentials")
@@ -393,7 +422,7 @@ func TestPasswordsAreNeverKeptOrReturned(t *testing.T) {
 			}
 		}
 	}
-	for _, event := range []string{"session.sign_in_failed", "session.signed_in", "session.reauthenticated", "account.password_change_failed", "account.password_changed"} {
+	for _, event := range []string{audit.EventSignInFailed, audit.EventSignInSucceeded, "session.reauthenticated", "account.password_change_failed", "account.password_changed"} {
 		if !strings.Contains(string(events), event) {
 			t.Errorf("%s was not recorded", event)
 		}

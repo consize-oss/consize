@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
@@ -18,6 +19,7 @@ import (
 type Postgres struct {
 	pool        *pgxpool.Pool
 	keyring     *Keyring
+	limitKey    atomic.Pointer[[]byte]
 	diagnostics StorageDiagnostics
 	now         func() time.Time
 }

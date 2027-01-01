@@ -14,19 +14,13 @@ import (
 	"github.com/consize-oss/consize/internal/mfa"
 )
 
-// Limits on second-factor enrolment and guessing. They are floors that hold
-// whatever the request layer does.
+// Limits on second-factor enrolment. Guessing is limited by the shared attempt
+// limits (docs/engineering/attempt-limits.md).
 const (
 	// EnrolmentLifetime is how long a started enrolment can be confirmed.
 	EnrolmentLifetime = 15 * time.Minute
 	// MaxConfirmedFactors is the most factors one person can hold.
 	MaxConfirmedFactors = 10
-	// MaxSessionMFAAttempts is how many codes one sign-in can try before it ends.
-	MaxSessionMFAAttempts = 5
-	// MaxUserMFAAttempts is how many codes one person can try, over all of
-	// their sign-ins, in one MFAAttemptWindow.
-	MaxUserMFAAttempts = 10
-	MFAAttemptWindow   = 15 * time.Minute
 
 	maxFactorLabel     = 128
 	defaultFactorLabel = "Authenticator app"
@@ -302,60 +296,4 @@ func (p *Postgres) RenameMFAFactor(ctx context.Context, userID, factorID, label 
 	}
 	factor, err := scanFactor(p.pool.QueryRow(ctx, `UPDATE mfa_factors SET label = $3 WHERE id = $1 AND user_id = $2 AND confirmed_at IS NOT NULL RETURNING `+factorColumns, factorID, userID, label))
 	return factor, identityFailure("rename mfa factor", err)
-}
-
-// ReserveMFAAttempt counts an attempt before the code is looked at, so requests
-// sent at the same moment cannot each see room for one more. The count stays
-// even when the caller is refused. A session that has used its attempts is
-// ended. The returned wait is set when the person as a whole is limited.
-func (p *Postgres) ReserveMFAAttempt(ctx context.Context, userID, sessionID string) (time.Duration, error) {
-	var refusal error
-	var wait time.Duration
-	err := p.identityTx(ctx, "reserve mfa attempt", func(tx pgx.Tx) error {
-		now := p.identityNow()
-		var attempts int
-		err := tx.QueryRow(ctx, `UPDATE auth_sessions SET mfa_attempts = mfa_attempts + 1
-            WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING mfa_attempts`, sessionID, userID).Scan(&attempts)
-		if err != nil {
-			return err
-		}
-		if attempts > MaxSessionMFAAttempts {
-			if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = 'mfa_attempts' WHERE id = $1 AND revoked_at IS NULL`, sessionID, now); err != nil {
-				return err
-			}
-			refusal = ErrMFAAttemptsExhausted
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO mfa_attempts (user_id, attempts, window_started_at) VALUES ($1, 0, $2) ON CONFLICT (user_id) DO NOTHING`, userID, now); err != nil {
-			return err
-		}
-		var used int
-		var started time.Time
-		if err := tx.QueryRow(ctx, `SELECT attempts, window_started_at FROM mfa_attempts WHERE user_id = $1 FOR UPDATE`, userID).Scan(&used, &started); err != nil {
-			return err
-		}
-		if !started.Add(MFAAttemptWindow).After(now) {
-			used, started = 0, now
-		}
-		if used >= MaxUserMFAAttempts {
-			if refusal == nil {
-				refusal = ErrMFAThrottled
-			}
-			wait = started.Add(MFAAttemptWindow).Sub(now)
-			return nil
-		}
-		if refusal != nil {
-			return nil
-		}
-		_, err = tx.Exec(ctx, `UPDATE mfa_attempts SET attempts = $2, window_started_at = $3 WHERE user_id = $1`, userID, used+1, started)
-		return err
-	})
-	if err != nil {
-		return 0, err
-	}
-	return wait, refusal
-}
-
-func (p *Postgres) SettleMFAAttempt(ctx context.Context, userID string) error {
-	_, err := p.pool.Exec(ctx, `UPDATE mfa_attempts SET attempts = GREATEST(attempts - 1, 0) WHERE user_id = $1`, userID)
-	return identityFailure("settle mfa attempt", err)
 }

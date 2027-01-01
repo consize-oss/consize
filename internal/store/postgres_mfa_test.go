@@ -518,113 +518,7 @@ func TestSecretOfTheWrongSizeIsRefused(t *testing.T) {
 	}
 }
 
-func TestEachSignInMayTryAFewCodesThenEnds(t *testing.T) {
-	f := newMFAFixture(t)
-	ctx := context.Background()
-	u := f.user(t, "ada", RoleAdmin, true)
-	s := f.session(t, u.ID, MFAPending)
-	for i := 0; i < MaxSessionMFAAttempts; i++ {
-		if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); err != nil {
-			t.Fatalf("attempt %d: %v", i+1, err)
-		}
-	}
-	if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); !errors.Is(err, ErrMFAAttemptsExhausted) {
-		t.Fatalf("one more attempt: %v", err)
-	}
-	var revoked *time.Time
-	f.st.pool.QueryRow(ctx, `SELECT revoked_at FROM auth_sessions WHERE id = $1`, s.ID).Scan(&revoked)
-	if revoked == nil {
-		t.Fatal("the session survived its attempts")
-	}
-	// An ended session cannot try again, and another person's session id is not accepted.
-	if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); err == nil {
-		t.Fatal("an ended session reserved an attempt")
-	}
-	other := f.user(t, "bob", RoleAdmin, true)
-	os := f.session(t, other.ID, MFAPending)
-	if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, os.ID); err == nil {
-		t.Fatal("an attempt was counted against a session of someone else")
-	}
-}
-
-func TestAPersonCannotGetAroundTheLimitWithNewSignIns(t *testing.T) {
-	f := newMFAFixture(t)
-	ctx := context.Background()
-	u := f.user(t, "ada", RoleAdmin, true)
-	for i := 0; i < MaxUserMFAAttempts; i++ {
-		s := f.session(t, u.ID, MFAPending)
-		if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); err != nil {
-			t.Fatalf("attempt %d: %v", i+1, err)
-		}
-	}
-	s := f.session(t, u.ID, MFAPending)
-	wait, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID)
-	if !errors.Is(err, ErrMFAThrottled) || wait <= 0 || wait > MFAAttemptWindow {
-		t.Fatalf("after the limit: wait %v err %v", wait, err)
-	}
-	// The window ends and attempts are allowed again.
-	f.advance(MFAAttemptWindow + time.Second)
-	s = f.session(t, u.ID, MFAPending)
-	if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); err != nil {
-		t.Fatalf("after the window: %v", err)
-	}
-}
-
-func TestSimultaneousAttemptsCannotExceedTheLimit(t *testing.T) {
-	f := newMFAFixture(t)
-	ctx := context.Background()
-	u := f.user(t, "ada", RoleAdmin, true)
-	sessions := make([]Session, 30)
-	for i := range sessions {
-		sessions[i] = f.session(t, u.ID, MFAPending)
-	}
-	errs := runTogether(len(sessions), func(i int) error { _, err := f.st.ReserveMFAAttempt(ctx, u.ID, sessions[i].ID); return err })
-	allowed := 0
-	for _, err := range errs {
-		if err == nil {
-			allowed++
-		} else if !errors.Is(err, ErrMFAThrottled) {
-			t.Fatal(err)
-		}
-	}
-	if allowed != MaxUserMFAAttempts {
-		t.Fatalf("%d simultaneous attempts were allowed, want %d", allowed, MaxUserMFAAttempts)
-	}
-}
-
-func TestSimultaneousAttemptsInOneSessionCannotExceedItsLimit(t *testing.T) {
-	f := newMFAFixture(t)
-	ctx := context.Background()
-	u := f.user(t, "ada", RoleAdmin, true)
-	s := f.session(t, u.ID, MFAPending)
-	errs := runTogether(20, func(int) error { _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); return err })
-	allowed := 0
-	for _, err := range errs {
-		if err == nil {
-			allowed++
-		}
-	}
-	if allowed != MaxSessionMFAAttempts {
-		t.Fatalf("%d attempts allowed in one session, want %d", allowed, MaxSessionMFAAttempts)
-	}
-}
-
-func TestACorrectCodeGivesItsAttemptBack(t *testing.T) {
-	f := newMFAFixture(t)
-	ctx := context.Background()
-	u := f.user(t, "ada", RoleAdmin, true)
-	for i := 0; i < MaxUserMFAAttempts*3; i++ {
-		s := f.session(t, u.ID, MFAPending)
-		if _, err := f.st.ReserveMFAAttempt(ctx, u.ID, s.ID); err != nil {
-			t.Fatalf("sign-in %d was refused although every code was correct: %v", i, err)
-		}
-		if err := f.st.SettleMFAAttempt(ctx, u.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func TestRotatingASessionStartsItsAttemptsAgain(t *testing.T) {
+func TestASessionCanBeRotatedToRecovered(t *testing.T) {
 	f := newMFAFixture(t)
 	ctx := context.Background()
 	u := f.user(t, "ada", RoleAdmin, true)
@@ -634,19 +528,15 @@ func TestRotatingASessionStartsItsAttemptsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
-		f.st.ReserveMFAAttempt(ctx, u.ID, s.ID)
-	}
 	_, newHash, _ := NewOneTimeSecret()
 	if _, err := f.st.RotateSession(ctx, SessionRotation{ID: s.ID, OldTokenHash: oldHash, NewTokenHash: newHash, MFAState: MFARecovered, StrongAuth: true,
 		IdleExpiresAt: f.now.Add(time.Hour), AbsoluteExpiresAt: f.now.Add(2 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	var attempts int
 	var state string
-	f.st.pool.QueryRow(ctx, `SELECT mfa_attempts, mfa_state FROM auth_sessions WHERE id = $1`, s.ID).Scan(&attempts, &state)
-	if attempts != 0 || state != MFARecovered {
-		t.Fatalf("attempts %d state %q", attempts, state)
+	f.st.pool.QueryRow(ctx, `SELECT mfa_state FROM auth_sessions WHERE id = $1`, s.ID).Scan(&state)
+	if state != MFARecovered {
+		t.Fatalf("state %q", state)
 	}
 }
 

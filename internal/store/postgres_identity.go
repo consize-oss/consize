@@ -1093,7 +1093,11 @@ func (p *Postgres) PurgeExpiredIdentity(ctx context.Context, before time.Time) (
 		if err != nil {
 			return err
 		}
-		out = IdentityPurge{OneTime: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected()), Enrolments: int(enrolments.RowsAffected())}
+		limits, err := tx.Exec(ctx, `DELETE FROM attempt_limits WHERE keep_until < $1`, p.identityNow())
+		if err != nil {
+			return err
+		}
+		out = IdentityPurge{OneTime: int(tokens.RowsAffected()), Sessions: int(sessions.RowsAffected()), Limits: int(limits.RowsAffected()), Enrolments: int(enrolments.RowsAffected())}
 		return nil
 	})
 	return out, err

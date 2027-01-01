@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -107,6 +108,17 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		refuseNoLocalSignIn.write(w)
 		return
 	}
+	// Counted before the account is looked up, so an unknown one is treated
+	// the same way.
+	try, ok := s.beginAttempt(w, r, s.limits.SignIn(store.AttemptIdentifier(in.Identifier), s.source(r)))
+	if !ok {
+		return
+	}
+	fail = func(err error) {
+		try.dropped()
+		slog.Error("sign-in unavailable", "error", err)
+		refuseUnavailable.write(w)
+	}
 	user, err := s.identities.FindUser(ctx, in.Identifier)
 	known := err == nil
 	if errors.Is(err, store.ErrIdentityNotFound) {
@@ -123,10 +135,9 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	refuse := func(reason string) {
 		details := map[string]any{}
 		if known {
-			details["target"] = user.ID
+			details["target_user_id"] = user.ID
 		}
-		if err := s.recordSecurity(ctx, "session.sign_in_failed", audit.ResultDenied, reason, "Sign-in refused",
-			audit.Actor{Type: "anonymous", ID: "anonymous"}, details); err != nil {
+		if err := s.recordSignIn(r, audit.EventSignInFailed, reason, audit.Actor{Type: "anonymous", ID: "anonymous"}, details); err != nil {
 			slog.Error("failed sign-in not audited", "error", err)
 		}
 		refuseCredentials.write(w)
@@ -158,8 +169,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Access is given only if the sign-in is on record.
-	err = s.recordSecurity(ctx, "session.signed_in", audit.ResultSucceeded, string(current.State), "Signed in with a password",
-		audit.Actor{Type: "user", ID: user.ID}, nil)
+	err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: user.ID}, map[string]any{"method": "local"})
 	var view sessionView
 	if err == nil {
 		view, err = s.personView(r, current)
@@ -171,10 +181,27 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
+	try.succeeded()
 	s.upgradePassword(ctx, credential, in.Password)
 	connection := s.transport.Describe(r)
 	s.endReplacedSession(r, connection)
 	s.giveSession(w, connection, token, view)
+}
+
+// recordSignIn uses the audit catalogue, which keeps failed attempts visible to
+// administrators only. It must never be given what a person typed.
+func (s *Server) recordSignIn(r *http.Request, eventType, reason string, actor audit.Actor, details map[string]any) error {
+	if s.audit == nil {
+		return errors.New("no audit store")
+	}
+	spec, ok := audit.Lookup(eventType)
+	if !ok {
+		return fmt.Errorf("unknown audit event %q", eventType)
+	}
+	_, err := s.audit.Append(r.Context(), spec.Input(audit.Occurrence{
+		Actor: actor, CorrelationID: correlationFromContext(r.Context()), Reason: reason, Details: details, Origin: s.requestOrigin(r),
+	}))
+	return err
 }
 
 // upgradePassword stores a stronger hash when the settings have been raised.
@@ -261,11 +288,19 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		refuseInsecure.write(w)
 		return
 	}
-	if withCode && !s.reserveAttempt(w, r, c, "totp") {
+	// A password guess and, with it, a code guess are counted before either is
+	// checked. The code limits are the ones for every second-factor attempt.
+	rules := s.limits.Confirm(user.ID, c.session.Session.ID)
+	if withCode {
+		rules = append(rules, s.limits.MFA(user.ID, c.session.Session.ID)...)
+	}
+	try, ok := s.beginAttempt(w, r, rules)
+	if !ok {
 		return
 	}
 	_, correct, err := s.checkPassword(ctx, user.ID, in.Password)
 	if err != nil {
+		try.dropped()
 		fail(err)
 		return
 	}
@@ -274,11 +309,11 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		return
 	}
 	if withCode {
-		if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, "totp", err) {
+		if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, c, "totp", err, try) {
 			return
 		}
-		s.giveBack(ctx, user.ID)
 	}
+	try.succeeded()
 	token, err := s.sessions.Reauthenticated(ctx, held)
 	if errors.Is(err, session.ErrUnknown) || errors.Is(err, session.ErrEnded) {
 		refuseExpired.write(w)
@@ -351,7 +386,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, c 
 		writeViolations(w, violation{Field: "new_password", Message: problem})
 		return
 	}
+	try, ok := s.beginAttempt(w, r, s.limits.Confirm(user.ID, c.session.Session.ID))
+	if !ok {
+		return
+	}
 	correct, err := s.hasher.Verify(ctx, credential.Hash, in.Current)
+	if err != nil || correct {
+		defer try.settle(correct)
+	}
 	if err != nil {
 		fail(err)
 		return

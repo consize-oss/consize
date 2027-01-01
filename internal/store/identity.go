@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/consize-oss/consize/internal/limit"
 	"golang.org/x/net/idna"
 	"golang.org/x/text/unicode/norm"
 )
@@ -87,8 +88,6 @@ var (
 	ErrCodeRejected           = &identityFault{"the code was not accepted"}
 	ErrLastFactor             = &identityFault{"the last factor of a person who must use MFA cannot be removed"}
 	ErrTooManyFactors         = &identityFault{"the person already has the most factors allowed"}
-	ErrMFAThrottled           = &identityFault{"too many second-factor attempts; wait before trying again"}
-	ErrMFAAttemptsExhausted   = &identityFault{"too many second-factor attempts in this session; it has ended"}
 )
 
 // IdentityError reports a database failure without the database's own message,
@@ -278,6 +277,7 @@ type IdentityInstance struct {
 type IdentityPurge struct {
 	OneTime    int `json:"one_time"`
 	Sessions   int `json:"sessions"`
+	Limits     int `json:"limits"`
 	Enrolments int `json:"enrolments"`
 }
 
@@ -321,10 +321,6 @@ type IdentityStore interface {
 	// factor of a person who must use MFA, and ends the person's other sessions.
 	RemoveMFAFactor(ctx context.Context, userID, factorID, keepSessionID string) error
 	RenameMFAFactor(ctx context.Context, userID, factorID, label string) (MFAFactor, error)
-	// ReserveMFAAttempt counts a second-factor attempt before it is checked.
-	ReserveMFAAttempt(ctx context.Context, userID, sessionID string) (retryAfter time.Duration, err error)
-	// SettleMFAAttempt takes back an attempt that turned out to be correct.
-	SettleMFAAttempt(ctx context.Context, userID string) error
 
 	ReplaceRecoveryCodes(ctx context.Context, userID string, codes []RecoveryCodeHash) (setID string, err error)
 	ListUnusedRecoveryCodes(ctx context.Context, userID string) ([]RecoveryCode, error)
@@ -358,6 +354,14 @@ type IdentityStore interface {
 	CreateFirstAdministrator(ctx context.Context, input FirstAdministrator) (User, error)
 	UpdateSignInSettings(ctx context.Context, localSignInEnabled bool, settings json.RawMessage) (IdentityInstance, error)
 	RecordSSOVerified(ctx context.Context) (IdentityInstance, error)
+
+	// ReserveAttempt counts an attempt before its result is known, or refuses
+	// it. SettleAttempt takes it back if it was not a wrong guess.
+	ReserveAttempt(ctx context.Context, rules []limit.Rule) (limit.Decision, error)
+	SettleAttempt(ctx context.Context, counted []limit.Rule, succeeded bool) error
+	// ClearAttempts removes the limits on a username, email or address, and
+	// returns how many counters it reset.
+	ClearAttempts(ctx context.Context, target string) (int, error)
 
 	// PurgeExpiredIdentity removes tokens and sessions that expired, were used
 	// or were revoked before the cutoff. It never touches audit events.
@@ -424,6 +428,19 @@ func NormalizeUsername(username string) (display, normalized string, err error) 
 		return "", "", fmt.Errorf("%w: a username is 3 to 64 characters from a-z, 0-9, '.', '_' and '-'", ErrInvalidIdentifier)
 	}
 	return display, normalized, nil
+}
+
+// AttemptIdentifier is the form in which a typed username or email is counted.
+// It accepts anything, because wrong guesses are often not valid names.
+func AttemptIdentifier(value string) string {
+	normalize := NormalizeUsername
+	if strings.Contains(value, "@") {
+		normalize = NormalizeEmail
+	}
+	if _, normalized, err := normalize(value); err == nil {
+		return normalized
+	}
+	return strings.ToLower(strings.TrimSpace(value))
 }
 
 // NormalizeEmail returns the display form and the normalized form of an email
