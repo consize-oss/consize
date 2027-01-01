@@ -22,8 +22,12 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 	var got []string
 	for path, value := range paths {
 		operations := value.(map[string]any)
-		for method := range operations {
+		for method, operation := range operations {
 			if method == "parameters" {
+				continue
+			}
+			// Planned operations are checked in openapi_access_test.go.
+			if operation.(map[string]any)["x-consize-status"] == "planned" {
 				continue
 			}
 			got = append(got, strings.ToUpper(method)+" "+path)
