@@ -86,6 +86,15 @@ every request holds every permission and the server listens only on loopback.
 `auth.public_url` and `auth.trusted_proxies` describe how browsers reach Consize;
 see [Address settings](access.md#address-settings).
 
+| Field | Meaning |
+|---|---|
+| `auth.encryption_keys` | Optional list of `{"id": "...", "env": "..."}`. Each variable holds 32 random bytes in base64. The first key seals identity secrets, including the single sign-on client secret; the others only open what they sealed |
+| `auth.allow_loopback_issuer` | Optional. `true` allows an OIDC provider on this machine, over HTTP if it has no certificate. For local development only |
+
+Generate a key with `openssl rand -base64 32` and keep it outside the database.
+Startup fails if a listed variable is missing or is not a valid key. A lost key
+cannot be recovered: enter the client secret again.
+
 Give every entry a different token. Duplicate values are not rejected, and the
 first match decides the identity and role.
 

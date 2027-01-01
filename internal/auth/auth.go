@@ -40,6 +40,18 @@ type Config struct {
 	PublicURL string `json:"public_url,omitempty"`
 	// TrustedProxies lists the addresses whose X-Forwarded-* headers count.
 	TrustedProxies []string `json:"trusted_proxies,omitempty"`
+	// EncryptionKeys name the environment variables holding the keys that seal
+	// identity data, as 32 bytes in base64. The first seals; the others only
+	// open what they sealed.
+	EncryptionKeys []EncryptionKey `json:"encryption_keys,omitempty"`
+	// AllowLoopbackIssuer permits an OIDC provider on this machine, over http
+	// if it has no certificate. It is for local development.
+	AllowLoopbackIssuer bool `json:"allow_loopback_issuer,omitempty"`
+}
+
+type EncryptionKey struct {
+	ID  string `json:"id"`
+	Env string `json:"env"`
 }
 
 type Identity struct {

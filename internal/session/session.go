@@ -91,6 +91,10 @@ func (c Current) RecentAuthUntil() time.Time {
 	return c.Session.LastStrongAuthAt.Add(RecentAuth)
 }
 
+// Recent reports whether the person has authenticated strongly within
+// RecentAuth.
+func (m *Manager) Recent(c Current) bool { return m.now().Before(c.RecentAuthUntil()) }
+
 // needsMFA reports whether a person must use MFA to sign in with a password.
 // SSO relies on the provider's MFA.
 func needsMFA(user store.User) bool { return user.Role == store.RoleAdmin || user.CanApprove }

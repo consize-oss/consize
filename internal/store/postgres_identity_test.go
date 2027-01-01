@@ -106,8 +106,8 @@ func TestPostgresIdentityMigrationFreshAndUpgradeFromCurrentSchema(t *testing.T)
 			identityIndex = i
 		}
 	}
-	if identityIndex != len(migrations)-1 || identityIndex < 1 {
-		t.Fatalf("identity migration must be the newest one: index %d of %d", identityIndex, len(migrations))
+	if identityIndex < 1 {
+		t.Fatalf("identity migration is missing: index %d of %d", identityIndex, len(migrations))
 	}
 	// Build the schema exactly as it was before the identity migration, with data in it.
 	conn, err := pgx.Connect(ctx, databaseURL)
@@ -142,7 +142,7 @@ func TestPostgresIdentityMigrationFreshAndUpgradeFromCurrentSchema(t *testing.T)
 	if _, err := st.GetResource(ctx, res.ID); err != nil {
 		t.Fatalf("resource lost during the identity migration: %v", err)
 	}
-	if st.diagnostics.MigrationStatus != MigrationApplied || len(st.diagnostics.Migrations) != 1 || st.diagnostics.Migrations[0].Name != "011_identity.sql" {
+	if st.diagnostics.MigrationStatus != MigrationApplied || len(st.diagnostics.Migrations) != len(migrations)-identityIndex || st.diagnostics.Migrations[0].Name != "011_identity.sql" {
 		t.Fatalf("diagnostics = %+v", st.diagnostics)
 	}
 	instance, err := st.GetIdentityInstance(ctx)

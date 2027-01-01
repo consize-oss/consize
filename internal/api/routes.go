@@ -27,6 +27,11 @@ type route struct {
 	// anySession serves one method to every caller who has signed in, even
 	// before MFA. Only the session operations use it.
 	anySession *sessionRoute
+	// signedIn refuses tokens and the local caller: only a person's session
+	// may use the route.
+	signedIn bool
+	// recent lists the methods that need recent authentication.
+	recent []string
 }
 
 type sessionRoute struct {
@@ -48,6 +53,7 @@ func (s *Server) routes() []route {
 		recovery     = auth.PermissionRecoverChanges
 		policies     = auth.PermissionManagePolicies
 		integrations = auth.PermissionManageIntegrations
+		access       = auth.PermissionManageAccess
 	)
 	readOnly := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodGet, h) }
 	write := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodPost, h) }
@@ -56,6 +62,12 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/status", public: true, handler: readOnly(s.handleSignInStatus)},
 		{pattern: "/api/auth/session", anySession: &sessionRoute{http.MethodGet, s.handleCurrentSession}},
 		{pattern: "/api/auth/sign-out", anySession: &sessionRoute{http.MethodPost, s.handleSignOut}},
+		// The provider redirects the browser here; the handler identifies it.
+		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
+		{pattern: "/api/settings/sso", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSSOSettings,
+			signedIn: true, recent: []string{http.MethodPut}},
+		{pattern: "/api/settings/sso/test", needs: post(access), handler: write(s.handleSSOTest), signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/settings/sso/test-sign-in", needs: post(access), handler: write(s.handleSSOTestSignIn), signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
@@ -133,6 +145,14 @@ func validateRoutes(routes []route) error {
 			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
 		}
 		seen[rt.pattern] = true
+		for _, verb := range rt.recent {
+			if rt.needs[verb] == "" || !rt.signedIn {
+				return fmt.Errorf("route %s %s needs recent authentication and so a permission and a session", verb, rt.pattern)
+			}
+		}
+		if rt.signedIn && rt.public {
+			return fmt.Errorf("route %s is public and also needs a session", rt.pattern)
+		}
 		for verb, permission := range rt.needs {
 			if !permission.Valid() {
 				return fmt.Errorf("route %s %s has unknown permission %q", verb, rt.pattern, permission)
@@ -187,6 +207,14 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 		if !identity.Can(permission) {
 			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
 			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))
+			return
+		}
+		if rt.signedIn && c.session == nil {
+			writeConflict(w, http.StatusUnauthorized, "not_signed_in", "sign in as an administrator to use this")
+			return
+		}
+		if slices.Contains(rt.recent, r.Method) && !s.sessions.Recent(*c.session) {
+			writeConflict(w, http.StatusForbidden, "recent_authentication_required", "confirm your identity again to continue")
 			return
 		}
 		ctx = plugin.WithInvocation(ctx, plugin.InvocationIdentity{CorrelationID: correlationFromContext(ctx), Actor: identity.Subject})

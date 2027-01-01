@@ -54,6 +54,10 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sessionOnly := map[string]bool{}
+	for _, rt := range server.routes() {
+		sessionOnly[rt.pattern] = rt.signedIn
+	}
 	// status returns the code and the body of one request.
 	status := func(method, route, role string) (int, string) {
 		r := httptest.NewRequest(method, route, strings.NewReader("{}"))
@@ -91,7 +95,13 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			route := regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(documented, "1")
 			anonymous, _ := status(method, route, "")
 			if required == "public" {
-				if anonymous != http.StatusOK {
+				// The provider's redirect carries parameters; without them it
+				// is a bad request, not a refusal.
+				want := http.StatusOK
+				if documented == "/api/auth/sso/callback" {
+					want = http.StatusBadRequest
+				}
+				if anonymous != want {
 					t.Fatalf("anonymous request: %d", anonymous)
 				}
 				return
@@ -107,7 +117,8 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				t.Fatalf("unknown permission %s", required)
 			}
 			for _, role := range roles {
-				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required))
+				// Some routes take no token, whatever its role.
+				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required)) && !sessionOnly[documented]
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
 				if allowed == refused {

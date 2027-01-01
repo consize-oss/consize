@@ -84,6 +84,78 @@ with `NEXT_PUBLIC_CONSIZE_API_BASE_URL`, set `CONSIZE_API_URL` instead.
 Consize gives out a session only on HTTPS or a loopback address. On any other
 address it returns `insecure_transport`.
 
+## Single sign-on provider
+
+Consize can be configured with one OpenID Connect provider. This needs
+authentication, PostgreSQL and `auth.public_url`. Settings are stored in the
+database and changed through the API; the configuration file holds only the
+encryption keys, the public address and the loopback setting above. There is no
+second place to define the provider, so nothing takes precedence over it.
+
+**Signing in through the provider is not available yet.** This release saves,
+tests and enables the provider.
+
+An administrator's browser session is required; tokens are refused. Saving,
+testing and enabling need authentication within the last 10 minutes.
+
+1. `GET /api/settings/sso` returns `callback_url`. Register that exact address
+   with the provider, for a confidential client using the authorization code
+   flow with PKCE (`S256`).
+2. `PUT /api/settings/sso` with `enabled` false saves a draft. Send the client
+   secret as `client_secret`, which is encrypted before it is stored and never
+   returned, or name an environment variable that starts with `CONSIZE_SSO_` in
+   `client_env_variable`.
+3. `POST /api/settings/sso/test` reports `dns`, `tls`, `discovery`, `issuer`,
+   `features` and `keys` separately.
+4. `POST /api/settings/sso/test-sign-in` returns an address to open. Signing in
+   there proves the client ID, secret and callback. The browser returns to
+   `/?sso_test=passed`, or `/?error=...&check=...`. It changes no session and
+   creates no account.
+5. `PUT` again with `enabled` true.
+
+Changing the issuer, client ID, secret, scopes, certificate authority or public
+address returns the provider to draft, so it must be tested again. When a secret
+is changed only in its environment variable, Consize cannot tell: test again
+yourself.
+
+| `check` after a failed test sign-in | Next step |
+|---|---|
+| `session` | Sign in as an administrator in this browser, then start again |
+| `state` | The attempt was used, expired or started in another session: start again |
+| `provider` | The provider reported an error: check the client's settings there |
+| `client_credential` | Check the client ID, secret and callback address |
+| `id_token` | Check the client ID, the provider's signing keys and its clock |
+| `settings_changed` | The settings changed during the test: start again |
+| `dns`, `tls`, `discovery`, `issuer`, `features`, `keys` | Run the connection test |
+
+### Addresses Consize will call
+
+The issuer address comes from an administrator, and the token and key addresses
+from the provider. Every connection, including after a redirect, is checked
+against the address the name resolved to. Link-local, cloud metadata,
+unspecified and multicast addresses are refused, and so is loopback unless
+`auth.allow_loopback_issuer` is set. **Private network addresses are allowed**,
+because providers are often self-hosted, so an administrator can make Consize
+request an HTTPS address inside your network. Restrict outbound traffic where
+that matters. `HTTP_PROXY` and `HTTPS_PROXY` are not used for these requests.
+Requests are limited to 10 seconds, 1 MiB and 3 redirects.
+
+For a provider with a private certificate authority, send its PEM certificate as
+`ca_certificate`.
+
+### Changing or turning off the provider
+
+Accounts already linked stay tied to the issuer they were linked with; a new
+issuer does not inherit them. `sso_only_users` counts the people who would have
+no way to sign in without single sign-on. Turning it off or changing the issuer
+is refused while no active administrator has a password. While local sign-in is
+disabled, the provider cannot be turned off or have its connection changed.
+
+A change of `auth.public_url` also returns the provider to draft. If local
+sign-in is disabled at that moment, nobody new can use single sign-on until a
+signed-in administrator tests it again, so change the address with local sign-in
+enabled.
+
 ## Upgrading
 
 Earlier versions ranked roles, so access changes for existing tokens:
