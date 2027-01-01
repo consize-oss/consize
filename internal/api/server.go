@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -121,6 +120,9 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
 	s.inventoryNow = time.Now
+	if err := validateRoutes(s.routes()); err != nil {
+		return nil, err
+	}
 	s.preflights = preflight.NewManager(st, preflightTTL)
 	if auditStore, ok := st.(audit.Store); ok {
 		s.audit = audit.NewWriter(auditStore)
@@ -203,32 +205,13 @@ func (s *Server) RunWorker(ctx context.Context) error {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/health", s.withCORS(s.handleHealth))
-	mux.HandleFunc("/api/dashboard", s.protect(auth.RoleViewer, s.handleDashboard))
-	mux.HandleFunc("/api/resources", s.protect(s.resourceRole, s.handleResources))
-	mux.HandleFunc("/api/resources/inventory", s.protect(auth.RoleViewer, s.handleInventory))
-	mux.HandleFunc("/api/discovery/runs", s.protect(auth.RoleAdmin, s.handleDiscoveryRuns))
-	mux.HandleFunc("/api/discovery", s.protect(auth.RoleAdmin, s.handleDiscovery))
-	mux.HandleFunc("/api/evidence/collections", s.protect(auth.RoleOperator, s.handleCollections))
-	mux.HandleFunc("/api/evidence/quality", s.protect(auth.RoleOperator, s.handleEvidenceQuality))
-	mux.HandleFunc("/api/plugins", s.protect(auth.RoleViewer, s.handlePlugins))
-	mux.HandleFunc("/api/recommendations", s.protect(auth.RoleViewer, s.handleRecommendationList))
-	mux.HandleFunc("/api/recommendations/generate", s.protect(auth.RoleOperator, s.handleGenerateRecommendation))
-	mux.HandleFunc("/api/recommendations/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleRecommendationDetail)))
-	mux.HandleFunc("/api/recommendations/{id}/accept", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleAccept)))
-	mux.HandleFunc("/api/recommendations/{id}/reject", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleReject)))
-	mux.HandleFunc("/api/recommendations/{id}/regenerate", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleRegenerate)))
-	mux.HandleFunc("/api/evaluation-runs", s.protect(s.evaluationRunRole, s.handleEvaluationRuns))
-	mux.HandleFunc("/api/evaluation-runs/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleEvaluationRun)))
-	mux.HandleFunc("/api/recommendations/", s.protect(s.recommendationRole, s.handleRecommendationAction))
-	mux.HandleFunc("/api/actions", s.protect(auth.RoleViewer, s.handleActions))
-	mux.HandleFunc("/api/action-records", s.protect(auth.RoleViewer, s.handleActionRecords))
-	mux.HandleFunc("/api/audit/export", s.protect(auth.RoleViewer, s.handleAuditExport))
-	mux.HandleFunc("/api/audit/health", s.protect(auth.RoleViewer, s.handleAuditHealth))
-	mux.HandleFunc("/api/audit/integrity", s.protect(auth.RoleViewer, s.handleAuditIntegrity))
-	mux.HandleFunc("/api/audit", s.protect(auth.RoleViewer, s.handleAudit))
-	mux.HandleFunc("/api/jobs", s.protect(auth.RoleViewer, s.handleJobs))
-	s.registerSafety(mux)
+	for _, rt := range s.routes() {
+		if rt.public {
+			mux.HandleFunc(rt.pattern, s.withCORS(rt.handler))
+			continue
+		}
+		mux.HandleFunc(rt.pattern, s.protect(rt))
+	}
 	return s.logRequests(mux)
 }
 
@@ -471,16 +454,22 @@ func writeEvaluationError(w http.ResponseWriter, err error) {
 	writeError(w, status, err.Error())
 }
 
-func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Request) {
+// recommendationAction serves one operation. The route supplies op, so the
+// permission that was checked always belongs to the operation that runs.
+func (s *Server) recommendationAction(op string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.handleRecommendationAction(w, r, op) }
+}
+
+func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Request, op string) {
 	s.actionMu.Lock()
 	defer s.actionMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	id, op, err := parseRecommendationPath(r.URL.Path)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusNotFound, "invalid recommendation id")
 		return
 	}
 	mode := "dry_run"
@@ -697,21 +686,6 @@ func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
 		out.RollbackRate = float64(len(rolledBack)) / float64(len(applied)) * 100
 	}
 	return out
-}
-
-func parseRecommendationPath(path string) (int64, string, error) {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) != 4 || parts[0] != "api" || parts[1] != "recommendations" {
-		return 0, "", fmt.Errorf("unknown recommendation route")
-	}
-	id, err := strconv.ParseInt(parts[2], 10, 64)
-	if err != nil || id <= 0 {
-		return 0, "", fmt.Errorf("invalid recommendation id")
-	}
-	if parts[3] != "plan" && parts[3] != "execute" && parts[3] != "recover" && parts[3] != "cancel" && parts[3] != "reconcile" {
-		return 0, "", fmt.Errorf("unknown recommendation operation")
-	}
-	return id, parts[3], nil
 }
 
 func requestActor(ctx context.Context) audit.Actor {
@@ -950,50 +924,6 @@ func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-
-func (s *Server) protect(requiredRole any, next http.HandlerFunc) http.HandlerFunc {
-	return s.withCORS(func(w http.ResponseWriter, r *http.Request) {
-		var role string
-		switch required := requiredRole.(type) {
-		case string:
-			role = required
-		case func(*http.Request) string:
-			role = required(r)
-		default:
-			writeError(w, http.StatusInternalServerError, "route authorization is misconfigured")
-			return
-		}
-		authorized, _, err := s.auth.Authorize(r, role)
-		if err != nil {
-			status := http.StatusUnauthorized
-			if _, authErr := s.auth.Authenticate(r); authErr == nil {
-				status = http.StatusForbidden
-			}
-			writeError(w, status, err.Error())
-			return
-		}
-		identity, _ := auth.FromContext(authorized.Context())
-		invocation := plugin.InvocationIdentity{CorrelationID: correlationFromContext(authorized.Context()), Actor: identity.Subject}
-		ctx := plugin.WithInvocation(authorized.Context(), invocation)
-		next(w, authorized.WithContext(audit.WithActor(ctx, requestActor(ctx))))
-	})
-}
-
-func (s *Server) resourceRole(r *http.Request) string {
-	if r.Method == http.MethodGet {
-		return auth.RoleViewer
-	}
-	return auth.RoleAdmin
-}
-
-func (s *Server) recommendationRole(r *http.Request) string {
-	// Decide from the operation the handler will run, not from the raw path,
-	// which the parser normalizes.
-	if _, op, err := parseRecommendationPath(r.URL.Path); err == nil && op == "recover" {
-		return auth.RoleAdmin
-	}
-	return auth.RoleOperator
 }
 
 type statusRecorder struct {
