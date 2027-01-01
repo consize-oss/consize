@@ -34,6 +34,14 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 		}
 	}
 
+	// Planned operations are contract only. The server has no route to check.
+	_, declared := loadContract(t)
+	for _, operation := range declared {
+		if operation.planned() {
+			delete(operations, operation.String())
+		}
+	}
+
 	roles := []string{auth.RoleViewer, auth.RoleOperator, auth.RoleAdmin}
 	var callers []auth.TokenConfig
 	for _, role := range roles {
