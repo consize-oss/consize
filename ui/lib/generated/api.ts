@@ -3846,6 +3846,8 @@ export interface components {
         UserUpdate: {
             role?: components["schemas"]["Role"];
             can_approve?: boolean;
+            /** @description The version of the user that was read. */
+            version: number;
         };
         Invitation: {
             id: string;
