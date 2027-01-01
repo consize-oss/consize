@@ -100,10 +100,57 @@ your own sessions and end any of them.
 
 A failed sign-in gives the same answer whether the account is unknown, disabled,
 has no password, or the password is wrong. Each attempt is in the audit history,
-without what was typed. Sign-in attempts are not rate limited yet.
+without what was typed.
 
 How passwords are stored is in
 [Password hashing](../engineering/password-hashing.md).
+
+### Attempt limits
+
+Wrong passwords and setup tokens are followed by a wait, which doubles each time.
+Nobody is locked out for good.
+
+| Counted for | Attempts before a wait | First wait |
+|---|---|---|
+| One account from one address | 5 | 30 seconds |
+| One account from all addresses | 20 | 30 seconds |
+| All accounts from one address | 50 | 10 seconds |
+| Confirming your identity, in one session | 5 | 30 seconds |
+| Confirming your identity, in all sessions | 20 | 30 seconds |
+| Setup tokens from one address | 5 | 30 seconds |
+| Setup tokens from all addresses | 100 | 1 second, and it does not grow |
+| Wrong tries of one reset link | 20 | 30 seconds |
+| Wrong reset links from one address | 50 | 10 seconds |
+| Reset links one administrator creates | 10 | 30 seconds |
+
+The longest wait is 15 minutes. Counting starts again after an hour without
+attempts. If you signed in from an address in the last 30 days, attempts from
+other addresses do not hold you up there.
+
+A limited request gets `429 rate_limited` with `Retry-After`, whether or not the
+account exists. Each limited period adds one `sign_in.rate_limited` event to the
+audit history. An IPv6 `/64` counts as one address.
+
+To let someone try again at once, run this where Consize runs, with the same
+database settings as `consize setup-token`:
+
+```sh
+consize clear-sign-in-limit sam            # a username or email
+consize clear-sign-in-limit 203.0.113.9    # an address
+```
+
+You can adjust the limits, but not turn them off. Consize does not start with a
+value outside the range.
+
+| Setting | Default | Range |
+|---|---|---|
+| `auth.limits.attempts` | 5 | 3 to 10. Also sets the limits for all addresses and all sessions, at four times this |
+| `auth.limits.source_attempts` | 50 | 20 to 1000. Raise it if many people share one address |
+| `auth.limits.max_delay` | `15m` | `1m` to `1h` |
+
+Set `auth.trusted_proxies` correctly. Otherwise everyone seems to come from the
+proxy and shares one limit. The reasons for these numbers are in
+[Attempt limits](../engineering/attempt-limits.md).
 
 ## Managing accounts
 
@@ -141,6 +188,8 @@ Reset links, and every change above, are in the audit history. Consize does not
 send notices yet, and the page that opens a reset link is not built yet.
 Without `public_url` the link is a path to put after your Consize address.
 
+While password sign-in is turned off, no link can be created or used.
+
 ### Address settings
 
 | Setting | Use |
@@ -170,6 +219,79 @@ with `NEXT_PUBLIC_CONSIZE_API_BASE_URL`, set `CONSIZE_API_URL` instead.
 
 Consize gives out a session only on HTTPS or a loopback address. On any other
 address it returns `insecure_transport`.
+
+## Single sign-on provider
+
+Consize can be configured with one OpenID Connect provider. This needs
+authentication, PostgreSQL and `auth.public_url`. Settings are stored in the
+database and changed through the API; the configuration file holds only the
+encryption keys, the public address and the loopback setting above. There is no
+second place to define the provider, so nothing takes precedence over it.
+
+**Signing in through the provider is not available yet.** This release saves,
+tests and enables the provider.
+
+An administrator's browser session is required; tokens are refused. Saving,
+testing and enabling need authentication within the last 10 minutes.
+
+1. `GET /api/settings/sso` returns `callback_url`. Register that exact address
+   with the provider, for a confidential client using the authorization code
+   flow with PKCE (`S256`).
+2. `PUT /api/settings/sso` with `enabled` false saves a draft. Send the client
+   secret as `client_secret`, which is encrypted before it is stored and never
+   returned, or name in `client_env_variable` an environment variable that
+   `auth.client_credentials` declares for this issuer.
+3. `POST /api/settings/sso/test` reports `dns`, `tls`, `discovery`, `issuer`,
+   `features` and `keys` separately.
+4. `POST /api/settings/sso/test-sign-in` returns an address to open. Signing in
+   there proves the client ID, secret and callback. The browser returns to
+   `/?sso_test=passed`, or `/?error=...&check=...`. It changes no session and
+   creates no account.
+5. `PUT` again with `enabled` true.
+
+Changing the issuer, client ID, secret, scopes, certificate authority or public
+address returns the provider to draft, so it must be tested again. So does a new
+value in the environment variable, after a restart. A test at a new public
+address does not enable the provider: save with `enabled` true again.
+
+| `check` after a failed test sign-in | Next step |
+|---|---|
+| `session` | Sign in as an administrator in this browser, then start again |
+| `state` | The attempt was used, expired or started in another session: start again |
+| `provider` | The provider reported an error: check the client's settings there |
+| `client_credential` | Check the client ID, secret and callback address |
+| `token_endpoint` | Check that Consize can connect to the provider's token endpoint |
+| `id_token` | Check the client ID, the provider's signing keys and its clock |
+| `settings_changed` | The settings changed during the test: start again |
+| `dns`, `tls`, `discovery`, `issuer`, `features`, `keys` | Run the connection test |
+
+### Addresses Consize will call
+
+The issuer address comes from an administrator, and the token and key addresses
+from the provider. Every connection, including after a redirect, is checked
+against the address the name resolved to. Link-local, cloud metadata,
+unspecified and multicast addresses are refused, and so is loopback unless
+`auth.allow_loopback_issuer` is set. **Private network addresses are allowed**,
+because providers are often self-hosted, so an administrator can make Consize
+request an HTTPS address inside your network. Restrict outbound traffic where
+that matters. `HTTP_PROXY` and `HTTPS_PROXY` are not used for these requests.
+Requests are limited to 10 seconds, 1 MiB and 3 redirects.
+
+For a provider with a private certificate authority, send its PEM certificate as
+`ca_certificate`.
+
+### Changing or turning off the provider
+
+Accounts already linked stay tied to the issuer they were linked with; a new
+issuer does not inherit them. `sso_only_users` counts the people who would have
+no way to sign in without single sign-on. Turning it off or changing the issuer
+is refused while no active administrator has a password. While local sign-in is
+disabled, the provider cannot be turned off or have its connection changed.
+
+A change of `auth.public_url`, or of a secret held in an environment variable,
+also returns the provider to draft. It stays off until a signed-in
+administrator tests it and saves it with `enabled` true again. Make such changes
+while local sign-in is enabled, so that nobody is left without a way in.
 
 ## Upgrading
 
@@ -203,7 +325,8 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `409` | `user_disabled`, `no_local_password` | No reset link for this account |
 | `410` | `token_expired`, `token_used` | The setup token is more than 1 hour old, or a reset link expired or was used. Ask for a new one |
 | `422` | `validation_failed` | A field needs attention; see `violations` |
-| `503` | `unavailable` | Consize could not check the session or password |
+| `429` | `rate_limited` | Too many attempts; wait for the time in `Retry-After` |
+| `503` | `unavailable` | Consize could not check the session, password or attempt limits |
 
 A refused request changes nothing. `permission_denied` is recorded in the audit
 history as `access.denied`.

@@ -49,6 +49,7 @@ const (
 	EventSignInFailed          = "sign_in.failed"
 	EventSignInMFAFailed       = "sign_in.mfa_failed"
 	EventSignInRateLimited     = "sign_in.rate_limited"
+	EventSignInLimitCleared    = "sign_in.limit_cleared"
 	EventSignedOut             = "session.signed_out"
 	EventSessionRevoked        = "session.revoked"
 	EventMFAFactorAdded        = "mfa.factor_added"
@@ -74,6 +75,7 @@ const (
 	EventInvitationExpired     = "invitation.expired"
 	EventSSOSettingsChanged    = "sso.settings_changed"
 	EventSSOTested             = "sso.tested"
+	EventSSOTestFailed         = "sso.test_failed"
 	EventSSOIdentityLinked     = "sso.identity_linked"
 	EventSSOSignInDenied       = "sso.sign_in_denied"
 	EventSSOAccessMapChanged   = "sso.access_mapping_changed"
@@ -114,6 +116,7 @@ var Catalogue = []Spec{
 	restricted(spec(EventSignInFailed, FamilySecurity, KindDecision, ResultFailed, SeverityWarning, VisibilityDetail, "sign_in_failed", "Sign-in failed")),
 	restricted(spec(EventSignInMFAFailed, FamilySecurity, KindDecision, ResultFailed, SeverityWarning, VisibilityDetail, "mfa_failed", "Second factor failed")),
 	restricted(spec(EventSignInRateLimited, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "rate_limited", "Sign-in attempts limited")),
+	spec(EventSignInLimitCleared, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "limit_cleared", "Attempt limits cleared"),
 	spec(EventSignedOut, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "signed_out", "Signed out"),
 
 	// Sessions.
@@ -153,6 +156,7 @@ var Catalogue = []Spec{
 	// SSO.
 	spec(EventSSOSettingsChanged, FamilyConfiguration, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_settings_changed", "Sign-in settings changed"),
 	spec(EventSSOTested, FamilyConfiguration, KindObservation, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_tested", "Single sign-on tested"),
+	spec(EventSSOTestFailed, FamilyConfiguration, KindObservation, ResultFailed, SeverityWarning, VisibilitySummary, "sso_test_failed", "Single sign-on test failed"),
 	spec(EventSSOIdentityLinked, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_identity_linked", "Single sign-on identity linked"),
 	restricted(spec(EventSSOSignInDenied, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "sso_sign_in_denied", "Single sign-on sign-in denied")),
 	spec(EventSSOAccessMapChanged, FamilyAuthorization, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_access_mapping_changed", "Access from single sign-on groups changed"),

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -355,4 +356,56 @@ func TestUserListFiltersAndPages(t *testing.T) {
 	for _, query := range []string{"role=root", "status=gone", "limit=0", "limit=201", "cursor=!", "mfa_enrolled=yes", "q=%00"} {
 		refused(t, query, f.call(held, "GET", "/api/users?"+query, nil), 400, "invalid_request")
 	}
+}
+
+func TestResetLinksAreRateLimited(t *testing.T) {
+	f := newDirectoryFixture(t)
+	admin, member := f.person("alice", store.RoleAdmin), f.person("bob", store.RoleViewer)
+	held := f.signedIn(admin)
+	// Guesses at links stop being answered, whatever link they try.
+	limited := func(what string, call func() *httptest.ResponseRecorder, most int) {
+		t.Helper()
+		for i := 0; i <= most; i++ {
+			if w := call(); w.Code == 429 {
+				if w.Header().Get("Retry-After") == "" {
+					t.Fatalf("%s: no Retry-After", what)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: %d requests were all answered", what, most+1)
+	}
+	limited("creating links", func() *httptest.ResponseRecorder {
+		return f.call(held, "POST", "/api/users/"+member.ID+"/password-reset", map[string]string{"reason": "again"})
+	}, 10)
+	limited("one wrong link", func() *httptest.ResponseRecorder { return f.complete("not-a-link", "another long passphrase") }, 20)
+	limited("many wrong links", func() func() *httptest.ResponseRecorder {
+		n := 0
+		return func() *httptest.ResponseRecorder {
+			n++
+			return f.complete("guess-"+strconv.Itoa(n), "another long passphrase")
+		}
+	}(), 50)
+}
+
+func TestNoResetWhilePasswordSignInIsOff(t *testing.T) {
+	f := newDirectoryFixture(t)
+	admin, member := f.person("alice", store.RoleAdmin), f.person("bob", store.RoleViewer)
+	held := f.signedIn(admin)
+	// The database allows this only once SSO works, so the answer is faked.
+	f.s.identities = signInOff{f.s.identities}
+	if w := f.call(held, "POST", "/api/users/"+member.ID+"/password-reset", map[string]string{"reason": "forgot"}); w.Code != 409 || !strings.Contains(w.Body.String(), "no_local_password") {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if w := f.complete("any-link", "another long passphrase"); w.Code != 409 || !strings.Contains(w.Body.String(), "feature_not_configured") {
+		t.Fatalf("complete: %d %s", w.Code, w.Body)
+	}
+}
+
+type signInOff struct{ store.IdentityStore }
+
+func (s signInOff) GetIdentityInstance(ctx context.Context) (store.IdentityInstance, error) {
+	instance, err := s.IdentityStore.GetIdentityInstance(ctx)
+	instance.LocalSignInEnabled = false
+	return instance, err
 }

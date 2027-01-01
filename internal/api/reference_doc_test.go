@@ -54,6 +54,10 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sessionOnly := map[string]bool{}
+	for _, rt := range server.routes() {
+		sessionOnly[rt.pattern] = rt.signedIn
+	}
 	// status returns the code and the body of one request.
 	status := func(method, route, role string) (int, string) {
 		r := httptest.NewRequest(method, route, strings.NewReader("{}"))
@@ -63,16 +67,6 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 		w := httptest.NewRecorder()
 		server.Handler().ServeHTTP(w, r)
 		return w.Code, w.Body.String()
-	}
-
-	// Accounts are managed only by a signed-in person, so a token that holds
-	// the permission is still asked to sign in.
-	person := map[string]bool{}
-	parameter := regexp.MustCompile(`\{[^}]+\}`)
-	for _, rt := range server.routes() {
-		if rt.person != nil {
-			person[parameter.ReplaceAllString(rt.pattern, "{}")] = true
-		}
 	}
 
 	// Every operation has a row and every route line parses, so a new or
@@ -101,7 +95,13 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			route := regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(documented, "1")
 			anonymous, _ := status(method, route, "")
 			if required == "public" {
-				if anonymous == http.StatusUnauthorized || method == http.MethodGet && anonymous != http.StatusOK {
+				// A public GET answers without credentials. The provider's redirect
+				// carries parameters, so without them it is a bad request.
+				want := http.StatusOK
+				if documented == "/api/auth/sso/callback" {
+					want = http.StatusBadRequest
+				}
+				if anonymous == http.StatusUnauthorized || method == http.MethodGet && anonymous != want {
 					t.Fatalf("anonymous request: %d", anonymous)
 				}
 				return
@@ -117,14 +117,11 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				t.Fatalf("unknown permission %s", required)
 			}
 			for _, role := range roles {
-				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required))
+				// Some routes take no token, whatever its role.
+				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required)) && !sessionOnly[documented]
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
-				if person[parameter.ReplaceAllString(documented, "{}")] {
-					if want := map[bool]int{true: http.StatusUnauthorized, false: http.StatusForbidden}[allowed]; got != want {
-						t.Fatalf("%s requesting a signed-in route: %d, want %d", role, got, want)
-					}
-				} else if allowed == refused {
+				if allowed == refused {
 					t.Fatalf("%s requesting a %s route: %d", role, required, got)
 				}
 				// A trailing slash must not reach the operation with less.
@@ -132,7 +129,7 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 				slashed, body := status(method, route+"/", role)
 				unrouted := slashed == http.StatusMethodNotAllowed || slashed == http.StatusNotFound &&
 					(strings.Contains(body, "unknown recommendation") || strings.Contains(body, "page not found"))
-				if !allowed && !person[parameter.ReplaceAllString(documented, "{}")] && slashed != http.StatusForbidden && !unrouted {
+				if !allowed && slashed != http.StatusForbidden && !unrouted {
 					t.Fatalf("%s requesting %s/: %d", role, route, slashed)
 				}
 			}

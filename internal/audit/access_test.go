@@ -13,14 +13,14 @@ import (
 // What the authentication and access tickets promise to record.
 var promisedEvents = map[string][]string{
 	"Setup":         {"setup.token_issued", "setup.token_rejected", "setup.token_consumed", "setup.first_administrator_created"},
-	"Sign-in":       {"sign_in.succeeded", "sign_in.failed", "sign_in.mfa_failed", "sign_in.rate_limited", "session.signed_out"},
+	"Sign-in":       {"sign_in.succeeded", "sign_in.failed", "sign_in.mfa_failed", "sign_in.rate_limited", "sign_in.limit_cleared", "session.signed_out"},
 	"Sessions":      {"session.revoked"},
 	"MFA":           {"mfa.factor_added", "mfa.recovery_code_used", "mfa.factor_removed", "mfa.recovery_codes_generated", "mfa.recovery_codes_replaced"},
 	"Password":      {"password.changed", "password.reset_requested", "password.reset_completed", "password.reset_cancelled"},
 	"Email":         {"email.verified", "email.settings_changed", "email.delivery_failed"},
 	"Users":         {"user.role_changed", "user.approval_permission_changed", "user.disabled", "user.enabled"},
 	"Invitations":   {"invitation.created", "invitation.resent", "invitation.cancelled", "invitation.accepted", "invitation.expired"},
-	"SSO":           {"sso.settings_changed", "sso.tested", "sso.identity_linked", "sso.sign_in_denied", "sso.access_mapping_changed"},
+	"SSO":           {"sso.settings_changed", "sso.tested", "sso.test_failed", "sso.identity_linked", "sso.sign_in_denied", "sso.access_mapping_changed"},
 	"Service creds": {"service_credential.created", "service_credential.rotated", "service_credential.revoked", "service_credential.expired", "service_credential.first_used"},
 	"Access":        {"access.denied"},
 	"Approvals":     {"approval.requested", "approval.approved", "approval.rejected", "approval.expired", "approval.invalidated"},

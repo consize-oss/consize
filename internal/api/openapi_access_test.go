@@ -388,6 +388,7 @@ var accessTable = []string{
 	"getSsoSettings access.manage",
 	"updateSsoSettings access.manage!",
 	"testSsoConnection access.manage!",
+	"testSsoSignIn access.manage!",
 	"listGroupMappings access.manage",
 	"createGroupMapping access.manage!",
 	"updateGroupMapping access.manage!",

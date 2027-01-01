@@ -26,8 +26,12 @@ type route struct {
 	handler http.HandlerFunc
 	// session serves one method to a signed-in person, whatever their role.
 	session *sessionRoute
-	// person serves a permissioned route only to a signed-in person, never to
-	// a bearer token. A change also needs recent authentication.
+	// signedIn refuses tokens and the local caller: only a person's session
+	// may use the route.
+	signedIn bool
+	// recent lists the methods that need recent authentication.
+	recent []string
+	// person serves a signedIn route in place of handler, with who is calling.
 	person personHandler
 }
 
@@ -76,14 +80,20 @@ func (s *Server) routes() []route {
 		{pattern: "/api/account/sessions", session: &sessionRoute{method: http.MethodGet, handler: s.handleOwnSessions}},
 		{pattern: "/api/account/sessions/{session_id}", session: &sessionRoute{method: http.MethodDelete, handler: s.handleRevokeOwnSession}},
 		{pattern: "/api/account/revoke-other-sessions", session: &sessionRoute{method: http.MethodPost, handler: s.handleRevokeOtherSessions}},
-		{pattern: "/api/users", needs: get(access), person: s.handleUserList},
-		{pattern: "/api/users/{user_id}", needs: needs{http.MethodGet: access, http.MethodPatch: access}, person: s.handleUser},
-		{pattern: "/api/users/{user_id}/disable", needs: post(access), person: s.handleDisableUser},
-		{pattern: "/api/users/{user_id}/enable", needs: post(access), person: s.handleEnableUser},
-		{pattern: "/api/users/{user_id}/sessions", needs: get(access), person: s.handleUserSessions},
-		{pattern: "/api/users/{user_id}/sessions/{session_id}", needs: needs{http.MethodDelete: access}, person: s.handleRevokeUserSession},
-		{pattern: "/api/users/{user_id}/revoke-sessions", needs: post(access), person: s.handleRevokeUserSessions},
-		{pattern: "/api/users/{user_id}/password-reset", needs: needs{http.MethodPost: access, http.MethodDelete: access}, person: s.handleResetLink},
+		{pattern: "/api/users", needs: get(access), person: s.handleUserList, signedIn: true},
+		{pattern: "/api/users/{user_id}", needs: needs{http.MethodGet: access, http.MethodPatch: access}, person: s.handleUser, signedIn: true, recent: []string{http.MethodPatch}},
+		{pattern: "/api/users/{user_id}/disable", needs: post(access), person: s.handleDisableUser, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/enable", needs: post(access), person: s.handleEnableUser, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/sessions", needs: get(access), person: s.handleUserSessions, signedIn: true},
+		{pattern: "/api/users/{user_id}/sessions/{session_id}", needs: needs{http.MethodDelete: access}, person: s.handleRevokeUserSession, signedIn: true, recent: []string{http.MethodDelete}},
+		{pattern: "/api/users/{user_id}/revoke-sessions", needs: post(access), person: s.handleRevokeUserSessions, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/password-reset", needs: needs{http.MethodPost: access, http.MethodDelete: access}, person: s.handleResetLink, signedIn: true, recent: []string{http.MethodPost, http.MethodDelete}},
+		// The provider redirects the browser here; the handler identifies it.
+		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
+		{pattern: "/api/settings/sso", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSSOSettings,
+			signedIn: true, recent: []string{http.MethodPut}},
+		{pattern: "/api/settings/sso/test", needs: post(access), handler: write(s.handleSSOTest), signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/settings/sso/test-sign-in", needs: post(access), handler: write(s.handleSSOTestSignIn), signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
@@ -161,6 +171,17 @@ func validateRoutes(routes []route) error {
 			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
 		}
 		seen[rt.pattern] = true
+		for _, verb := range rt.recent {
+			if rt.needs[verb] == "" || !rt.signedIn {
+				return fmt.Errorf("route %s %s needs recent authentication and so a permission and a session", verb, rt.pattern)
+			}
+		}
+		if rt.person != nil && !rt.signedIn {
+			return fmt.Errorf("route %s passes on the caller and so must need a person", rt.pattern)
+		}
+		if rt.signedIn && rt.public {
+			return fmt.Errorf("route %s is public and also needs a session", rt.pattern)
+		}
 		for verb, permission := range rt.needs {
 			if !permission.Valid() {
 				return fmt.Errorf("route %s %s has unknown permission %q", verb, rt.pattern, permission)
@@ -234,15 +255,15 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))
 			return
 		}
+		if rt.signedIn && c.session == nil {
+			writeConflict(w, http.StatusUnauthorized, "not_signed_in", "sign in as an administrator to use this")
+			return
+		}
+		if slices.Contains(rt.recent, r.Method) && !s.sessions.Recent(*c.session) {
+			refuseNotRecent.write(w)
+			return
+		}
 		if rt.person != nil {
-			if c.session == nil {
-				refuseNotSignedIn.write(w)
-				return
-			}
-			if !safeMethod(r.Method) && !s.sessions.Recent(*c.session) {
-				refuseNotRecent.write(w)
-				return
-			}
 			rt.person(w, r.WithContext(audit.WithActor(ctx, requestActor(ctx))), c)
 			return
 		}

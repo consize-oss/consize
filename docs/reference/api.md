@@ -31,8 +31,9 @@ gets `403`. Each role is a set of permissions, listed in
 [Roles and permissions](access.md). Roles are not ranked: an `admin` token cannot
 run a change.
 
-The server does not terminate TLS and does not rate limit. Put a TLS-terminating
-proxy in front of any listener that leaves the machine. Browser requests are
+The server does not terminate TLS. It limits only
+[repeated attempts](access.md#attempt-limits) to sign in, confirm your identity
+or complete setup, with `429` and `Retry-After`. Put a TLS-terminating proxy in front of any listener that leaves the machine. Browser requests are
 accepted only from Consize's own address (`auth.public_url`, or loopback) and from
 `allowed_origins`, by default the local UI ports. Only Consize's own address can
 use a session. A request without an `Origin` header is accepted and `Host` is not
@@ -65,6 +66,11 @@ checked, so enable authentication even on loopback.
 | POST | `/api/users/{user_id}/revoke-sessions` | `access.manage` | End all of them; needs a recent confirmation |
 | POST | `/api/users/{user_id}/password-reset` | `access.manage` | Create a one-time reset link; needs a recent confirmation |
 | DELETE | `/api/users/{user_id}/password-reset` | `access.manage` | Cancel unused reset links; needs a recent confirmation |
+| GET | `/api/auth/sso/callback` | public | Finish an administrator's test sign-in |
+| GET | `/api/settings/sso` | `access.manage` | OIDC provider settings, without the secret; signed-in people only, not tokens |
+| PUT | `/api/settings/sso` | `access.manage` | Save, enable or disable the provider; signed-in people only, not tokens |
+| POST | `/api/settings/sso/test` | `access.manage` | Check DNS, TLS, discovery, issuer, features and keys; signed-in people only, not tokens |
+| POST | `/api/settings/sso/test-sign-in` | `access.manage` | Start a test sign-in; signed-in people only, not tokens |
 
 The `/api/users` operations accept only a signed-in person who holds the
 permission, never an API token. See [Managing accounts](access.md#managing-accounts).

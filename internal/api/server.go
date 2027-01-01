@@ -22,6 +22,7 @@ import (
 	"github.com/consize-oss/consize/internal/collection"
 	"github.com/consize-oss/consize/internal/discovery"
 	"github.com/consize-oss/consize/internal/evaluation"
+	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/orchestrator"
 	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/policy"
@@ -51,6 +52,7 @@ type Server struct {
 	directory         store.UserDirectory
 	sessions          *session.Manager
 	hasher            *password.Hasher
+	limits            *limit.Limits
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -63,6 +65,7 @@ type Server struct {
 	evaluator         *evaluation.Evaluator
 	runs              store.EvaluationRunStore
 	evaluations       *evaluation.Runner
+	sso               ssoService
 }
 
 var requestSequence atomic.Uint64
@@ -129,6 +132,10 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
+	limits, err := limit.New(cfg.Auth.Limits)
+	if err != nil {
+		return nil, err
+	}
 	transport, err := session.NewTransport(cfg.Auth)
 	if err != nil {
 		return nil, err
@@ -137,7 +144,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{now: time.Now, preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
+	s := &Server{now: time.Now, limits: limits, preflightTTL: preflightTTL, st: st, plugins: plugins, policies: policies, cfg: cfg, auth: authorizer, transport: transport, recommendationTTL: recommendationTTL}
 	if identities, ok := st.(interface {
 		store.IdentityStore
 		session.Store
@@ -147,6 +154,9 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		if s.hasher, err = password.NewHasher(password.Default, password.DefaultConcurrency, password.DefaultWait); err != nil {
 			return nil, fmt.Errorf("prepare password hashing: %w", err)
 		}
+	}
+	if err := s.configureSSO(st); err != nil {
+		return nil, err
 	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
@@ -980,7 +990,7 @@ func (s *Server) withCORS(next http.HandlerFunc) http.HandlerFunc {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

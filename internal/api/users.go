@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -460,6 +461,18 @@ func (s *Server) handleResetLink(w http.ResponseWriter, r *http.Request, c calle
 		invalidField(w, "reason", "say why, in up to 500 bytes")
 		return
 	}
+	instance, err := s.identities.GetIdentityInstance(r.Context())
+	if err != nil {
+		refuseDirectory(w, "reset link", err)
+		return
+	}
+	if !instance.LocalSignInEnabled {
+		writeConflict(w, http.StatusConflict, "no_local_password", "password sign-in is turned off")
+		return
+	}
+	if _, ok := s.beginAttempt(w, r, s.limits.ResetLink(c.identity.Subject)); !ok {
+		return
+	}
 	token, hash, err := store.NewOneTimeSecret()
 	if err != nil {
 		refuseDirectory(w, "reset link", err)
@@ -499,13 +512,32 @@ func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	tokenHash := store.HashOneTimeSecret(in.Token)
-	// The link is checked first, so nothing is hashed for a caller without one.
-	user, err := s.directory.CheckResetToken(ctx, tokenHash)
+	instance, err := s.identities.GetIdentityInstance(ctx)
 	if err != nil {
 		refuseDirectory(w, "password reset", err)
 		return
 	}
+	if !instance.LocalSignInEnabled {
+		refuseNoLocalSignIn.write(w)
+		return
+	}
+	tokenHash := store.HashOneTimeSecret(in.Token)
+	try, ok := s.beginAttempt(w, r, s.limits.Link(hex.EncodeToString(tokenHash), s.source(r)))
+	if !ok {
+		return
+	}
+	// The link is checked first, so nothing is hashed for a caller without one.
+	user, err := s.directory.CheckResetToken(ctx, tokenHash)
+	if err != nil {
+		// Only a link that does not work stays counted.
+		if !errors.Is(err, store.ErrSingleUseInvalid) && !errors.Is(err, store.ErrLinkExpired) && !errors.Is(err, store.ErrLinkUsed) {
+			try.dropped()
+		}
+		refuseDirectory(w, "password reset", err)
+		return
+	}
+	// The link is real, so nothing was guessed.
+	defer try.succeeded()
 	if problem := password.Check(in.Password, user.Username, user.Email); problem != "" {
 		invalidField(w, "password", problem)
 		return

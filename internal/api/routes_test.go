@@ -21,6 +21,11 @@ var parameterName = regexp.MustCompile(`\{[^}]+\}`)
 var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
+	"GET /api/auth/sso/callback public",
+	"GET /api/settings/sso access.manage",
+	"PUT /api/settings/sso access.manage recent",
+	"POST /api/settings/sso/test access.manage recent",
+	"POST /api/settings/sso/test-sign-in access.manage recent",
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
 	"POST /api/auth/sign-in public",
@@ -124,11 +129,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			got = append(got, sr.method+" "+parameterName.ReplaceAllString(rt.pattern, "{id}")+" "+level)
 		}
 		for verb, permission := range rt.needs {
-			level := string(permission)
-			if rt.person != nil && verb != http.MethodGet {
-				level += " recent"
+			entry := verb + " " + parameterName.ReplaceAllString(rt.pattern, "{id}") + " " + string(permission)
+			if slices.Contains(rt.recent, verb) {
+				entry += " recent"
 			}
-			got = append(got, verb+" "+parameterName.ReplaceAllString(rt.pattern, "{id}")+" "+level)
+			got = append(got, entry)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {
@@ -236,8 +241,9 @@ func TestPermissionMatrix(t *testing.T) {
 				if !served {
 					want = 405
 				} else if slices.Contains(p.expected, permission) {
-					// Accounts are managed only by a signed-in person.
-					if want = 204; rt.person != nil {
+					want = 204
+					// A token with the permission is still not a person.
+					if rt.signedIn {
 						want = 401
 					}
 				}
