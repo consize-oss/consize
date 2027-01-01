@@ -1153,8 +1153,8 @@ paths:
       tags: [Access]
       operationId: reauthenticate
       summary: "Confirm your identity"
-      description: "Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-104 (totp) and CON-114 (passkey) land, those methods return invalid_request. Accounts that use only SSO call startSso with purpose reauthenticate."
-      x-consize-access: signed-in
+      description: "Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-114 lands, method passkey returns invalid_request. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate."
+      x-consize-access: mfa-enrolment
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReauthenticateRequest"}}}}
@@ -1189,10 +1189,7 @@ paths:
       tags: [Access]
       operationId: listMfaFactors
       summary: "List your factors"
-      description: "Planned in CON-104, not served yet. Factors and the number of unused recovery codes."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Your confirmed factors, the number of unused recovery codes and whether your role requires MFA. A factor that was started and not confirmed is not listed. Open to a session that still has to set up MFA."
       x-consize-access: mfa-enrolment
       security: [{cookieAuth: []}]
       responses:
@@ -1205,10 +1202,7 @@ paths:
       tags: [Access]
       operationId: startTotpEnrolment
       summary: "Start TOTP enrolment"
-      description: "Planned in CON-104, not served yet. Returns the shared key once. The factor is not active until it is confirmed."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Returns the shared key and the otpauth value for the QR code, once; no other operation returns them, and the server draws no QR code and calls no outside service. The factor is not active until it is confirmed with a code, and an unconfirmed factor expires after 15 minutes. Starting again discards the earlier unconfirmed factor. Needs recent authentication, which a person setting up their first factor has just after the password. Returns 422 when the account already has 10 factors."
       x-consize-access: mfa-enrolment
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1217,6 +1211,7 @@ paths:
         '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TotpEnrolment"}, "example": {"enrolment_id": "enr_1", "secret": "EXAMPLEONLY", "otpauth_uri": "otpauth://totp/Consize:sam"}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/auth/mfa/totp/confirm:
@@ -1224,10 +1219,7 @@ paths:
       tags: [Access]
       operationId: confirmTotpEnrolment
       summary: "Confirm TOTP enrolment"
-      description: "Planned in CON-104, not served yet. Activates the factor, moves an enrolment session to active and replaces the session cookie."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Activates the factor if code is a correct 6-digit code for the key just issued. The first factor also returns the recovery codes, once, and ends the person's other sessions; a later factor returns none. Moves an enrolment session to active and replaces the session cookie. A wrong code counts toward the limits on second-factor attempts. An enrolment that is unknown, belongs to someone else, is already confirmed or has expired returns 422."
       x-consize-access: mfa-enrolment
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1289,10 +1281,7 @@ paths:
       tags: [Access]
       operationId: renameMfaFactor
       summary: "Rename a factor"
-      description: "Planned in CON-104, not served yet. Changes only the label."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Changes only the label. Needs a fully signed-in session."
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
       parameters: [{"name": "factor_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1310,10 +1299,7 @@ paths:
       tags: [Access]
       operationId: removeMfaFactor
       summary: "Remove a factor"
-      description: "Planned in CON-104, not served yet. The last factor of a role that requires MFA cannot be removed."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Removes a factor and ends the person's other sessions. The last factor of a person whose role requires MFA (Instance administrator, or anyone who can approve) cannot be removed and returns last_factor_required. When the last factor of someone who does not need one is removed, their unused recovery codes are invalidated."
       x-consize-access: signed-in
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1331,10 +1317,7 @@ paths:
       tags: [Access]
       operationId: regenerateRecoveryCodes
       summary: "Replace the recovery codes"
-      description: "Planned in CON-104, not served yet. Invalidates every earlier code and returns the new set once."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Invalidates every earlier code and returns the new set of 10 once. Needs a confirmed factor; without one it returns mfa_enrolment_required."
       x-consize-access: signed-in
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1369,10 +1352,7 @@ paths:
       tags: [Access]
       operationId: completeMfaChallenge
       summary: "Complete the MFA challenge"
-      description: "Planned in CON-104, not served yet. Moves the session to active and replaces the session cookie."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Moves the session to active and replaces the session cookie. Only method totp is answered until passkeys arrive (CON-114). A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited."
       x-consize-access: mfa-challenge
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1389,10 +1369,7 @@ paths:
       tags: [Access]
       operationId: useRecoveryCode
       summary: "Sign in with a recovery code"
-      description: "Planned in CON-104, not served yet. Uses up one code, moves the session to active and reports how many remain."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-104
+      description: "Uses up one code. The password was already checked to reach this session, so a code is only accepted after it. The session becomes limited: state mfa_enrolment_required with recovered true, which can only set up a replacement factor and lasts 10 minutes. It returns to active when a new factor is confirmed. Reports how many codes remain. A recovery code does not reset a password."
       x-consize-access: mfa-challenge
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -3988,7 +3965,7 @@ components:
     AccessError: {"type": "object", "additionalProperties": false, "required": ["error", "code"], "properties": {"error": {"type": "string", "description": "Message for people. It can change; do not branch on it."}, "code": {"type": "string", "enum": ["invalid_request", "token_invalid", "token_expired", "token_used", "token_cancelled", "not_signed_in", "session_expired", "invalid_credentials", "mfa_code_invalid", "mfa_required", "mfa_enrolment_required", "recent_authentication_required", "permission_denied", "csrf_failed", "insecure_transport", "self_approval", "not_found", "setup_complete", "feature_not_configured", "sso_required_for_sign_in", "last_sign_in_method", "identifier_taken", "last_administrator", "own_account_change", "last_factor_required", "passkey_unavailable", "sso_not_verified", "invitation_not_pending", "permission_not_grantable", "approval_already_decided", "approval_stale", "approval_expired", "approval_cancelled", "policy_denied", "validation_failed", "rate_limited", "delivery_failed", "unavailable"]}, "retry_after_seconds": {"type": "integer", "minimum": 0}, "violations": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "message"], "properties": {"field": {"type": "string"}, "message": {"type": "string"}}}}}}
     SignInStatus: {"type": "object", "additionalProperties": false, "required": ["authentication_enabled", "setup_required", "setup_allowed", "local_sign_in_enabled", "sso", "email_configured", "passkeys_available", "installation_name"], "properties": {"authentication_enabled": {"type": "boolean"}, "setup_required": {"type": "boolean"}, "setup_allowed": {"type": "boolean", "description": "False when setup is blocked because this connection is public plain HTTP."}, "local_sign_in_enabled": {"type": "boolean"}, "sso": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}, "display_name": {"type": "string"}}}, "email_configured": {"type": "boolean"}, "passkeys_available": {"type": "boolean"}, "installation_name": {"type": "string"}}}
     CurrentUser: {"type": "object", "additionalProperties": false, "required": ["display_name"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}}}
-    Session: {"type": "object", "additionalProperties": false, "required": ["state", "kind", "permissions"], "properties": {"state": {"type": "string", "enum": ["active", "mfa_required", "mfa_enrolment_required"]}, "kind": {"type": "string", "enum": ["user", "token", "local"], "description": "user is a signed-in person, token a configured or service bearer credential, local the loopback mode with authentication off."}, "user": {"$ref": "#/components/schemas/CurrentUser"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "description": "Effective permissions. Empty until state is active. Never derive permissions from the role name."}, "mfa_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey", "recovery_code"]}}, "auth_method": {"type": "string", "enum": ["password", "oidc"]}, "recovery_codes_remaining": {"type": "integer", "minimum": 0}, "idle_expires_at": {"type": "string", "format": "date-time"}, "absolute_expires_at": {"type": "string", "format": "date-time"}, "recent_auth_expires_at": {"type": "string", "format": "date-time"}}}
+    Session: {"type": "object", "additionalProperties": false, "required": ["state", "kind", "permissions"], "properties": {"state": {"type": "string", "enum": ["active", "mfa_required", "mfa_enrolment_required"]}, "kind": {"type": "string", "enum": ["user", "token", "local"], "description": "user is a signed-in person, token a configured or service bearer credential, local the loopback mode with authentication off."}, "user": {"$ref": "#/components/schemas/CurrentUser"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "description": "Effective permissions. Empty until state is active. Never derive permissions from the role name."}, "mfa_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey", "recovery_code"]}}, "auth_method": {"type": "string", "enum": ["password", "oidc"]}, "recovery_codes_remaining": {"type": "integer", "minimum": 0}, "recovered": {"type": "boolean", "description": "True after a sign-in with a recovery code, until a replacement factor is confirmed. The session can only set up that factor."}, "idle_expires_at": {"type": "string", "format": "date-time"}, "absolute_expires_at": {"type": "string", "format": "date-time"}, "recent_auth_expires_at": {"type": "string", "format": "date-time"}}}
     SignInRequest: {"type": "object", "additionalProperties": false, "required": ["identifier", "password"], "properties": {"identifier": {"type": "string", "minLength": 1, "maxLength": 254}, "password": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 1024}}}
     ReauthenticateRequest: {"oneOf": [{"$ref": "#/components/schemas/ReauthenticateWithPassword"}, {"$ref": "#/components/schemas/ReauthenticateWithTotp"}, {"$ref": "#/components/schemas/ReauthenticateWithPasskey"}]}
     ReauthenticateWithPassword: {"type": "object", "additionalProperties": false, "required": ["method", "password"], "properties": {"method": {"type": "string", "enum": ["password"]}, "password": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 1024}}}

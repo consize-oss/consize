@@ -32,8 +32,8 @@ lose the one attempt, so someone signing in does not hide an attack on them.
 | | Installation | 100 | 1 s | Now |
 | Confirm identity, change password | Session | 5 | 30 s to 15 min | Now |
 | | User | 20 | 30 s to 15 min | Now |
-| TOTP, passkey and recovery code | Pending session | 5 | The session ends | CON-104, CON-105, CON-114 |
-| | User | 10 | 30 s to 15 min | CON-104, CON-105, CON-114 |
+| TOTP, passkey and recovery code | Pending session | 5 | The session ends | Now for TOTP and recovery codes (CON-104); CON-105, CON-114 |
+| | User | 10 | 30 s to 15 min | Now for TOTP and recovery codes (CON-104); CON-105, CON-114 |
 | Invitation and email links | Link | 20 | 30 s to 15 min | The tickets that add each link |
 | | Address | 50 | 10 s to 15 min | The same |
 | Reset and verification requests | Identifier | 3 | 1 min to 1 h | The tickets that send them |
