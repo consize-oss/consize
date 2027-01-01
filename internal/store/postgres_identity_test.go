@@ -107,7 +107,7 @@ func TestPostgresIdentityMigrationFreshAndUpgradeFromCurrentSchema(t *testing.T)
 		}
 	}
 	if identityIndex < 1 {
-		t.Fatalf("identity migration is missing: index %d of %d", identityIndex, len(migrations))
+		t.Fatalf("identity migration not found: index %d of %d", identityIndex, len(migrations))
 	}
 	// Build the schema exactly as it was before the identity migration, with data in it.
 	conn, err := pgx.Connect(ctx, databaseURL)

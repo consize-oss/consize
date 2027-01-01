@@ -20,6 +20,7 @@ type diskState struct {
 	DiscoveryRuns   map[string]DiscoveryRun          `json:"discovery_runs"`
 	Collections     map[string]Collection            `json:"collections"`
 	EvaluationRuns  map[string]EvaluationRun         `json:"evaluation_runs"`
+	Approvals       map[string]Approval              `json:"approvals"`
 	Attempts        map[int64][]VerificationAttempt  `json:"verification_attempts"`
 	Version         int                              `json:"version"`
 	Migrations      []MigrationRecord                `json:"migrations,omitempty"`
@@ -36,7 +37,7 @@ type diskState struct {
 
 const (
 	minimumStateVersion = 1
-	currentStateVersion = 12
+	currentStateVersion = 13
 )
 
 // OpenDurable owns one local state file for its entire lifetime; other processes fail closed.
@@ -75,7 +76,7 @@ func OpenDurable(path string) (*Memory, error) {
 		m.Close()
 		return nil, fmt.Errorf("state schema cannot start: %w; restore a compatible backup or run `consize storage status -state %s`", err, path)
 	}
-	if state.EvaluationRuns == nil || state.DiscoveryRuns == nil || state.Collections == nil || state.Attempts == nil || state.Resources == nil || state.Recommendations == nil || state.ActionRecords == nil || state.Actions == nil || state.AuditEvents == nil || state.Jobs == nil || state.NextActionID < 1 || state.NextEventID < 1 || state.NextRecID < 1 {
+	if state.Approvals == nil || state.EvaluationRuns == nil || state.DiscoveryRuns == nil || state.Collections == nil || state.Attempts == nil || state.Resources == nil || state.Recommendations == nil || state.ActionRecords == nil || state.Actions == nil || state.AuditEvents == nil || state.Jobs == nil || state.NextActionID < 1 || state.NextEventID < 1 || state.NextRecID < 1 {
 		m.Close()
 		return nil, errors.New("invalid state schema")
 	}
@@ -97,6 +98,7 @@ func OpenDurable(path string) (*Memory, error) {
 	m.attempts = state.Attempts
 	m.discoveryRuns = state.DiscoveryRuns
 	m.evaluationRuns = state.EvaluationRuns
+	m.approvals = state.Approvals
 	m.pluginStatuses = state.PluginStatuses
 	m.nextActionID = state.NextActionID
 	m.nextEventID = state.NextEventID
@@ -244,6 +246,12 @@ func migrateState(state *diskState) (bool, error) {
 		state.Migrations = append(state.Migrations, MigrationRecord{FromVersion: 11, ToVersion: 12, Name: "durable-recommendation-evaluations"})
 		migrated = true
 	}
+	if state.Version == 12 {
+		state.Approvals = map[string]Approval{}
+		state.Version = 13
+		state.Migrations = append(state.Migrations, MigrationRecord{FromVersion: 12, ToVersion: 13, Name: "durable-change-approvals"})
+		migrated = true
+	}
 	if state.Version != currentStateVersion {
 		return false, fmt.Errorf("unsupported state schema version %d", state.Version)
 	}
@@ -277,6 +285,11 @@ func validateState(state diskState) error {
 	for id, r := range state.EvaluationRuns {
 		if id != r.ID || validateStoredEvaluation(r) != nil {
 			return errors.New("invalid durable evaluation run")
+		}
+	}
+	for id, a := range state.Approvals {
+		if id != a.ID || validateStoredApproval(a) != nil {
+			return errors.New("invalid durable approval")
 		}
 	}
 	for id, c := range state.Collections {
@@ -453,7 +466,7 @@ func (m *Memory) persistLocked() (err error) {
 	}()
 	state := diskState{
 		PluginStatuses: m.pluginStatuses, Version: currentStateVersion, Migrations: append([]MigrationRecord(nil), m.diagnostics.Migrations...), Resources: m.resources,
-		Recommendations: m.recs, ActionRecords: m.actionRecords, Actions: m.actions, AuditEvents: m.auditEvents, Jobs: m.jobs, Collections: m.collections, Attempts: m.attempts, DiscoveryRuns: m.discoveryRuns, EvaluationRuns: m.evaluationRuns,
+		Recommendations: m.recs, ActionRecords: m.actionRecords, Actions: m.actions, AuditEvents: m.auditEvents, Jobs: m.jobs, Collections: m.collections, Attempts: m.attempts, DiscoveryRuns: m.discoveryRuns, EvaluationRuns: m.evaluationRuns, Approvals: m.approvals,
 		NextActionID: m.nextActionID, NextEventID: m.nextEventID, NextRecID: m.nextRecID,
 	}
 	data, err := json.Marshal(state)
