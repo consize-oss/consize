@@ -256,6 +256,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/verifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List verifications
+         * @description Requires viewer authorization. One row per job, most recently submitted first. Unknown or repeated parameters are refused.
+         */
+        get: operations["listVerifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read verifier health
+         * @description Requires viewer authorization. Derived from stored jobs. An idle verifier has nothing pending; a stalled one has overdue jobs.
+         */
+        get: operations["getVerificationHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count completed changes by scope and time window
+         * @description Requires viewer authorization. Counts applied changes the worker finished or handed to an operator, each once. since is inclusive and until exclusive, over the time the worker last moved each job. Jobs still running, and jobs that changed nothing, are left out. The counts are operational and say nothing about billing.
+         */
+        get: operations["getVerificationOutcomes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one verification
+         * @description Requires viewer authorization. Rules, baseline, schedule, latest checks, rollback and restoration of one job, and the commands this caller may send now.
+         */
+        get: operations["getVerification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/verifications/{job_id}/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List observation attempts
+         * @description Requires viewer authorization. Oldest first. Raw evidence is not returned.
+         */
+        get: operations["listVerificationAttempts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/recommendations": {
         parameters: {
             query?: never;
@@ -3015,13 +3115,280 @@ export interface components {
             /** Format: date-time */
             decided_at: string;
         };
+        /** @enum {string} */
+        VerificationPhase: "queued" | "applying" | "waiting_for_rollout" | "warm_up" | "scheduled" | "collecting" | "passing_so_far" | "warning_so_far" | "failing_so_far" | "inconclusive" | "operationally_verified" | "warning" | "failed" | "rollback_requested" | "rolling_back" | "verifying_restoration" | "restored" | "restored_unhealthy" | "rollback_failed" | "manual_attention" | "canceled";
+        VerificationResource: {
+            id: string;
+            name: string;
+            type: string;
+        };
+        VerificationSummary: {
+            /** Format: int64 */
+            job_id: number;
+            /** Format: int64 */
+            action_id: number;
+            /** Format: int64 */
+            recommendation_id: number;
+            resource: components["schemas"]["VerificationResource"];
+            phase: components["schemas"]["VerificationPhase"];
+            /** @description The worker still has work for this job. */
+            active: boolean;
+            /** @enum {string} */
+            outcome?: "operationally_verified" | "rolled_back" | "restored_unhealthy" | "rollback_failed" | "manual_attention" | "canceled";
+            overdue: boolean;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        VerificationList: {
+            verifications: components["schemas"]["VerificationSummary"][];
+            has_more: boolean;
+            next_cursor: string;
+        };
+        VerificationIncreaseLimit: {
+            max_ratio: number;
+            max_increase?: number;
+            /** @enum {string} */
+            severity: "mandatory" | "advisory";
+        };
+        VerificationRestartLimit: {
+            max_delta: number;
+            /** @enum {string} */
+            severity: "mandatory" | "advisory";
+        };
+        VerificationAvailabilityRule: {
+            enabled: boolean;
+            min_available_ratio: number;
+            require_rollout_settled: boolean;
+            /** @enum {string} */
+            severity: "mandatory" | "advisory";
+        };
+        VerificationSignalRule: {
+            signal: string;
+            statistic: string;
+            mode: string;
+            threshold: number;
+            unit?: string;
+            /** @enum {string} */
+            severity: "mandatory" | "advisory";
+        };
+        VerificationRuleSchedule: {
+            /**
+             * Format: int64
+             * @description Nanoseconds.
+             */
+            warm_up: number;
+            /**
+             * Format: int64
+             * @description Nanoseconds.
+             */
+            min_window: number;
+            /**
+             * Format: int64
+             * @description Nanoseconds.
+             */
+            query_step: number;
+            consecutive_pass: number;
+            consecutive_fail: number;
+            /**
+             * Format: int64
+             * @description Nanoseconds.
+             */
+            max_deadline: number;
+            /**
+             * Format: int64
+             * @description Nanoseconds.
+             */
+            max_baseline_age: number;
+        };
+        VerificationRollbackPolicy: {
+            on_failure: boolean;
+            on_timeout: boolean;
+        };
+        /** @description Effective rules sealed into the plan. */
+        VerificationRuleSet: {
+            version: string;
+            memory: components["schemas"]["VerificationIncreaseLimit"];
+            cpu: components["schemas"]["VerificationIncreaseLimit"];
+            restarts: components["schemas"]["VerificationRestartLimit"];
+            availability: components["schemas"]["VerificationAvailabilityRule"];
+            signals?: components["schemas"]["VerificationSignalRule"][];
+            schedule: components["schemas"]["VerificationRuleSchedule"];
+            warning_policy: string;
+            rollback: components["schemas"]["VerificationRollbackPolicy"];
+            metrics_plugin_id?: string;
+            quality_profile?: string;
+        };
+        /** @description Values measured before the change. */
+        VerificationBaseline: {
+            resource_id: string;
+            plugin_id: string;
+            /** Format: date-time */
+            collected_at: string;
+            window: string;
+            resource_version: string;
+            replicas: number;
+            containers: string[] | null;
+            values: {
+                [key: string]: number;
+            } | null;
+            coverage?: {
+                [key: string]: number;
+            } | null;
+            units?: {
+                [key: string]: string;
+            };
+            quality_state: string;
+            digest: string;
+        };
+        VerificationSchedule: {
+            /** Format: date-time */
+            window_start?: string;
+            /** Format: date-time */
+            warm_up_ends?: string;
+            /** Format: date-time */
+            min_window_ends?: string;
+            /** Format: date-time */
+            deadline?: string;
+            /** Format: date-time */
+            next_check?: string;
+            query_step_seconds: number;
+            required_passes: number;
+            required_failures: number;
+            consecutive_passes: number;
+            consecutive_failures: number;
+        };
+        VerificationLimit: {
+            type: string;
+            value: number;
+            exceeded: boolean;
+        };
+        VerificationCheckResult: {
+            id: string;
+            /** @enum {string} */
+            kind: "memory_p95" | "cpu_p95" | "restarts" | "availability" | "evidence_quality" | "signal";
+            /** @enum {string} */
+            severity: "mandatory" | "advisory";
+            /** @enum {string} */
+            status: "pass" | "fail" | "warn" | "inconclusive" | "unavailable";
+            signal?: string;
+            statistic?: string;
+            unit?: string;
+            baseline?: number;
+            observed?: number;
+            limits?: components["schemas"]["VerificationLimit"][];
+            quality?: string;
+            reason_code: string;
+            explanation: string;
+        };
+        VerificationCommand: {
+            /** @enum {string} */
+            name: "cancel" | "reconcile" | "recover";
+            /** @enum {string} */
+            method: "POST";
+            path: string;
+            /** @description JSON the command must be sent with. */
+            body?: {
+                [key: string]: string;
+            };
+            allowed: boolean;
+            /** @enum {string} */
+            reason?: "permission_denied" | "already_dispatched" | "not_unresolved" | "plugin_unavailable" | "worker_busy";
+        };
+        VerificationRestoration: {
+            status: string;
+            reasons: string[];
+            /** Format: date-time */
+            checked_at: string;
+        };
+        Verification: components["schemas"]["VerificationSummary"] & {
+            has_plan: boolean;
+            plan_intact: boolean;
+            plan_digest?: string;
+            metrics_plugin_id?: string;
+            query_versions?: {
+                [key: string]: string;
+            };
+            rules?: components["schemas"]["VerificationRuleSet"];
+            baseline?: components["schemas"]["VerificationBaseline"];
+            schedule?: components["schemas"]["VerificationSchedule"];
+            /** @enum {string} */
+            checks_from: "conclusion" | "latest_attempt" | "last_failure" | "result" | "none";
+            checks: components["schemas"]["VerificationCheckResult"][];
+            /** Format: date-time */
+            checked_at?: string;
+            summary: string;
+            rollback_decision?: components["schemas"]["RollbackDecision"];
+            restoration?: components["schemas"]["VerificationRestoration"];
+            commands: components["schemas"]["VerificationCommand"][];
+            /** @description Zero once nothing changes without an operator. */
+            poll_after_seconds: number;
+        };
+        VerificationAttempt: {
+            run_attempt: number;
+            /** Format: int64 */
+            slot: number;
+            /** Format: date-time */
+            collected_at: string;
+            collection: string;
+            /** @enum {string} */
+            outcome: "pending" | "collecting" | "passed" | "warning" | "failed" | "inconclusive" | "unavailable" | "canceled" | "expired" | "rolled_back";
+            counted: boolean;
+            note?: string;
+            checks: components["schemas"]["VerificationCheckResult"][];
+        };
+        VerificationAttemptList: {
+            attempts: components["schemas"]["VerificationAttempt"][];
+            has_more: boolean;
+            next_cursor: string;
+        };
+        VerificationOutcomes: {
+            completed_changes: number;
+            verified_changes: number;
+            warning_changes: number;
+            rolled_back_changes: number;
+            rollback_failed_changes: number;
+            /** @description Stopped for an operator with the change possibly in place. */
+            unresolved_changes: number;
+            /** @description Percent of completed_changes. */
+            rollback_rate: number;
+            /** Format: date-time */
+            since?: string;
+            /** Format: date-time */
+            until?: string;
+        };
+        VerificationHealth: {
+            /** @enum {string} */
+            status: "disabled" | "unavailable" | "degraded" | "idle" | "healthy";
+            problems: ("overdue_work" | "rollback_failed" | "unhealthy_changes" | "metrics_unavailable" | "metrics_degraded")[];
+            pending: number;
+            verifying: number;
+            overdue: number;
+            /** Format: date-time */
+            oldest_pending_at?: string;
+            manual_attention: number;
+            rollback_failed: number;
+            runs_ended: number;
+            runs_failed: number;
+            runs_inconclusive: number;
+            /** @description Percent of runs_ended. */
+            failure_rate: number;
+            /** @description Percent of runs_ended. */
+            inconclusive_rate: number;
+        };
         Stats: {
             projected_savings_monthly: number;
             verified_savings_monthly: number;
             pending_approvals: number;
+            /** @description Percent: rolled_back_changes of completed_changes. Zero when nothing has completed. */
             rollback_rate: number;
             open_recommendations: number;
             executed_actions: number;
+            /** @description Distinct jobs that applied a change and that the worker finished or handed to an operator. */
+            completed_changes: number;
+            /** @description Completed changes that passed every check. Warnings are excluded. */
+            verified_changes: number;
+            /** @description Completed changes whose original state was restored. */
+            rolled_back_changes: number;
         };
         PolicySummary: {
             id: string;
@@ -3228,6 +3595,8 @@ export interface components {
             code: string;
             retryable: boolean;
             retry_after_seconds: number;
+            /** @description Name of the configured identity a provider refused. Never a credential. */
+            identity?: string;
         };
         PluginInstanceStatus: {
             provider_failure?: components["schemas"]["ProviderFailureDetails"];
@@ -4326,6 +4695,168 @@ export interface operations {
             200: components["responses"]["JobsResponse"];
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listVerifications: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                /** @description Whether the worker still has work for the job. */
+                active?: boolean;
+                resource_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List verifications. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationList"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getVerificationHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read verifier health. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationHealth"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getVerificationOutcomes: {
+        parameters: {
+            query?: {
+                resource_id?: string;
+                environment?: string;
+                account?: string;
+                since?: string;
+                until?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Completed changes in the scope and window. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationOutcomes"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Read one verification. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Verification"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    listVerificationAttempts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description List observation attempts. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    /** @description Do not cache authenticated responses. */
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VerificationAttemptList"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            405: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };

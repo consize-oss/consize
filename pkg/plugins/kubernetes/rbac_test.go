@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -78,5 +79,38 @@ func TestDiscoveryRBACExamplesAreReadOnlyAndScoped(t *testing.T) {
 				t.Fatal("incomplete RBAC example")
 			}
 		})
+	}
+}
+
+func TestSeparatedRBACExamplesGiveOnlyTheWriterUpdate(t *testing.T) {
+	verbs := func(file string) map[string]bool {
+		data, err := os.ReadFile(filepath.Join("../../../examples/rbac", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, document := range strings.Split(string(data), "\n---\n") {
+			var role rbacv1.Role
+			if err := kyaml.Unmarshal([]byte(document), &role); err != nil {
+				t.Fatal(err)
+			}
+			for _, rule := range role.Rules {
+				for _, resource := range rule.Resources {
+					if resource == "secrets" || strings.Contains(resource, "role") || resource == "*" {
+						t.Fatalf("%s grants %s", file, resource)
+					}
+				}
+				for _, verb := range rule.Verbs {
+					out[verb] = true
+				}
+			}
+		}
+		return out
+	}
+	if got := verbs("kubernetes-read.yaml"); !reflect.DeepEqual(got, map[string]bool{"get": true, "list": true, "watch": true}) {
+		t.Fatalf("reader verbs %v", got)
+	}
+	if got := verbs("kubernetes-write.yaml"); !reflect.DeepEqual(got, map[string]bool{"get": true, "update": true}) {
+		t.Fatalf("writer verbs %v", got)
 	}
 }

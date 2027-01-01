@@ -38,6 +38,15 @@ fixtures; the harness never approves production writes or replaces a host runtim
 integration test. Run `go test -v ./...` for a readable subtest report in local
 development and CI.
 
+Action plugins must also pass `contracttest.CheckProviderIdentities`, for any
+provider. A connection reads with its read identity and writes with a separately
+configured write identity; without one it refuses to dispatch. A provider refusal
+is returned as a `RuntimeError` that `plugin.ProviderDenied` recognizes, naming
+the identity, after exactly one write attempt. For AWS that means a read-only
+discovery and metrics role plus a role limited to exact actions and ARNs; for a
+database, an account limited to the required metrics or metadata plus one limited
+to the target objects. Consize ships only the Kubernetes implementation.
+
 `pkg/plugin/safelog.Fields` returns a detached, bounded map for structured logs.
 It redacts common credential keys recursively and drops unknown Go values without
 calling custom string or JSON methods. Do not pass raw request bodies, provider

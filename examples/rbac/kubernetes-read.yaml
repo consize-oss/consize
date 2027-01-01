@@ -1,0 +1,41 @@
+# The read identity for one namespace: discovery, planning, preflight reads and
+# verification. It cannot change anything. See docs/reference/kubernetes-access.md.
+# Replace the namespace before applying.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: consize-reader
+  namespace: consize-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: consize-read
+  namespace: example-app
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list"]
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources: ["verticalpodautoscalers"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: consize-read
+  namespace: example-app
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: consize-read
+subjects:
+  - kind: ServiceAccount
+    name: consize-reader
+    namespace: consize-system

@@ -131,6 +131,12 @@ absence thresholds. Scheduling is off by default. See
 [continuous discovery](continuous-discovery.md) for manual rescans, scope safety,
 recovery, lifecycle semantics and limits.
 
+## Kubernetes write identity
+
+`kubernetes.write_auth` (`kubeconfig`, optional `context`) is required to apply
+or roll back a change. Without it the connection is read-only. See
+[read and write identities](kubernetes-access.md#read-and-write-identities).
+
 ## Kubernetes discovery credentials
 
 `kubernetes.discovery_auth` optionally selects a separate read-only kubeconfig
