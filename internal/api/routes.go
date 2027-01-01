@@ -70,6 +70,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
 		{pattern: "/api/plugins", needs: get(read), handler: s.handlePlugins},
 
+		{pattern: "/api/onboarding", needs: get(integrations), handler: readOnly(s.handleOnboarding)},
 		{pattern: "/api/discovery", needs: post(discover), handler: s.handleDiscovery},
 		{pattern: "/api/discovery/runs", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleDiscoveryRuns},
 		{pattern: "/api/evidence/collections", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleCollections},

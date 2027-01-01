@@ -186,6 +186,22 @@ paths:
         '405': {$ref: '#/components/responses/ErrorResponse'}
         '409': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/onboarding:
+    get:
+      tags: [Product]
+      operationId: getOnboarding
+      x-consize-access: integrations.manage
+      summary: Read how far the first connection has got
+      description: Requires the integrations.manage permission. Read from provider health and stored discovery runs on every request. A changed discovery scope counts as not yet discovered. Provider credentials and endpoints are not returned.
+      responses:
+        '200':
+          description: Connection and first discovery progress.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/Onboarding'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '405': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/discovery:
     post:
       tags: [Product]
@@ -3809,6 +3825,53 @@ components:
         assessment: {$ref: '#/components/schemas/EvidenceQualityAssessment'}
         pruned: {type: boolean}
 
+    Onboarding:
+      type: object
+      required: [metrics, infrastructure, first_discovery_completed]
+      properties:
+        metrics:
+          type: object
+          required: [connected, sources]
+          properties:
+            connected: {type: boolean, description: At least one metrics provider is healthy or degraded.}
+            sources:
+              type: array
+              items:
+                type: object
+                required: [plugin_id, status]
+                properties:
+                  plugin_id: {type: string}
+                  status: {type: string, enum: [healthy, degraded, unavailable]}
+        infrastructure:
+          type: object
+          required: [connected, sources]
+          properties:
+            connected: {type: boolean, description: At least one discovery provider is healthy or degraded.}
+            sources:
+              type: array
+              items:
+                type: object
+                required: [plugin_id, status, scope, scope_digest, discovered]
+                properties:
+                  plugin_id: {type: string}
+                  status: {type: string, enum: [healthy, degraded, unavailable]}
+                  scope:
+                    type: object
+                    description: Configured scope, not what has been read.
+                    additionalProperties: {type: string}
+                  scope_digest: {type: string}
+                  discovered: {type: boolean, description: A run completed for this exact scope.}
+                  last_run:
+                    type: object
+                    required: [id, state, requested_at, resources]
+                    properties:
+                      id: {type: string}
+                      state: {type: string, enum: [pending, running, retry_wait, succeeded, failed]}
+                      error_code: {type: string}
+                      requested_at: {type: string, format: date-time}
+                      finished_at: {type: string, format: date-time}
+                      resources: {type: integer, minimum: 0}
+        first_discovery_completed: {type: boolean}
     DiscoveryRun:
       type: object
       required: [id, plugin_id, scope, scope_digest, scope_key, requested_at, actor, trigger, state, health, attempts, max_attempts, fence, history, next_run, created_at, updated_at, stale_after, tombstone_after, resource_ids, reconciliation]
