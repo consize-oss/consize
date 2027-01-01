@@ -113,7 +113,8 @@ Everyone else receives the same events without those details, and without those 
 | `sign_in.succeeded` | security | CON-93 |
 | `sign_in.failed` | security | CON-93 |
 | `sign_in.mfa_failed` | security | CON-104 |
-| `sign_in.rate_limited` | security | CON-94 |
+| `sign_in.rate_limited` | security | identity store |
+| `sign_in.limit_cleared` | security | identity store |
 | `session.signed_out` | security | API |
 | `session.revoked` | security | identity store |
 | `mfa.factor_added` | security | identity store |

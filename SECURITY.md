@@ -31,7 +31,8 @@ Read these before deploying v0.3.
 - **The bundled UI cannot send a token** or show who is signed in.
 - **`GET /api/health` is public and detailed.** It reports plugins and their
   configuration diagnostics, storage details, record counts and error text.
-- **No TLS and no request rate limiting** in the server.
+- **No TLS and no general request rate limiting** in the server. Attempts to
+  sign in, confirm your identity or complete setup are limited.
 - **The audit history is not tamper-proof.**
 - **No published v0.3 container image or Helm chart.**
 

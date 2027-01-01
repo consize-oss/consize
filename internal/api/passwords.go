@@ -106,6 +106,17 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		refuseNoLocalSignIn.write(w)
 		return
 	}
+	// Counted before the account is looked up, so an unknown one is treated
+	// the same way.
+	try, ok := s.beginAttempt(w, r, s.limits.SignIn(store.AttemptIdentifier(in.Identifier), s.source(r)))
+	if !ok {
+		return
+	}
+	fail = func(err error) {
+		try.dropped()
+		slog.Error("sign-in unavailable", "error", err)
+		refuseUnavailable.write(w)
+	}
 	user, err := s.identities.FindUser(ctx, in.Identifier)
 	known := err == nil
 	if errors.Is(err, store.ErrIdentityNotFound) {
@@ -170,6 +181,7 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
+	try.succeeded()
 	s.upgradePassword(ctx, credential, in.Password)
 	connection := s.transport.Describe(r)
 	s.endReplacedSession(r, connection)
@@ -244,7 +256,14 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		partialRefusals[session.MFARequired].write(w)
 		return
 	}
+	try, ok := s.beginAttempt(w, r, s.limits.Confirm(user.ID, c.session.Session.ID))
+	if !ok {
+		return
+	}
 	_, correct, err := s.checkPassword(ctx, user.ID, in.Password)
+	if err != nil || correct {
+		defer try.settle(correct)
+	}
 	if err != nil {
 		fail(err)
 		return
@@ -327,7 +346,14 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request, c 
 		writeViolations(w, violation{Field: "new_password", Message: problem})
 		return
 	}
+	try, ok := s.beginAttempt(w, r, s.limits.Confirm(user.ID, c.session.Session.ID))
+	if !ok {
+		return
+	}
 	correct, err := s.hasher.Verify(ctx, credential.Hash, in.Current)
+	if err != nil || correct {
+		defer try.settle(correct)
+	}
 	if err != nil {
 		fail(err)
 		return

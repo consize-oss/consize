@@ -177,6 +177,7 @@ func TestFailedSignInsTakeComparableTime(t *testing.T) {
 	cases := []string{"viewer", "nobody", "disabled", "sso"}
 	times := map[string][]time.Duration{}
 	for range 9 {
+		clear(st.Limits)
 		for _, identifier := range cases {
 			started := time.Now()
 			refused(t, identifier, do(s, signInRequest(identifier, phraseB)), 401, "invalid_credentials")
