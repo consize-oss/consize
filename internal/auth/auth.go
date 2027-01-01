@@ -17,10 +17,19 @@ const (
 	RoleAdmin    = "admin"
 )
 
+// Identity kinds. Local is the loopback mode with authentication off, where
+// the one person at the machine holds every permission.
+const (
+	KindToken = "token"
+	KindLocal = "local"
+)
+
 type TokenConfig struct {
 	Subject  string `json:"subject"`
 	Role     string `json:"role"`
 	TokenEnv string `json:"token_env"`
+	// CanApprove adds the approval permission to an operator.
+	CanApprove bool `json:"can_approve,omitempty"`
 }
 
 type Config struct {
@@ -29,8 +38,10 @@ type Config struct {
 }
 
 type Identity struct {
-	Subject string `json:"subject"`
-	Role    string `json:"role"`
+	Subject    string `json:"subject"`
+	Role       string `json:"role"`
+	Kind       string `json:"kind"`
+	CanApprove bool   `json:"can_approve,omitempty"`
 }
 
 type credential struct {
@@ -58,6 +69,9 @@ func New(cfg Config) (*Authorizer, error) {
 		if strings.TrimSpace(token.Subject) == "" || !validRole(token.Role) || strings.TrimSpace(token.TokenEnv) == "" {
 			return nil, errors.New("auth tokens require subject, valid role, and token_env")
 		}
+		if token.CanApprove && !grantableApproval(token.Role) && token.Role != RoleAdmin {
+			return nil, fmt.Errorf("auth subject %q: can_approve requires the operator role", token.Subject)
+		}
 		if seen[token.Subject] {
 			return nil, fmt.Errorf("duplicate auth subject %q", token.Subject)
 		}
@@ -66,14 +80,14 @@ func New(cfg Config) (*Authorizer, error) {
 			return nil, fmt.Errorf("auth token environment variable %s is missing or too short", token.TokenEnv)
 		}
 		seen[token.Subject] = true
-		a.credentials = append(a.credentials, credential{identity: Identity{Subject: token.Subject, Role: token.Role}, hash: sha256.Sum256([]byte(value))})
+		a.credentials = append(a.credentials, credential{identity: Identity{Subject: token.Subject, Role: token.Role, Kind: KindToken, CanApprove: token.CanApprove}, hash: sha256.Sum256([]byte(value))})
 	}
 	return a, nil
 }
 
 func (a *Authorizer) Authenticate(r *http.Request) (Identity, error) {
 	if !a.enabled {
-		return Identity{Subject: "local-operator", Role: RoleAdmin}, nil
+		return Identity{Subject: "local-operator", Role: RoleAdmin, Kind: KindLocal}, nil
 	}
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") || strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")) == "" {
@@ -88,16 +102,10 @@ func (a *Authorizer) Authenticate(r *http.Request) (Identity, error) {
 	return Identity{}, errors.New("invalid bearer token")
 }
 
-func (a *Authorizer) Authorize(r *http.Request, requiredRole string) (*http.Request, Identity, error) {
-	identity, err := a.Authenticate(r)
-	if err != nil {
-		return r, Identity{}, err
-	}
-	if roleRank(identity.Role) < roleRank(requiredRole) {
-		return r, identity, fmt.Errorf("role %s is required", requiredRole)
-	}
-	ctx := context.WithValue(r.Context(), contextKey{}, identity)
-	return r.WithContext(ctx), identity, nil
+// WithIdentity records who is making the request. Only the authorization
+// layer may call it, after Authenticate.
+func WithIdentity(ctx context.Context, identity Identity) context.Context {
+	return context.WithValue(ctx, contextKey{}, identity)
 }
 
 func FromContext(ctx context.Context) (Identity, bool) {
@@ -105,23 +113,7 @@ func FromContext(ctx context.Context) (Identity, bool) {
 	return identity, ok
 }
 
-// Satisfies reports whether a caller holding role may use a route that needs
-// required.
-func Satisfies(role, required string) bool {
-	return roleRank(required) > 0 && roleRank(role) >= roleRank(required)
-}
-
-func validRole(role string) bool { return roleRank(role) > 0 }
-
-func roleRank(role string) int {
-	switch role {
-	case RoleViewer:
-		return 1
-	case RoleOperator:
-		return 2
-	case RoleAdmin:
-		return 3
-	default:
-		return 0
-	}
+func validRole(role string) bool {
+	_, ok := rolePermissions[role]
+	return ok
 }

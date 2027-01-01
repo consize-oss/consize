@@ -15,8 +15,8 @@ import (
 	"github.com/consize-oss/consize/pkg/plugin"
 )
 
-// referenceRow matches a route row such as "| GET | `/api/jobs` | viewer |".
-var referenceRow = regexp.MustCompile("(?m)^\\| (GET|POST|PUT|PATCH|DELETE) \\| `(/api/[^`]*)` \\| (public|viewer|operator|admin) \\|")
+// referenceRow matches a route row such as "| GET | `/api/jobs` | `read` |".
+var referenceRow = regexp.MustCompile("(?m)^\\| (GET|POST|PUT|PATCH|DELETE) \\| `(/api/[^`]*)` \\| (public|`[a-z.]+`) \\|")
 
 // docs/reference/api.md states who may call each route. Hold it to the running
 // server and the OpenAPI contract so it cannot drift back into fiction.
@@ -25,20 +25,12 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	contract, err := os.ReadFile("../../openapi/openapi.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A planned operation is not served, so the page must not offer it.
 	operations := map[string]bool{}
-	path := ""
-	for _, line := range strings.Split(strings.ReplaceAll(string(contract), "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "  /"):
-			path = strings.TrimSuffix(strings.TrimSpace(line), ":")
-		case line != "" && !strings.HasPrefix(line, " "):
-			path = ""
-		case path != "" && regexp.MustCompile(`^    (get|post|put|patch|delete):$`).MatchString(line):
-			operations[strings.ToUpper(strings.Trim(line, " :"))+" "+path] = true
+	_, contract := loadContract(t)
+	for _, o := range contract {
+		if !o.planned() {
+			operations[o.String()] = true
 		}
 	}
 
@@ -91,7 +83,7 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 		}
 	}
 	for _, row := range rows {
-		method, documented, required := row[1], row[2], row[3]
+		method, documented, required := row[1], row[2], strings.Trim(row[3], "`")
 		t.Run(method+" "+documented, func(t *testing.T) {
 			if !operations[method+" "+documented] {
 				t.Fatal("not in openapi/openapi.yaml")
@@ -107,8 +99,11 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			if anonymous != http.StatusUnauthorized {
 				t.Fatalf("anonymous request: %d", anonymous)
 			}
+			if !auth.Permission(required).Valid() {
+				t.Fatalf("unknown permission %s", required)
+			}
 			for _, role := range roles {
-				allowed := rank(role) >= rank(required)
+				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required))
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
 				if allowed == refused {
@@ -125,8 +120,4 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			}
 		})
 	}
-}
-
-func rank(role string) int {
-	return map[string]int{auth.RoleViewer: 1, auth.RoleOperator: 2, auth.RoleAdmin: 3}[role]
 }

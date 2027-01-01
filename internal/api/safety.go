@@ -155,19 +155,6 @@ var nextSteps = map[string]string{
 	"policy_recommend_only":         "Policy allows advice only; apply the change outside Consize if appropriate.",
 }
 
-func (s *Server) registerSafety(mux *http.ServeMux) {
-	mux.HandleFunc("/api/policies", s.protect(auth.RoleViewer, method(http.MethodGet, s.handlePolicies)))
-	mux.HandleFunc("/api/policies/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handlePolicy)))
-	mux.HandleFunc("/api/policies/validate", s.protect(auth.RoleAdmin, method(http.MethodPost, s.handlePolicyValidate)))
-	mux.HandleFunc("/api/policies/reload", s.protect(auth.RoleAdmin, method(http.MethodPost, s.handlePolicyReload)))
-	mux.HandleFunc("/api/recommendations/{id}/safety", s.protect(auth.RoleViewer, method(http.MethodGet, s.handleSafety)))
-	mux.HandleFunc("/api/recommendations/{id}/evaluate", s.protect(auth.RoleOperator, method(http.MethodPost, s.handleEvaluate)))
-	mux.HandleFunc("/api/recommendations/{id}/preflight", s.protect(auth.RoleOperator, method(http.MethodPost, s.handlePreflightStart)))
-	mux.HandleFunc("/api/recommendations/{id}/preflights", s.protect(auth.RoleViewer, method(http.MethodGet, s.handlePreflightList)))
-	mux.HandleFunc("/api/preflights/{id}", s.protect(auth.RoleViewer, method(http.MethodGet, s.handlePreflight)))
-	mux.HandleFunc("/api/preflights/{id}/cancel", s.protect(auth.RoleOperator, method(http.MethodPost, s.handlePreflightCancel)))
-}
-
 func method(want string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != want {

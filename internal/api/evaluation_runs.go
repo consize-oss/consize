@@ -27,13 +27,6 @@ type EvaluationBusy struct {
 	RunID string `json:"run_id"`
 }
 
-func (s *Server) evaluationRunRole(r *http.Request) string {
-	if r.Method == http.MethodGet {
-		return auth.RoleViewer
-	}
-	return auth.RoleOperator
-}
-
 func (s *Server) handleEvaluationRuns(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	switch r.Method {

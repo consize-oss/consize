@@ -120,7 +120,7 @@ func phaseJob(i int) store.Job {
 }
 
 func TestVerificationFixtures(t *testing.T) {
-	may := func(role string) bool { return auth.Satisfies(auth.RoleAdmin, role) }
+	may := auth.Identity{Role: auth.RoleAdmin}.Can
 	views := map[string]VerificationView{}
 	for i, c := range phaseCases {
 		view := buildVerificationView(phaseJob(i), nil, fixtureClock, may, false)
@@ -160,9 +160,7 @@ func TestVerificationFixtures(t *testing.T) {
 }
 
 func TestVerificationCommandsFollowRoleStateAndLease(t *testing.T) {
-	as := func(role string) func(string) bool {
-		return func(required string) bool { return auth.Satisfies(role, required) }
-	}
+	as := func(role string) func(auth.Permission) bool { return auth.Identity{Role: role}.Can }
 	queued := phaseJob(0)
 	leased := phaseJob(0)
 	leased.Lease = &store.JobLease{Owner: "w", Until: fixtureClock.Add(time.Minute)}
@@ -174,9 +172,9 @@ func TestVerificationCommandsFollowRoleStateAndLease(t *testing.T) {
 		want map[string]string
 	}{
 		{"viewer", queued, auth.RoleViewer, map[string]string{"cancel": "permission_denied", "reconcile": "permission_denied", "recover": "permission_denied"}},
-		{"operator", queued, auth.RoleOperator, map[string]string{"cancel": "allowed", "reconcile": "not_unresolved", "recover": "permission_denied"}},
+		{"operator", queued, auth.RoleOperator, map[string]string{"cancel": "allowed", "reconcile": "not_unresolved", "recover": "not_unresolved"}},
 		{"leased", leased, auth.RoleAdmin, map[string]string{"cancel": "worker_busy", "reconcile": "not_unresolved", "recover": "not_unresolved"}},
-		{"unresolved", unresolved, auth.RoleOperator, map[string]string{"cancel": "already_dispatched", "reconcile": "allowed", "recover": "permission_denied"}},
+		{"unresolved", unresolved, auth.RoleOperator, map[string]string{"cancel": "already_dispatched", "reconcile": "allowed", "recover": "allowed"}},
 		{"unresolved admin", unresolved, auth.RoleAdmin, map[string]string{"cancel": "already_dispatched", "reconcile": "allowed", "recover": "allowed"}},
 		{"unknown role", unresolved, "owner", map[string]string{"cancel": "permission_denied", "reconcile": "permission_denied", "recover": "permission_denied"}},
 	} {
@@ -332,7 +330,7 @@ func TestWorkerThatStopsIsOverdueBeforeTheDeadline(t *testing.T) {
 func TestRestorationScheduleAndUnusablePlugin(t *testing.T) {
 	job := phaseJob(15)
 	job.Verification.Wait = "5m"
-	may := func(string) bool { return true }
+	may := func(auth.Permission) bool { return true }
 	view := buildVerificationView(job, nil, fixtureClock, may, false)
 	if view.Schedule == nil || !view.Schedule.Deadline.Equal(job.Deadline) || !view.Schedule.MinWindowEnds.Equal(job.WindowStart.Add(5*time.Minute)) {
 		t.Fatalf("restoration schedule: %+v", view.Schedule)

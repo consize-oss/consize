@@ -292,11 +292,11 @@ func optionalTime(at time.Time) *time.Time {
 
 // verificationCommands mirrors what the recommendation routes accept. The
 // identifier on those routes is the job ID.
-func verificationCommands(job store.Job, now time.Time, may func(role string) bool, unrecoverable bool) []VerificationCommand {
-	command := func(name, role, refusal string) VerificationCommand {
+func verificationCommands(job store.Job, now time.Time, may func(auth.Permission) bool, unrecoverable bool) []VerificationCommand {
+	command := func(name, refusal string) VerificationCommand {
 		c := VerificationCommand{Name: name, Method: http.MethodPost, Path: fmt.Sprintf("/api/recommendations/%d/%s", job.ID, name)}
 		switch {
-		case !may(role):
+		case !may(auth.PermissionRecoverChanges):
 			c.Reason = "permission_denied"
 		case refusal != "":
 			c.Reason = refusal
@@ -316,11 +316,11 @@ func verificationCommands(job store.Job, now time.Time, may func(role string) bo
 	if job.State != "manual_intervention" {
 		unresolved = "not_unresolved"
 	}
-	recover := command("recover", auth.RoleAdmin, unresolved)
+	recover := command("recover", unresolved)
 	recover.Body = map[string]string{"mode": "approved"}
 	return []VerificationCommand{
-		command("cancel", auth.RoleOperator, cancel),
-		command("reconcile", auth.RoleOperator, unresolved),
+		command("cancel", cancel),
+		command("reconcile", unresolved),
 		recover,
 	}
 }
@@ -353,7 +353,7 @@ func nextObservation(job store.Job, run verification.Run) time.Time {
 }
 
 // buildVerificationView describes a job. latest is its newest attempt, if any.
-func buildVerificationView(job store.Job, latest *store.VerificationAttempt, now time.Time, may func(role string) bool, unrecoverable bool) VerificationView {
+func buildVerificationView(job store.Job, latest *store.VerificationAttempt, now time.Time, may func(auth.Permission) bool, unrecoverable bool) VerificationView {
 	view := VerificationView{
 		VerificationSummary: summarizeVerification(job, now),
 		ChecksFrom:          "none", Checks: []verification.CheckResult{},
@@ -514,7 +514,7 @@ func (s *Server) verificationJob(w http.ResponseWriter, r *http.Request) (store.
 		writeError(w, http.StatusServiceUnavailable, "job store unavailable")
 		return nil, store.Job{}, false
 	}
-	id, err := strconv.ParseInt(r.PathValue("job_id"), 10, 64)
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id < 1 {
 		writeError(w, http.StatusNotFound, "job not found")
 		return nil, store.Job{}, false
@@ -560,8 +560,7 @@ func (s *Server) handleVerification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	identity, _ := auth.FromContext(r.Context())
-	may := func(role string) bool { return auth.Satisfies(identity.Role, role) }
-	writeJSON(w, http.StatusOK, buildVerificationView(job, latest, s.verificationNow().UTC(), may, s.controller != nil && s.controller.RecoveryBlocker(job) != nil))
+	writeJSON(w, http.StatusOK, buildVerificationView(job, latest, s.verificationNow().UTC(), identity.Can, s.controller != nil && s.controller.RecoveryBlocker(job) != nil))
 }
 
 func attemptView(a store.VerificationAttempt) VerificationAttemptView {

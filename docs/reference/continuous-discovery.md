@@ -71,7 +71,7 @@ curl --fail-with-body \
 ```
 
 Use `plugin_id=kubernetes-action` instead of `id` for its latest 100 runs, or omit
-both for the latest 100 globally. These reads require admin authorization and
+both for the latest 100 globally. These reads require the `discovery.run` permission and
 return `Cache-Control: no-store`. The record includes scope/digest, attempts,
 lease, next-run time, safe error code, scan completeness, resource IDs and counts
 of stale/deleted transitions. Run health is `pending`, `running`, `healthy`,

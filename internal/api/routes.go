@@ -1,0 +1,179 @@
+package api
+
+import (
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/pkg/plugin"
+)
+
+// needs maps each method a route serves to the permission it requires.
+type needs map[string]auth.Permission
+
+// route is one API path. It is either public or declares a permission for
+// every method it serves; validateRoutes refuses anything else at startup.
+type route struct {
+	pattern string
+	needs   needs
+	public  bool
+	handler http.HandlerFunc
+}
+
+func get(p auth.Permission) needs  { return needs{http.MethodGet: p} }
+func post(p auth.Permission) needs { return needs{http.MethodPost: p} }
+
+// routes is the complete API. A handler is reachable only from here. Checks
+// are instance-wide: no permission is limited to an environment or resource.
+func (s *Server) routes() []route {
+	const (
+		read         = auth.PermissionRead
+		discover     = auth.PermissionRunDiscovery
+		review       = auth.PermissionReviewRecommendations
+		change       = auth.PermissionRequestChanges
+		recovery     = auth.PermissionRecoverChanges
+		policies     = auth.PermissionManagePolicies
+		integrations = auth.PermissionManageIntegrations
+	)
+	readOnly := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodGet, h) }
+	write := func(h http.HandlerFunc) http.HandlerFunc { return method(http.MethodPost, h) }
+	return []route{
+		{pattern: "/api/health", public: true, handler: s.handleHealth},
+		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
+		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
+		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
+		{pattern: "/api/plugins", needs: get(read), handler: s.handlePlugins},
+
+		{pattern: "/api/discovery", needs: post(discover), handler: s.handleDiscovery},
+		{pattern: "/api/discovery/runs", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleDiscoveryRuns},
+		{pattern: "/api/evidence/collections", needs: needs{http.MethodGet: discover, http.MethodPost: discover}, handler: s.handleCollections},
+		// Assessing quality queries the metrics provider, so it is a task and not a read.
+		{pattern: "/api/evidence/quality", needs: get(discover), handler: s.handleEvidenceQuality},
+
+		{pattern: "/api/recommendations", needs: get(read), handler: s.handleRecommendationList},
+		{pattern: "/api/recommendations/generate", needs: post(review), handler: s.handleGenerateRecommendation},
+		{pattern: "/api/recommendations/{id}", needs: get(read), handler: readOnly(s.handleRecommendationDetail)},
+		{pattern: "/api/recommendations/{id}/accept", needs: post(review), handler: write(s.handleAccept)},
+		{pattern: "/api/recommendations/{id}/reject", needs: post(review), handler: write(s.handleReject)},
+		{pattern: "/api/recommendations/{id}/regenerate", needs: post(review), handler: write(s.handleRegenerate)},
+		{pattern: "/api/evaluation-runs", needs: needs{http.MethodGet: read, http.MethodPost: review}, handler: s.handleEvaluationRuns},
+		{pattern: "/api/evaluation-runs/{id}", needs: get(read), handler: readOnly(s.handleEvaluationRun)},
+
+		{pattern: "/api/recommendations/{id}/safety", needs: get(read), handler: readOnly(s.handleSafety)},
+		{pattern: "/api/recommendations/{id}/evaluate", needs: post(review), handler: write(s.handleEvaluate)},
+		{pattern: "/api/recommendations/{id}/preflight", needs: post(review), handler: write(s.handlePreflightStart)},
+		{pattern: "/api/recommendations/{id}/preflights", needs: get(read), handler: readOnly(s.handlePreflightList)},
+		{pattern: "/api/preflights/{id}", needs: get(read), handler: readOnly(s.handlePreflight)},
+		{pattern: "/api/preflights/{id}/cancel", needs: post(review), handler: write(s.handlePreflightCancel)},
+
+		// A plan is a dry run. Only execute starts a change; the last three
+		// stop, settle or undo one that was already started.
+		{pattern: "/api/recommendations/{id}/plan", needs: post(review), handler: s.recommendationAction("plan")},
+		{pattern: "/api/recommendations/{id}/execute", needs: post(change), handler: s.recommendationAction("execute")},
+		{pattern: "/api/recommendations/{id}/cancel", needs: post(recovery), handler: s.recommendationAction("cancel")},
+		{pattern: "/api/recommendations/{id}/recover", needs: post(recovery), handler: s.recommendationAction("recover")},
+		{pattern: "/api/recommendations/{id}/reconcile", needs: post(recovery), handler: s.recommendationAction("reconcile")},
+
+		{pattern: "/api/policies", needs: get(read), handler: readOnly(s.handlePolicies)},
+		{pattern: "/api/policies/{id}", needs: get(read), handler: readOnly(s.handlePolicy)},
+		{pattern: "/api/policies/validate", needs: post(policies), handler: write(s.handlePolicyValidate)},
+		{pattern: "/api/policies/reload", needs: post(policies), handler: write(s.handlePolicyReload)},
+
+		{pattern: "/api/actions", needs: get(read), handler: s.handleActions},
+		{pattern: "/api/action-records", needs: get(read), handler: s.handleActionRecords},
+		{pattern: "/api/jobs", needs: get(read), handler: s.handleJobs},
+		{pattern: "/api/verifications", needs: get(read), handler: readOnly(s.handleVerifications)},
+		{pattern: "/api/verifications/outcomes", needs: get(read), handler: readOnly(s.handleVerificationOutcomes)},
+		{pattern: "/api/verifications/health", needs: get(read), handler: readOnly(s.handleVerificationHealth)},
+		{pattern: "/api/verifications/{id}", needs: get(read), handler: readOnly(s.handleVerification)},
+		{pattern: "/api/verifications/{id}/attempts", needs: get(read), handler: readOnly(s.handleVerificationAttempts)},
+		{pattern: "/api/audit", needs: get(read), handler: s.handleAudit},
+		{pattern: "/api/audit/export", needs: get(read), handler: s.handleAuditExport},
+		{pattern: "/api/audit/health", needs: get(read), handler: s.handleAuditHealth},
+		{pattern: "/api/audit/integrity", needs: get(read), handler: s.handleAuditIntegrity},
+	}
+}
+
+// validateRoutes refuses a route table that leaves access undecided.
+func validateRoutes(routes []route) error {
+	seen := map[string]bool{}
+	for _, rt := range routes {
+		switch {
+		case rt.pattern == "" || rt.handler == nil:
+			return fmt.Errorf("route %q needs a pattern and a handler", rt.pattern)
+		case seen[rt.pattern]:
+			return fmt.Errorf("route %s is declared twice", rt.pattern)
+		case rt.public && len(rt.needs) > 0:
+			return fmt.Errorf("route %s is public and also declares permissions", rt.pattern)
+		case !rt.public && len(rt.needs) == 0:
+			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
+		}
+		seen[rt.pattern] = true
+		for verb, permission := range rt.needs {
+			if !permission.Valid() {
+				return fmt.Errorf("route %s %s has unknown permission %q", verb, rt.pattern, permission)
+			}
+			if verb != http.MethodGet && permission == auth.PermissionRead {
+				return fmt.Errorf("route %s %s can change state and must need more than %q", verb, rt.pattern, permission)
+			}
+		}
+	}
+	return nil
+}
+
+// protect authenticates the caller, then checks the permission the route
+// declares for this method. Identity comes only from the credential.
+func (s *Server) protect(rt route) http.HandlerFunc {
+	methods := make([]string, 0, len(rt.needs))
+	for verb := range rt.needs {
+		methods = append(methods, verb)
+	}
+	slices.Sort(methods)
+	allow := strings.Join(methods, ", ")
+	return s.withCORS(func(w http.ResponseWriter, r *http.Request) {
+		identity, err := s.auth.Authenticate(r)
+		if err != nil {
+			writeConflict(w, http.StatusUnauthorized, "not_signed_in", err.Error())
+			return
+		}
+		ctx := auth.WithIdentity(r.Context(), identity)
+		permission, served := rt.needs[r.Method]
+		if !served {
+			w.Header().Set("Allow", allow)
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if !identity.Can(permission) {
+			s.recordDenial(r.WithContext(ctx), rt.pattern, permission)
+			writeConflict(w, http.StatusForbidden, "permission_denied", fmt.Sprintf("the %s permission is required", permission))
+			return
+		}
+		ctx = plugin.WithInvocation(ctx, plugin.InvocationIdentity{CorrelationID: correlationFromContext(ctx), Actor: identity.Subject})
+		rt.handler(w, r.WithContext(audit.WithActor(ctx, requestActor(ctx))))
+	})
+}
+
+// recordDenial keeps a refused request in the audit history. The request stays
+// refused if the event cannot be stored.
+func (s *Server) recordDenial(r *http.Request, pattern string, permission auth.Permission) {
+	ctx := r.Context()
+	if s.audit == nil {
+		slog.Error("permission denial not audited", "error", "no audit store")
+		return
+	}
+	_, err := s.audit.Append(ctx, audit.Input{
+		Type: "access.denied", Family: audit.FamilyAuthorization, Kind: audit.KindDecision,
+		Actor: requestActor(ctx), Source: "api", CorrelationID: correlationFromContext(ctx),
+		Result: audit.ResultDenied, Severity: audit.SeverityWarning, Visibility: audit.VisibilitySummary,
+		ReasonCode: "permission_denied", Summary: "Request refused: permission required",
+		// The pattern, not the path, so no caller-supplied text is stored.
+		Details: map[string]any{"operation": r.Method + " " + pattern, "permissions": []any{string(permission)}, "http_status": http.StatusForbidden},
+	})
+	if err != nil {
+		slog.Error("permission denial not audited", "error", err)
+	}
+}

@@ -1,6 +1,6 @@
 # Verification API
 
-Read the state of verification and rollback, and the counts built from it. Every route needs the viewer role and answers with `Cache-Control: no-store`. The schema of each response is in `openapi/openapi.yaml`. Example responses for every phase are in `ui/lib/fixtures/verification.ts`. The rules themselves are described in the [verification model](verification.md).
+Read the state of verification and rollback, and the counts built from it. Every route needs the `read` permission and answers with `Cache-Control: no-store`. The schema of each response is in `openapi/openapi.yaml`. Example responses for every phase are in `ui/lib/fixtures/verification.ts`. The rules themselves are described in the [verification model](verification.md).
 
 | Route | Returns |
 |---|---|
@@ -50,11 +50,13 @@ Durations inside `rules.schedule` are nanoseconds. `schedule` gives the times of
 
 `commands` lists the operations for this job. Send only a command with `allowed: true`, with its `body` if it has one. `recover` needs `{"mode":"approved"}`. The command can still be refused: the job may have moved, the resource may have drifted, or policy may block recovery. Those are checked when the command runs.
 
-| Command | Role | Allowed when |
-|---|---|---|
-| `cancel` | operator | Nothing has been sent to the provider. |
-| `reconcile` | operator | The job is unresolved. |
-| `recover` | admin | The job is unresolved. |
+All three need the `changes.recover` permission, which operators and administrators hold.
+
+| Command | Allowed when |
+|---|---|
+| `cancel` | Nothing has been sent to the provider. |
+| `reconcile` | The job is unresolved. |
+| `recover` | The job is unresolved. |
 
 `reason` is `permission_denied`, `already_dispatched`, `not_unresolved`, `plugin_unavailable` or `worker_busy`.
 
