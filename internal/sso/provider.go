@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -30,12 +32,14 @@ const (
 	// A test sign-in can also fail at these.
 	CheckClient   = "client_credential"
 	CheckIdentity = "id_token"
+	CheckExchange = "token_endpoint"
 )
 
 var checkOrder = []string{CheckDNS, CheckTLS, CheckDiscovery, CheckIssuer, CheckFeatures, CheckKeys}
 
 // metadataTTL bounds how long a discovery document is reused. Signing keys are
-// fetched again as soon as a token names one that is not cached.
+// fetched again as soon as a token names one that is not cached, and at least
+// this often.
 const metadataTTL = 10 * time.Minute
 
 // Failure names the check that failed and what to do. It never carries text
@@ -138,9 +142,17 @@ func (p *Provider) getJSON(ctx context.Context, check, address string, into any)
 	if err != nil {
 		return fail(check, "the address is not valid")
 	}
+	var connected atomic.Bool
+	request = request.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
 	response, err := p.client.Do(request)
 	if err != nil {
-		return requestFailure(check, err)
+		failure := requestFailure(check, err)
+		// Without a connection there was no TLS to pass.
+		var named *Failure
+		if check == CheckDiscovery && !connected.Load() && errors.As(failure, &named) && named.Check == check {
+			return fail(CheckTLS, "no connection was established; check the address, port, firewall and TLS setup")
+		}
+		return failure
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -202,6 +214,11 @@ func (p *Provider) checkKeys(ctx context.Context, m metadata) error {
 		} `json:"keys"`
 	}
 	if err := p.getJSON(ctx, CheckKeys, m.JWKSURI, &set); err != nil {
+		// The earlier checks passed, whatever stopped this request.
+		var failure *Failure
+		if errors.As(err, &failure) {
+			return fail(CheckKeys, "the key address failed: "+failure.Message)
+		}
 		return err
 	}
 	for _, k := range set.Keys {
@@ -249,10 +266,9 @@ func (p *Provider) current(ctx context.Context) (metadata, oidc.KeySet, error) {
 	if err != nil {
 		return metadata{}, nil, err
 	}
-	if p.keys == nil || m.JWKSURI != p.meta.JWKSURI {
-		// The key set outlives this request.
-		p.keys = oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), p.client), m.JWKSURI)
-	}
+	// A new set each time, so a key the provider has withdrawn stops being
+	// trusted. It outlives this request.
+	p.keys = oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), p.client), m.JWKSURI)
 	p.meta, p.fetched = m, p.now()
 	return p.meta, p.keys, nil
 }
@@ -300,7 +316,7 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 	if err != nil {
 		var refused *oauth2.RetrieveError
 		if !errors.As(err, &refused) {
-			return Identity{}, requestFailure(CheckDiscovery, err)
+			return Identity{}, fail(CheckExchange, "the token endpoint could not be reached; check that Consize can connect to it")
 		}
 		return Identity{}, fail(CheckClient, "the provider refused the code; check the client ID, client secret and callback address")
 	}

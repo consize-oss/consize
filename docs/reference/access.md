@@ -103,8 +103,8 @@ testing and enabling need authentication within the last 10 minutes.
    flow with PKCE (`S256`).
 2. `PUT /api/settings/sso` with `enabled` false saves a draft. Send the client
    secret as `client_secret`, which is encrypted before it is stored and never
-   returned, or name an environment variable that starts with `CONSIZE_SSO_` in
-   `client_env_variable`.
+   returned, or name in `client_env_variable` an environment variable that
+   `auth.client_credentials` declares for this issuer.
 3. `POST /api/settings/sso/test` reports `dns`, `tls`, `discovery`, `issuer`,
    `features` and `keys` separately.
 4. `POST /api/settings/sso/test-sign-in` returns an address to open. Signing in
@@ -114,9 +114,9 @@ testing and enabling need authentication within the last 10 minutes.
 5. `PUT` again with `enabled` true.
 
 Changing the issuer, client ID, secret, scopes, certificate authority or public
-address returns the provider to draft, so it must be tested again. When a secret
-is changed only in its environment variable, Consize cannot tell: test again
-yourself.
+address returns the provider to draft, so it must be tested again. So does a new
+value in the environment variable, after a restart. A test at a new public
+address does not enable the provider: save with `enabled` true again.
 
 | `check` after a failed test sign-in | Next step |
 |---|---|
@@ -124,6 +124,7 @@ yourself.
 | `state` | The attempt was used, expired or started in another session: start again |
 | `provider` | The provider reported an error: check the client's settings there |
 | `client_credential` | Check the client ID, secret and callback address |
+| `token_endpoint` | Check that Consize can connect to the provider's token endpoint |
 | `id_token` | Check the client ID, the provider's signing keys and its clock |
 | `settings_changed` | The settings changed during the test: start again |
 | `dns`, `tls`, `discovery`, `issuer`, `features`, `keys` | Run the connection test |

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -32,17 +33,11 @@ import (
 const (
 	ssoCallbackPath = "/api/auth/sso/callback"
 	// ssoResultPath is where the browser lands after a test sign-in.
-	ssoResultPath = "/"
-	// ssoEnvPrefix limits which environment variables a client secret can be
-	// read from, so that settings cannot send any other one to a provider.
-	ssoEnvPrefix      = "CONSIZE_SSO_"
+	ssoResultPath     = "/"
 	ssoAttemptTimeout = 10 * time.Minute
 )
 
-var (
-	scopeName = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]{1,128}$`)
-	envName   = regexp.MustCompile(`^` + ssoEnvPrefix + `[A-Z0-9_]{1,100}$`)
-)
+var scopeName = regexp.MustCompile(`^[\x21\x23-\x5B\x5D-\x7E]{1,128}$`)
 
 // ssoService is what the SSO handlers need besides the server itself.
 type ssoService struct {
@@ -50,6 +45,11 @@ type ssoService struct {
 	keys          *store.Keyring
 	publicOrigin  string
 	allowLoopback bool
+	// environment maps each variable Settings may name to its one issuer.
+	environment map[string]string
+	// signInServed is set by the sign-in flow. Until it exists the sign-in page
+	// must not offer a button that leads nowhere.
+	signInServed bool
 
 	mu     sync.Mutex
 	cached *sso.Provider
@@ -81,6 +81,20 @@ func (s *Server) configureSSO(st store.Store) error {
 			identities.SetIdentityKeyring(ring)
 		}
 	}
+	reserved := map[string]bool{}
+	for _, entry := range s.cfg.Auth.EncryptionKeys {
+		reserved[entry.Env] = true
+	}
+	for _, entry := range s.cfg.Auth.Tokens {
+		reserved[entry.TokenEnv] = true
+	}
+	s.sso.environment = map[string]string{}
+	for _, entry := range s.cfg.Auth.ClientCredentials {
+		if entry.Env == "" || reserved[entry.Env] || s.sso.environment[entry.Env] != "" || sso.ValidateIssuer(entry.Issuer, s.sso.allowLoopback) != nil {
+			return fmt.Errorf("auth.client_credentials: %q needs its own environment variable, used by nothing else, and an issuer", entry.Env)
+		}
+		s.sso.environment[entry.Env] = entry.Issuer
+	}
 	if providers, ok := st.(store.SSOStore); ok && s.identities != nil && s.auth.Enabled() {
 		s.sso.store = providers
 	}
@@ -94,14 +108,45 @@ func (s *Server) callbackURL() string {
 	return s.sso.publicOrigin + ssoCallbackPath
 }
 
-// tested means a test sign-in succeeded with these settings and this address.
+// environmentSecret reads a declared variable, only for the issuer it is
+// declared for.
+func (s *Server) environmentSecret(name, issuer string) (string, error) {
+	if s.sso.environment[name] != issuer {
+		return "", fmt.Errorf("auth.client_credentials does not declare %s for this issuer", name)
+	}
+	value := os.Getenv(name)
+	if value == "" {
+		return "", fmt.Errorf("the environment variable %s is not set", name)
+	}
+	return value, nil
+}
+
+func credentialDigest(issuer, value string) []byte {
+	sum := sha256.Sum256([]byte(issuer + "\x00" + value))
+	return sum[:]
+}
+
+// tested means a test sign-in succeeded with these settings, this address and,
+// for a secret from the environment, this value.
 func (s *Server) tested(p store.SSOProvider) bool {
-	return p.TestedRevision == p.Revision && p.TestedCallback != "" && p.TestedCallback == s.callbackURL()
+	if p.TestedRevision != p.Revision || p.TestedCallback == "" || p.TestedCallback != s.callbackURL() {
+		return false
+	}
+	if p.CredentialEnv == "" {
+		return true
+	}
+	value, err := s.environmentSecret(p.CredentialEnv, p.IssuerURL)
+	return err == nil && bytes.Equal(p.TestedCredential, credentialDigest(p.IssuerURL, value))
+}
+
+// active means enabled, tested and not moved since it was enabled.
+func (s *Server) active(p store.SSOProvider) bool {
+	return p.Enabled && p.EnabledCallback == s.callbackURL() && s.tested(p)
 }
 
 // ssoActive is whether the sign-in page offers single sign-on.
 func (s *Server) ssoActive(ctx context.Context) (bool, error) {
-	if s.sso.store == nil {
+	if s.sso.store == nil || !s.sso.signInServed {
 		return false, nil
 	}
 	p, err := s.sso.store.GetSSOProvider(ctx)
@@ -111,7 +156,7 @@ func (s *Server) ssoActive(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return p.Enabled && s.tested(p), nil
+	return s.active(p), nil
 }
 
 type ssoSettingsView struct {
@@ -154,9 +199,9 @@ func (s *Server) settingsView(ctx context.Context, p *store.SSOProvider) (ssoSet
 	view.UninvitedAccess, view.DefaultRole = p.UninvitedAccess, p.DefaultRole
 	view.State = "draft"
 	if s.tested(*p) {
-		view.Enabled, view.TestedAt, view.State = p.Enabled, p.TestedAt, "tested"
+		view.Enabled, view.TestedAt, view.State = s.active(*p), p.TestedAt, "tested"
 		switch {
-		case p.Enabled:
+		case view.Enabled:
 			view.State = "enabled"
 		case p.EnabledAt != nil:
 			view.State = "disabled"
@@ -252,7 +297,7 @@ func (s *Server) validateSSOUpdate(u ssoSettingsUpdate) []violation {
 	add(sso.ValidateIssuer(u.IssuerURL, s.sso.allowLoopback) == nil, "issuer_url", "enter an https address without user information, query or fragment")
 	add(u.ClientID != "" && printable(u.ClientID, 128), "client_id", "enter the client ID, up to 128 characters")
 	add(printable(u.ClientSecret, 1024), "client_secret", "the client secret must be up to 1024 characters")
-	add(u.ClientEnvVariable == "" || envName.MatchString(u.ClientEnvVariable), "client_env_variable", "name an environment variable starting with "+ssoEnvPrefix)
+	add(u.ClientEnvVariable == "" || s.sso.environment[u.ClientEnvVariable] == u.IssuerURL, "client_env_variable", "name a variable that auth.client_credentials declares for this issuer")
 	add(u.ClientSecret == "" || u.ClientEnvVariable == "", "client_env_variable", "send either a client secret or an environment variable, not both")
 	add(len(u.Scopes) <= 20 && !slices.ContainsFunc(u.Scopes, func(v string) bool { return !scopeName.MatchString(v) }), "scopes", "enter up to 20 scope names without spaces")
 	add(printable(u.GroupClaim, 128), "group_claim", "the claim name must be up to 128 characters")
@@ -309,6 +354,13 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 			// The same value again is not a change.
 			if !newIssuer && len(before.SealedCredential) > 0 {
 				if old, err := s.sso.keys.Open(before.CredentialKeyID, before.SealedCredential, clientSecretContext(before.IssuerURL)); err == nil && string(old) == u.ClientSecret {
+					// Seal it again under the first key, so older ones can go.
+					if before.CredentialKeyID != s.sso.keys.PrimaryID() {
+						var err error
+						if next.CredentialKeyID, next.SealedCredential, err = s.sso.keys.Seal(old, clientSecretContext(u.IssuerURL)); err != nil {
+							return next, err
+						}
+					}
 					break
 				}
 			}
@@ -335,7 +387,7 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(changed) > 0 {
 				next.Revision++
-				next.TestedRevision, next.TestedAt, next.TestedCallback = 0, nil, ""
+				next.TestedRevision, next.TestedAt, next.TestedCallback, next.TestedCredential = 0, nil, "", nil
 			}
 			for name, differs := range map[string]bool{
 				"display_name": before.DisplayName != u.DisplayName, "group_claim": before.GroupClaim != u.GroupClaim,
@@ -347,8 +399,11 @@ func (s *Server) saveSSOSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		next.Enabled = *u.Enabled
-		if next.Enabled && !s.tested(next) {
-			return next, errSSONotTested
+		if next.Enabled {
+			if !s.tested(next) {
+				return next, errSSONotTested
+			}
+			next.EnabledCallback = s.callbackURL()
 		}
 		return next, nil
 	})
@@ -427,11 +482,9 @@ func (s *Server) provider(p store.SSOProvider) (*sso.Provider, error) {
 	var value string
 	switch {
 	case p.CredentialEnv != "":
-		if !envName.MatchString(p.CredentialEnv) {
-			return nil, errors.New("the environment variable name is not allowed")
-		}
-		if value = os.Getenv(p.CredentialEnv); value == "" {
-			return nil, fmt.Errorf("the environment variable %s is not set", p.CredentialEnv)
+		var err error
+		if value, err = s.environmentSecret(p.CredentialEnv, p.IssuerURL); err != nil {
+			return nil, err
 		}
 	case len(p.SealedCredential) > 0:
 		opened, err := s.sso.keys.Open(p.CredentialKeyID, p.SealedCredential, clientSecretContext(p.IssuerURL))
@@ -615,6 +668,11 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		fail("sso_failed", "settings_changed")
 		return
 	}
+	var value string
+	if p.CredentialEnv != "" {
+		// Read once, so the digest recorded is of the value about to be proven.
+		value, _ = s.environmentSecret(p.CredentialEnv, p.IssuerURL)
+	}
 	client, err := s.provider(p)
 	if err != nil {
 		fail("sso_failed", "client_credential")
@@ -638,7 +696,10 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 			return store.SSOProvider{}, errSSONotTested
 		}
 		next, now := *current, time.Now()
-		next.TestedRevision, next.TestedAt, next.TestedCallback = attempt.Revision, &now, attempt.CallbackURL
+		next.TestedRevision, next.TestedAt, next.TestedCallback, next.TestedCredential = attempt.Revision, &now, attempt.CallbackURL, nil
+		if next.CredentialEnv != "" {
+			next.TestedCredential = credentialDigest(next.IssuerURL, value)
+		}
 		return next, nil
 	})
 	if errors.Is(err, errSSONotTested) {

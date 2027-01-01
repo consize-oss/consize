@@ -47,6 +47,14 @@ type Config struct {
 	// AllowLoopbackIssuer permits an OIDC provider on this machine, over http
 	// if it has no certificate. It is for local development.
 	AllowLoopbackIssuer bool `json:"allow_loopback_issuer,omitempty"`
+	// ClientCredentials are the environment variables that Settings may name as
+	// an OIDC client secret, each sent only to its own issuer.
+	ClientCredentials []ClientCredential `json:"client_credentials,omitempty"`
+}
+
+type ClientCredential struct {
+	Env    string `json:"env"`
+	Issuer string `json:"issuer"`
 }
 
 type EncryptionKey struct {

@@ -8,12 +8,12 @@ import (
 )
 
 const ssoColumns = `display_name, issuer_url, client_id, COALESCE(credential_key_id, ''), sealed_credential, COALESCE(credential_env, ''), scopes, group_claim, ca_certificate,
-	uninvited_access, default_role, enabled, revision, COALESCE(tested_revision, 0), tested_at, tested_callback, enabled_at, updated_at`
+	uninvited_access, default_role, enabled, revision, COALESCE(tested_revision, 0), tested_at, tested_callback, tested_credential, enabled_callback, enabled_at, updated_at`
 
 func scanSSOProvider(row pgx.Row) (SSOProvider, error) {
 	var p SSOProvider
 	err := row.Scan(&p.DisplayName, &p.IssuerURL, &p.ClientID, &p.CredentialKeyID, &p.SealedCredential, &p.CredentialEnv, &p.Scopes, &p.GroupClaim, &p.CACertificate,
-		&p.UninvitedAccess, &p.DefaultRole, &p.Enabled, &p.Revision, &p.TestedRevision, &p.TestedAt, &p.TestedCallback, &p.EnabledAt, &p.UpdatedAt)
+		&p.UninvitedAccess, &p.DefaultRole, &p.Enabled, &p.Revision, &p.TestedRevision, &p.TestedAt, &p.TestedCallback, &p.TestedCredential, &p.EnabledCallback, &p.EnabledAt, &p.UpdatedAt)
 	return p, err
 }
 
@@ -65,9 +65,14 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	// Turning the provider off, or pointing at another issuer, strands everyone
 	// who has no password.
 	if current != nil && (current.Enabled && !next.Enabled || current.IssuerURL != next.IssuerURL) {
+		// The lock the users table takes before an administrator is disabled or
+		// demoted, so the count below cannot change under it.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7340290614118201)`); err != nil {
+			return SSOProvider{}, err
+		}
 		var stranded bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users u JOIN external_identities e ON e.user_id = u.id WHERE u.status = 'active' AND u.role = 'admin')
-			AND NOT EXISTS (SELECT 1 FROM users u JOIN password_credentials c ON c.user_id = u.id WHERE u.status = 'active' AND u.role = 'admin')`).Scan(&stranded); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users u JOIN external_identities e ON e.user_id = u.id WHERE u.status = 'active' AND u.role = 'admin' AND e.issuer = $1)
+			AND NOT EXISTS (SELECT 1 FROM users u JOIN password_credentials c ON c.user_id = u.id WHERE u.status = 'active' AND u.role = 'admin')`, current.IssuerURL).Scan(&stranded); err != nil {
 			return SSOProvider{}, err
 		}
 		if stranded {
@@ -90,12 +95,12 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 		tested = &next.TestedRevision
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO sso_provider (display_name, issuer_url, client_id, credential_key_id, sealed_credential, credential_env, scopes, group_claim, ca_certificate,
-		uninvited_access, default_role, enabled, revision, tested_revision, tested_at, tested_callback, enabled_at, updated_at)
-		VALUES ($1,$2,$3,NULLIF($4,''),$5,NULLIF($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+		uninvited_access, default_role, enabled, revision, tested_revision, tested_at, tested_callback, enabled_at, updated_at, tested_credential, enabled_callback)
+		VALUES ($1,$2,$3,NULLIF($4,''),$5,NULLIF($6,''),$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
 		ON CONFLICT (singleton) DO UPDATE SET display_name=$1, issuer_url=$2, client_id=$3, credential_key_id=NULLIF($4,''), sealed_credential=$5, credential_env=NULLIF($6,''),
-		scopes=$7, group_claim=$8, ca_certificate=$9, uninvited_access=$10, default_role=$11, enabled=$12, revision=$13, tested_revision=$14, tested_at=$15, tested_callback=$16, enabled_at=$17, updated_at=$18`,
+		scopes=$7, group_claim=$8, ca_certificate=$9, uninvited_access=$10, default_role=$11, enabled=$12, revision=$13, tested_revision=$14, tested_at=$15, tested_callback=$16, enabled_at=$17, updated_at=$18, tested_credential=$19, enabled_callback=$20`,
 		next.DisplayName, next.IssuerURL, next.ClientID, next.CredentialKeyID, sealed, next.CredentialEnv, next.Scopes, next.GroupClaim, next.CACertificate,
-		next.UninvitedAccess, next.DefaultRole, next.Enabled, next.Revision, tested, next.TestedAt, next.TestedCallback, next.EnabledAt, next.UpdatedAt)
+		next.UninvitedAccess, next.DefaultRole, next.Enabled, next.Revision, tested, next.TestedAt, next.TestedCallback, next.EnabledAt, next.UpdatedAt, next.TestedCredential, next.EnabledCallback)
 	if err != nil {
 		return SSOProvider{}, err
 	}
@@ -124,7 +129,7 @@ func (p *Postgres) TakeSSOTestAttempt(ctx context.Context, stateHash []byte, ses
 func (p *Postgres) CountSSOOnlyUsers(ctx context.Context) (int, error) {
 	var n int
 	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE u.status = 'active'
-		AND EXISTS (SELECT 1 FROM external_identities e WHERE e.user_id = u.id)
+		AND EXISTS (SELECT 1 FROM external_identities e JOIN sso_provider s ON s.issuer_url = e.issuer WHERE e.user_id = u.id)
 		AND NOT EXISTS (SELECT 1 FROM password_credentials c WHERE c.user_id = u.id)`).Scan(&n)
 	return n, err
 }

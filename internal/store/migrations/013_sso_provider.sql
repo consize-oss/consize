@@ -20,6 +20,11 @@ CREATE TABLE sso_provider (
     tested_revision bigint,
     tested_at timestamptz,
     tested_callback text NOT NULL DEFAULT '',
+    -- A digest of the secret read from the environment when it was tested.
+    tested_credential bytea,
+    -- The public address it was enabled for. A test at a new address does not
+    -- turn it back on.
+    enabled_callback text NOT NULL DEFAULT '',
     -- Set once the provider has been enabled, to tell disabled from never enabled.
     enabled_at timestamptz,
     updated_at timestamptz NOT NULL,

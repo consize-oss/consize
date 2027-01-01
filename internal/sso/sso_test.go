@@ -103,7 +103,7 @@ func TestConnectionTestNamesTheFailedCheck(t *testing.T) {
 		"unsigned tokens":  {func(m map[string]any) { m["id_token_signing_alg_values_supported"] = []string{"none", "HS256"} }, CheckFeatures, "public-key"},
 		"http endpoint":    {func(m map[string]any) { m["token_endpoint"] = "http://idp.example.com/token" }, CheckFeatures, "token endpoint"},
 		"no key address":   {func(m map[string]any) { delete(m, "jwks_uri") }, CheckFeatures, "key endpoint"},
-		"metadata keys":    {func(m map[string]any) { m["jwks_uri"] = "https://169.254.169.254/keys" }, CheckDNS, "blocked"},
+		"metadata keys":    {func(m map[string]any) { m["jwks_uri"] = "https://169.254.169.254/keys" }, CheckKeys, "blocked"},
 		"missing keys":     {func(m map[string]any) { m["jwks_uri"] = fake.URL + "/none" }, CheckKeys, "status 404"},
 		"oversized answer": {func(m map[string]any) { m["padding"] = strings.Repeat("a", maxResponse) }, CheckDiscovery, "larger than"},
 	} {
@@ -196,5 +196,30 @@ func TestSignInVerifiesTheToken(t *testing.T) {
 	var failure *Failure
 	if _, err := signInAt(t, p, fake, "n", "n"); !errors.As(err, &failure) || failure.Check != CheckClient || strings.Contains(err.Error(), "provider detail") {
 		t.Fatalf("wrong client secret: %v", err)
+	}
+}
+
+func TestNoConnectionIsNotReportedAsPassedTLS(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	address := server.URL
+	server.Close()
+	failed(t, client(t, address, ""), CheckTLS, "no connection")
+}
+
+// A key the provider has withdrawn stops being trusted once metadata expires.
+func TestWithdrawnKeysExpire(t *testing.T) {
+	fake := ssotest.New(t)
+	p := client(t, fake.URL, fake.CA())
+	if _, err := signInAt(t, p, fake, "n", "n"); err != nil {
+		t.Fatal(err)
+	}
+	_, before, err := p.current(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.now = func() time.Time { return time.Now().Add(metadataTTL + time.Second) }
+	_, after, err := p.current(context.Background())
+	if err != nil || before == after {
+		t.Fatalf("the key set was kept: %v", err)
 	}
 }

@@ -1681,7 +1681,7 @@ export interface paths {
         };
         /**
          * Finish an SSO flow
-         * @description The provider's redirect lands here. It finishes an administrator's test sign-in, in the session that started it: no session changes and no account is created or linked. It always answers with a redirect to a UI path, with sso_test=passed, or with error=sso_failed, sso_cancelled or sso_provider_unavailable and check naming what failed: session, state, provider, settings_changed, client_credential, id_token, dns, tls, discovery, issuer, features or keys. The user sign-in, invitation, reauthentication and link flows are not served yet.
+         * @description The provider's redirect lands here. It finishes an administrator's test sign-in, in the session that started it: no session changes and no account is created or linked. It always answers with a redirect to a UI path, with sso_test=passed, or with error=sso_failed, sso_cancelled or sso_provider_unavailable and check naming what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, dns, tls, discovery, issuer, features or keys. The user sign-in, invitation, reauthentication and link flows are not served yet.
          */
         get: operations["completeSso"];
         put?: never;
@@ -1706,7 +1706,7 @@ export interface paths {
         get: operations["getSsoSettings"];
         /**
          * Update SSO settings
-         * @description Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must start with CONSIZE_SSO_. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password.
+         * @description Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must be declared for the issuer in auth.client_credentials. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password.
          */
         put: operations["updateSsoSettings"];
         post?: never;
@@ -3975,7 +3975,7 @@ export interface components {
             uninvited_access: "deny" | "default_role";
             /** @enum {string} */
             default_role: "viewer" | "operator";
-            /** @description Environment variable holding the secret, in place of client_secret. */
+            /** @description Environment variable holding the secret, in place of client_secret. auth.client_credentials must declare it for this issuer. */
             client_env_variable?: string;
             /** @description openid is always requested. */
             scopes?: string[];

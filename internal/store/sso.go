@@ -26,6 +26,10 @@ type SSOProvider struct {
 	TestedRevision int64
 	TestedAt       *time.Time
 	TestedCallback string
+	// TestedCredential is a digest of an environment secret as tested.
+	TestedCredential []byte
+	// EnabledCallback is the address it was enabled for.
+	EnabledCallback string
 	// EnabledAt is when it was last turned on.
 	EnabledAt *time.Time
 	UpdatedAt time.Time

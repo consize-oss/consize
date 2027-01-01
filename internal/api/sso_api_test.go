@@ -14,10 +14,14 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/auth"
+	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/session/sessiontest"
 	"github.com/consize-oss/consize/internal/sso/ssotest"
 	"github.com/consize-oss/consize/internal/store"
+	"github.com/consize-oss/consize/pkg/plugin"
 )
 
 // ssoFake keeps provider settings in memory. The rules about who could still
@@ -96,6 +100,7 @@ func newSSOHarness(t *testing.T) *ssoHarness {
 		t.Fatal(err)
 	}
 	s.sso.store, s.sso.keys, s.sso.publicOrigin, s.sso.allowLoopback = data, ring, siteOrigin, true
+	s.sso.signInServed, s.sso.environment = true, map[string]string{}
 	return &ssoHarness{t: t, s: s, users: users, data: data, idp: ssotest.New(t), admin: signIn(t, s, "admin", true)}
 }
 
@@ -304,11 +309,28 @@ func TestSSOSettingsAreValidated(t *testing.T) {
 	settings := h.settings()
 	delete(settings, "client_secret")
 	settings["client_env_variable"] = "CONSIZE_SSO_TEST_VALUE"
+	// Declared for no issuer, then for another one.
+	for _, declared := range []string{"", "https://other.example.com"} {
+		h.s.sso.environment["CONSIZE_SSO_TEST_VALUE"] = declared
+		if status, _ := h.put(settings); status != http.StatusUnprocessableEntity {
+			t.Errorf("a variable declared for %q was accepted: %d", declared, status)
+		}
+	}
+	h.s.sso.environment["CONSIZE_SSO_TEST_VALUE"] = h.idp.URL
 	if status, body := h.put(settings); status != http.StatusOK || body["client_credential_stored"] != true {
 		t.Fatalf("environment reference: %d %v", status, body)
 	}
 	if got := h.signInTest(); got.Get("sso_test") != "passed" {
 		t.Fatalf("%v", got)
+	}
+	// A new value in the variable has not been tested.
+	settings["enabled"] = true
+	if status, _ := h.put(settings); status != http.StatusOK || !h.offered() {
+		t.Fatalf("enable: %d", status)
+	}
+	t.Setenv("CONSIZE_SSO_TEST_VALUE", "a-rotated-passphrase")
+	if _, body := decoded(t, h.send("GET", "/api/settings/sso", h.admin, "")); body["state"] != "draft" || h.offered() {
+		t.Fatalf("after the value changed: %v", body)
 	}
 	// Without a key, a secret cannot be stored.
 	h.s.sso.keys = nil
@@ -380,3 +402,64 @@ func TestSSOSettingsNeedARecentAdministratorSession(t *testing.T) {
 }
 
 func nopBody(s string) io.ReadCloser { return io.NopCloser(strings.NewReader(s)) }
+
+func TestSSOATestDoesNotReEnableAfterTheAddressMoves(t *testing.T) {
+	h := newSSOHarness(t)
+	h.put(h.settings())
+	h.signInTest()
+	settings := h.settings()
+	settings["enabled"] = true
+	h.put(settings)
+	h.s.sso.publicOrigin = "https://moved.example.com"
+	if got := h.signInTest(); got.Get("sso_test") != "passed" {
+		t.Fatalf("%v", got)
+	}
+	if _, body := decoded(t, h.send("GET", "/api/settings/sso", h.admin, "")); body["enabled"] != false || body["state"] != "disabled" || h.offered() {
+		t.Fatalf("a test turned it on: %v", body)
+	}
+	if status, body := h.put(settings); status != http.StatusOK || !h.offered() {
+		t.Fatalf("enable again: %d %v", status, body)
+	}
+}
+
+func TestSSOSecretMovesToTheNewKey(t *testing.T) {
+	h := newSSOHarness(t)
+	h.put(h.settings())
+	h.signInTest()
+	first, second := store.SecretKey{ID: "k1", Key: []byte(strings.Repeat("k", 32))}, store.SecretKey{ID: "k2", Key: []byte(strings.Repeat("n", 32))}
+	var err error
+	if h.s.sso.keys, err = store.NewKeyring(second, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := h.put(h.settings()); body["state"] != "tested" || h.data.provider.CredentialKeyID != "k2" {
+		t.Fatalf("sealed by %s: %v", h.data.provider.CredentialKeyID, body)
+	}
+	if h.s.sso.keys, err = store.NewKeyring(second); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.signInTest(); got.Get("sso_test") != "passed" {
+		t.Fatalf("without the old key: %v", got)
+	}
+}
+
+// The sign-in page offers nothing until there is a flow behind the button.
+func TestSSOIsNotAdvertisedBeforeSignInExists(t *testing.T) {
+	h := newSSOHarness(t)
+	h.s.sso.signInServed = false
+	h.put(h.settings())
+	h.signInTest()
+	settings := h.settings()
+	settings["enabled"] = true
+	if _, body := h.put(settings); body["state"] != "enabled" || h.offered() {
+		t.Fatalf("%v", body)
+	}
+}
+
+func TestSSOClientCredentialsMustBeTheirOwnVariables(t *testing.T) {
+	t.Setenv("CONSIZE_SSO_SHARED", bearer("admin"))
+	cfg := bootstrap.Config{Auth: auth.Config{Enabled: true, Tokens: []auth.TokenConfig{{Subject: "a", Role: auth.RoleAdmin, TokenEnv: "CONSIZE_SSO_SHARED"}},
+		ClientCredentials: []auth.ClientCredential{{Env: "CONSIZE_SSO_SHARED", Issuer: "https://idp.example.com"}}}}
+	if _, err := NewServer(store.NewMemory(), plugin.NewManager(), policy.NewEngine(), cfg); err == nil || !strings.Contains(err.Error(), "client_credentials") {
+		t.Fatalf("a token variable was accepted: %v", err)
+	}
+}

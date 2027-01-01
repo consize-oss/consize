@@ -89,6 +89,7 @@ see [Address settings](access.md#address-settings).
 | Field | Meaning |
 |---|---|
 | `auth.encryption_keys` | Optional list of `{"id": "...", "env": "..."}`. Each variable holds 32 random bytes in base64. The first key seals identity secrets, including the single sign-on client secret; the others only open what they sealed |
+| `auth.client_credentials` | Optional list of `{"env": "...", "issuer": "..."}`: the environment variables Settings may name as an OIDC client secret, each sent only to that issuer. A variable used for a key or a token is refused |
 | `auth.allow_loopback_issuer` | Optional. `true` allows an OIDC provider on this machine, over HTTP if it has no certificate. For local development only |
 
 Generate a key with `openssl rand -base64 32` and keep it outside the database.
