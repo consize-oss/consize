@@ -805,6 +805,8 @@ components:
       headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
       content: {application/json: {schema: {$ref: '#/components/schemas/AuditIntegrityReport'}}}
   schemas:
+    # CON-61 fixture: deliberately invalid. Never merge.
+    GateFixtureInvalid: {type: not-a-type}
     AuditFamily:
       type: string
       enum: [resource, discovery, plugin, evidence, recommendation, policy, preflight, authorization, action, worker, verification, rollback, configuration, migration, security]
