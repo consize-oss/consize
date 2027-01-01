@@ -75,7 +75,7 @@ These events let an administrator reconstruct who gained access, how, and what t
 | `operator_command` | The local recovery command | The operating-system or pod identity as supplied. It is not verified proof of a person |
 | `service` | Consize itself, such as expiring a session | `consize` |
 
-`actor.display` is a separate label, so renaming a person does not break their history. Events that concern another person name them in `details.target_user_id`.
+`actor.display` is a separate label, so renaming a person does not break their history. For a signed-in person it is their display name, or their username if they have none. It is recorded when the event is written and is not updated later. Service credentials, the recovery command and Consize have no label. Events that concern another person name them in `details.target_user_id`.
 
 ### Rules
 
@@ -98,7 +98,7 @@ Operational audit stays readable by every role. Only an Instance administrator, 
 - `source_address` and `browser` on any event;
 - failed sign-in attempts: `setup.token_rejected`, `sign_in.failed`, `sign_in.mfa_failed`, `sign_in.rate_limited` and `sso.sign_in_denied`.
 
-Everyone else receives the same events without those details, and without those events. This applies to `GET /api/audit` and `GET /api/audit/export`. It is applied when the response is built, so a page can hold fewer events than `limit` and the cursor still works. Filters cannot be used to find hidden events.
+Everyone else receives the same events without those details, and without those events. This applies to `GET /api/audit` and `GET /api/audit/export`. The store leaves failed attempts out while selecting, so every page is full and the cursor moves past them. Details are removed when the response is built. Filters cannot be used to find hidden events.
 
 ### Catalogue
 

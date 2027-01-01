@@ -148,3 +148,79 @@ func TestRefusedRequestIsRecordedWithItsOriginAndActorKind(t *testing.T) {
 		t.Fatal("the response repeats the source address")
 	}
 }
+
+// Hiding failed attempts happens while selecting, so a reader's page is full
+// and paging never stalls on hidden events.
+func TestHiddenEventsDoNotShortenPages(t *testing.T) {
+	server, memory := auditAccessServer(t)
+	for i := 0; i < 5; i++ {
+		for _, eventType := range []string{audit.EventSignInFailed, audit.EventSignInMFAFailed, audit.EventUserRoleChanged} {
+			spec, _ := audit.Lookup(eventType)
+			event, err := spec.Event(audit.Occurrence{Actor: audit.Actor{Type: audit.ActorPerson, ID: "user-1"}, CorrelationID: "c"}, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := memory.AppendAuditEvent(context.Background(), event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for role, want := range map[string]int{auth.RoleViewer: 5, auth.RoleAdmin: 15} {
+		var sizes []int
+		total, cursor := 0, ""
+		for pages := 0; pages < 20; pages++ {
+			w := auditAccessRequest(server, role, "/api/audit?limit=2&cursor="+cursor)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", role, w.Code, w.Body.String())
+			}
+			var page audit.Page
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+				t.Fatal(err)
+			}
+			sizes, total, cursor = append(sizes, len(page.Events)), total+len(page.Events), page.NextCursor
+			if cursor == "" {
+				break
+			}
+			if len(page.Events) != 2 {
+				t.Errorf("%s got a short page of %d before the last one", role, len(page.Events))
+			}
+		}
+		if total != want {
+			t.Errorf("%s saw %d events across pages %v, want %d", role, total, sizes, want)
+		}
+	}
+}
+
+// People are recorded by ID. The label beside it is only for reading.
+func TestSessionActorsCarryALabelBesideTheirID(t *testing.T) {
+	s, users := withSessions(t)
+	users.SetUser("viewer", func(u *store.User) { u.DisplayName = "Vera Viewer" })
+	users.SetUser("operator", func(u *store.User) { u.DisplayName = "" })
+
+	signOut := do(s, browser("POST", "/api/auth/sign-out", signIn(t, s, "viewer", false)))
+	denied := do(s, browser("POST", "/api/discovery", signIn(t, s, "viewer", false)))
+	unlabelled := do(s, browser("POST", "/api/auth/sign-out", signIn(t, s, "operator", false)))
+	if signOut.Code != http.StatusNoContent || denied.Code != http.StatusForbidden || unlabelled.Code != http.StatusNoContent {
+		t.Fatalf("statuses %d %d %d", signOut.Code, denied.Code, unlabelled.Code)
+	}
+	page, err := s.st.(audit.Store).QueryAuditEvents(context.Background(), audit.Query{Limit: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{}
+	for _, event := range page.Events {
+		if event.Actor.Type == audit.ActorPerson {
+			labels[event.Type+"/"+event.Actor.ID] = event.Actor.Display
+		}
+	}
+	want := map[string]string{
+		"session.signed_out/viewer":   "Vera Viewer",
+		"access.denied/viewer":        "Vera Viewer",
+		"session.signed_out/operator": "operator",
+	}
+	for key, label := range want {
+		if labels[key] != label {
+			t.Errorf("%s labelled %q, want %q (all: %v)", key, labels[key], label, labels)
+		}
+	}
+}

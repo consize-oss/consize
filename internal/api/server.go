@@ -705,6 +705,9 @@ func stats(recs []store.Recommendation, actions []store.ActionEvent) Stats {
 }
 
 func requestActor(ctx context.Context) audit.Actor {
+	if actor, ok := audit.ActorFromContext(ctx); ok {
+		return actor
+	}
 	if identity, ok := auth.FromContext(ctx); ok {
 		// A configured API token is a service credential, not a person. A
 		// person is recorded by stable user ID.
@@ -784,6 +787,7 @@ func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	query.HideRestricted = !auditReaderSeesAll(r.Context())
 	page, err := s.auditStore().QueryAuditEvents(r.Context(), query)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -804,6 +808,7 @@ func (s *Server) handleAuditExport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query.Limit = 500
+	query.HideRestricted = !auditReaderSeesAll(r.Context())
 	tmp, err := os.CreateTemp("", "consize-audit-export-*.jsonl")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "prepare audit export")

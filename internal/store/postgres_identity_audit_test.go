@@ -20,7 +20,7 @@ import (
 
 // identityAuditContext is what the API attaches to each request.
 func identityAuditContext(actorID string) context.Context {
-	ctx := audit.WithActor(context.Background(), audit.Actor{Type: audit.ActorPerson, ID: actorID})
+	ctx := audit.WithActor(context.Background(), audit.Actor{Type: audit.ActorPerson, ID: actorID, Display: "Ada Admin"})
 	ctx = audit.WithCorrelation(ctx, "request-"+actorID)
 	return audit.WithOrigin(ctx, audit.Origin{SourceAddress: "203.0.113.9", Browser: "Firefox on macOS"})
 }
@@ -74,7 +74,7 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	role := onlyEvent(t, st, audit.EventUserRoleChanged)
-	if role.Actor.ID != admin.ID || role.Actor.Type != audit.ActorPerson || role.CorrelationID != "request-"+admin.ID ||
+	if role.Actor.ID != admin.ID || role.Actor.Type != audit.ActorPerson || role.Actor.Display != "Ada Admin" || role.CorrelationID != "request-"+admin.ID ||
 		role.Details["target_user_id"] != member.ID || role.Details["previous_role"] != RoleViewer || role.Details["role"] != RoleOperator {
 		t.Fatalf("role event: %+v", role)
 	}
@@ -510,5 +510,50 @@ func assertGuideMatchesIdentityStoreEvents(t *testing.T, st *Postgres) {
 		if !claimed[eventType] {
 			t.Errorf("the identity store wrote %s, and the guide does not say so", eventType)
 		}
+	}
+}
+
+// Failed sign-in attempts can be left out while selecting, and paging still
+// fills each page and ends.
+func TestPostgresAuditQueryCanHideRestrictedEvents(t *testing.T) {
+	st := identityTestStore(t)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		for _, eventType := range []string{audit.EventSignInFailed, audit.EventUserRoleChanged, audit.EventSetupTokenRejected} {
+			spec, _ := audit.Lookup(eventType)
+			event, err := spec.Event(audit.Occurrence{Actor: audit.Actor{Type: audit.ActorConsize, ID: "consize"}, CorrelationID: "c"}, st.identityNow().Add(time.Duration(i)*time.Millisecond))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.AppendAuditEvent(ctx, event); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	count := func(hide bool) (total int, short bool) {
+		query := audit.Query{Limit: 2, HideRestricted: hide}
+		for {
+			page, err := st.QueryAuditEvents(ctx, query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range page.Events {
+				if hide && (event.Type == audit.EventSignInFailed || event.Type == audit.EventSetupTokenRejected) {
+					t.Fatalf("a restricted event came back: %s", event.Type)
+				}
+			}
+			total += len(page.Events)
+			if page.NextCursor == "" {
+				return total, short
+			}
+			short = short || len(page.Events) != 2
+			query.After = page.NextCursor
+		}
+	}
+	if total, short := count(true); total != 5 || short {
+		t.Fatalf("hidden: %d events, short page %v", total, short)
+	}
+	if total, _ := count(false); total != 15 {
+		t.Fatalf("all: %d events", total)
 	}
 }

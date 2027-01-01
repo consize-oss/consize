@@ -351,6 +351,17 @@ func BrowserSummary(userAgent string) string {
 	return browser + " on " + system
 }
 
+// RestrictedTypes lists the event types only an Instance administrator sees.
+func RestrictedTypes() []string {
+	var out []string
+	for _, s := range Catalogue {
+		if s.Restricted {
+			out = append(out, s.Type)
+		}
+	}
+	return out
+}
+
 // Restricted details that only Instance administrators see.
 var restrictedDetails = []string{"source_address", "browser"}
 

@@ -159,6 +159,10 @@ type Query struct {
 	Limit                                                                              int
 	After                                                                              string
 	SummaryOnly                                                                        bool
+	// HideRestricted leaves out failed sign-in attempts, which only an Instance
+	// administrator may see. The store applies it while selecting, so a page
+	// is full and the cursor moves past hidden events.
+	HideRestricted bool
 }
 
 func (q Query) Validate() error {

@@ -169,6 +169,15 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 			}
 		}
 		ctx := audit.WithOrigin(auth.WithIdentity(r.Context(), identity), s.requestOrigin(r))
+		actor := requestActor(ctx)
+		if c.session != nil {
+			// The ID is the identity. The label is only for reading the history.
+			actor.Display = c.session.User.DisplayName
+			if actor.Display == "" {
+				actor.Display = c.session.User.Username
+			}
+		}
+		ctx = audit.WithActor(ctx, actor)
 		if !slices.Contains(methods, r.Method) {
 			w.Header().Set("Allow", allow)
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
