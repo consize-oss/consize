@@ -1952,6 +1952,29 @@ components:
         plan_digest: {type: string}
         attempt_token: {type: integer, format: int64}
         lease_until: {type: string, format: date-time}
+    Authorization:
+      type: object
+      description: Expiring, single-dispatch permission bound to the accepted review and the checks behind it.
+      required: [id, recommendation_id, resource_id, resource_fingerprint, mode, plan_digest, dispatch_id, preflight_report_id, plugin_id, plugin_version, requested_by, reviewed_by, reviewed_at, issued_at, expires_at]
+      properties:
+        id: {type: string}
+        recommendation_id: {type: integer, format: int64}
+        resource_id: {type: string}
+        resource_fingerprint: {type: string}
+        mode: {type: string}
+        plan_digest: {type: string}
+        dispatch_id: {type: string}
+        preflight_report_id: {type: string}
+        policy_config_digest: {type: string}
+        plugin_id: {type: string}
+        plugin_version: {type: string}
+        plugin_artifact_digest: {type: string}
+        requested_by: {type: string}
+        reviewed_by: {type: string}
+        reviewed_at: {type: string, format: date-time}
+        issued_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        consumed_at: {type: string, format: date-time}
     Job:
       type: object
       required: [id, resource, plan, baseline, verification, policy, actor, state, attempts, next_run, window_start, deadline, updated_at]
@@ -1964,6 +1987,7 @@ components:
         plan_digest: {type: string}
         dispatch_id: {type: string}
         preflight_report: {$ref: '#/components/schemas/PreflightReport'}
+        authorization: {$ref: '#/components/schemas/Authorization'}
         id: {type: integer, format: int64}
         action_id: {type: integer, format: int64}
         recommendation_id: {type: integer, format: int64}

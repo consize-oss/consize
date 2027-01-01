@@ -34,6 +34,7 @@ type Job struct {
 	Resource         resource.Resource            `json:"resource"`
 	Plan             plugin.ActionPlan            `json:"plan"`
 	PreflightReport  *preflight.Report            `json:"preflight_report,omitempty"`
+	Authorization    *Authorization               `json:"authorization,omitempty"`
 	Baseline         plugin.MetricsSnapshot       `json:"baseline"`
 	Verification     bootstrap.VerificationConfig `json:"verification"`
 	Policy           policy.Decision              `json:"policy"`
