@@ -122,6 +122,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
 		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
 		// The provider redirects the browser here; the handler identifies it.
+		{pattern: "/api/auth/sso/start", public: true, handler: write(s.handleSSOStart)},
 		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
 		{pattern: "/api/settings/email", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleEmailSettings,
 			signedIn: true, recent: []string{http.MethodPut}},
