@@ -564,6 +564,20 @@ func TestPostgresSessionNeedsTheDecisionToStillHold(t *testing.T) {
 	}
 }
 
+func TestPostgresLosingAccessStopsASignInUnderWay(t *testing.T) {
+	f := newAccessFixture(t, nil)
+	f.mapping("staff", RoleViewer, false)
+	allowed := f.admit(person("nina", "staff"))
+	proof := SSOSessionProof{Revision: 1, UserUpdatedAt: allowed.User.UpdatedAt}
+	f.must(f.startWithProof(allowed.User.ID, proof))
+	if got := f.admit(person("nina")); got.Refused != RefusedNoAccess {
+		t.Fatalf("%+v", got)
+	}
+	if err := f.startWithProof(allowed.User.ID, proof); !errors.Is(err, ErrSSOChanged) {
+		t.Fatalf("a viewer who lost access still got a session: %v", err)
+	}
+}
+
 func TestPostgresLocalSignInCanBeTurnedOffOnlyWithAWayBackIn(t *testing.T) {
 	ctx := context.Background()
 	f := newAccessFixture(t, nil)

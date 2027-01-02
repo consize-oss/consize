@@ -169,7 +169,9 @@ func (p *Postgres) admitSSO(ctx context.Context, tx pgx.Tx, identity SSOIdentity
 func (p *Postgres) admitManaged(ctx context.Context, tx pgx.Tx, user User, granted grantedAccess) (SSOAdmission, error) {
 	change := func(tx pgx.Tx) (User, error) {
 		out := user
-		if user.Role != granted.role || user.CanApprove != granted.approve {
+		// Losing access also touches the row of someone whose role stays the same,
+		// so that a sign-in allowed a moment ago cannot start a session.
+		if user.Role != granted.role || user.CanApprove != granted.approve || !granted.allowed {
 			var err error
 			if out, err = p.applyAccess(ctx, tx, user, granted.role, granted.approve); err != nil {
 				return User{}, err

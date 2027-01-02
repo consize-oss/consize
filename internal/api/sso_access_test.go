@@ -330,6 +330,13 @@ func TestPostgresAPITurningOffLocalSignIn(t *testing.T) {
 	if status != http.StatusOK || body["sso_verified"] != true || body["people_without_sso"] != float64(1) || body["people"].([]any)[0].(map[string]any)["username"] != "sam" {
 		t.Fatal(status, body)
 	}
+	// The provider sends people to the old address, so nobody could finish.
+	origin := h.s.sso.publicOrigin
+	h.s.sso.publicOrigin = "https://moved.example.com"
+	if status, body := h.request("PUT", path, viaSSO, off); status != http.StatusConflict || body["code"] != "sso_not_verified" {
+		t.Fatal(status, body)
+	}
+	h.s.sso.publicOrigin = origin
 	if status, body := h.request("PUT", path, viaSSO, off); status != http.StatusOK || body["local_sign_in_enabled"] != false {
 		t.Fatal(status, body)
 	}
