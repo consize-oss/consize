@@ -66,6 +66,19 @@ checked, so enable authentication even on loopback.
 | POST | `/api/settings/sso/test` | `access.manage` | Check DNS, TLS, discovery, issuer, features and keys; signed-in people only, not tokens |
 | POST | `/api/settings/sso/test-sign-in` | `access.manage` | Start a test sign-in; signed-in people only, not tokens |
 
+## Email settings
+
+Only an administrator who is signed in as a person can use these. A bearer token
+gets `401`. Changes and tests also need a recent confirmation.
+
+| Method | Route | Permission | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/settings/email` | `access.manage` | Settings, what does not work, and the last result |
+| PUT | `/api/settings/email` | `access.manage` | Save settings |
+| POST | `/api/settings/email/test` | `access.manage` | Send a test message to your own address |
+
+See [Email](configuration.md#email).
+
 ## Health and overview
 
 | Method | Route | Permission | Purpose |

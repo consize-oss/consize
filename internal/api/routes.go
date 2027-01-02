@@ -119,6 +119,9 @@ func (s *Server) routes() []route {
 		// The provider redirects the browser here; the handler identifies it.
 		{pattern: "/api/auth/sso/start", public: true, handler: write(s.handleSSOStart)},
 		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
+		{pattern: "/api/settings/email", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleEmailSettings,
+			signedIn: true, recent: []string{http.MethodPut}},
+		{pattern: "/api/settings/email/test", needs: post(access), handler: write(s.handleTestEmail), signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/settings/sso", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSSOSettings,
 			signedIn: true, recent: []string{http.MethodPut}},
 		{pattern: "/api/settings/sso/test", needs: post(access), handler: write(s.handleSSOTest), signedIn: true, recent: []string{http.MethodPost}},

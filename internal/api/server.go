@@ -21,6 +21,7 @@ import (
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/collection"
 	"github.com/consize-oss/consize/internal/discovery"
+	"github.com/consize-oss/consize/internal/email"
 	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/orchestrator"
@@ -52,6 +53,7 @@ type Server struct {
 	sessions          *session.Manager
 	hasher            *password.Hasher
 	limits            *limit.Limits
+	mailer            *email.Mailer
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -156,6 +158,15 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err := s.configureSSO(st); err != nil {
 		return nil, err
 	}
+	deployedEmail, err := cfg.Email.Load()
+	if err != nil {
+		return nil, err
+	}
+	if messages, ok := st.(email.Store); ok && authorizer.Enabled() {
+		s.mailer = email.New(messages, deployedEmail, transport.PublicOrigin())
+	} else if deployedEmail != nil {
+		return nil, errors.New("email needs authentication and PostgreSQL")
+	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
 	}
@@ -227,6 +238,9 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	if s.discoveryScheduler != nil {
 		workers = append(workers, s.discoveryScheduler.Run)
+	}
+	if s.mailer != nil {
+		workers = append(workers, s.mailer.Run)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

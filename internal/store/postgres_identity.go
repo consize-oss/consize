@@ -501,7 +501,9 @@ func (p *Postgres) RotateSecretKey(ctx context.Context) (int, error) {
 			}
 			rotated++
 		}
-		return nil
+		emails, err := p.rotateEmailKeys(ctx, tx)
+		rotated += emails
+		return err
 	})
 	if err != nil {
 		return 0, err

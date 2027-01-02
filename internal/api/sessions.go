@@ -98,8 +98,8 @@ type ssoStatus struct {
 	Enabled bool `json:"enabled"`
 }
 
-// handleSignInStatus tells a signed-out page what to show. Email and passkeys
-// stay false until the tickets that add them set them.
+// handleSignInStatus tells a signed-out page what to show. Passkeys stay false
+// until the ticket that adds them sets them.
 func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 	connection := s.transport.Describe(r)
 	status := signInStatus{
@@ -123,6 +123,14 @@ func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status.SSO.Enabled = enabled
+		// A page that is signed out only needs email for links.
+		if s.mailer != nil && s.mailer.CanLink() {
+			if status.EmailConfigured, err = s.mailer.CanQueue(r.Context()); err != nil {
+				slog.Error("sign-in status unavailable", "error", err)
+				refuseUnavailable.write(w)
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, status)
 }

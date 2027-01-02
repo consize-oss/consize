@@ -304,7 +304,8 @@ type IdentityStore interface {
 	ConfirmMFAFactor(ctx context.Context, id string) (MFAFactor, error)
 	RecordMFAFactorUse(ctx context.Context, id string, signCount *uint32) (MFAFactor, error)
 	OpenTOTPSecret(ctx context.Context, factorID string) ([]byte, error)
-	// RotateSecretKey re-seals every TOTP secret under the keyring's primary key.
+	// RotateSecretKey re-seals every TOTP secret, the email password and waiting
+	// messages under the keyring's primary key.
 	RotateSecretKey(ctx context.Context) (int, error)
 
 	// StartTOTPEnrolment stores a new unconfirmed TOTP factor and discards the
