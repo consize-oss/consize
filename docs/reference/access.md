@@ -421,6 +421,10 @@ If a sign-in would remove the last administrator who can sign in, the role is
 kept and the audit history shows `sso.administrator_kept`. Give someone else
 access; the groups decide again at the next sign-in.
 
+**Consize trusts the provider's multi-factor authentication and does not ask for
+its own.** Require it at the provider for every group that gives the
+administrator role or approval.
+
 **Consize learns about group changes only at sign-in.** Someone removed from a
 group keeps an open session for up to 12 hours. To end access now, disable the
 account.

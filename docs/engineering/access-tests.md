@@ -22,10 +22,10 @@ Passwords, keys and tokens are generated for each run. The identity provider and
 | 2. Setup stays closed | After success, restart, upgrade from the first schema with accounts, and a copied database | Restoring from a real backup file |
 | 3. Local sessions | Sign in, sign out, idle and absolute expiry, password change ending another browser's session, role change, disabled account | |
 | 4. Invitations | | All of it, until CON-116 |
-| 5. Single sign-on | Configure, test, enable, sign in to a linked account | Linking, role mapping and group removal, until CON-106; Keycloak |
+| 5. Single sign-on | Configure, test, enable, sign in to a connected account; connect and disconnect; roles from groups, leaving a group and removing a mapping; turning off local sign-in | Keycloak |
 | 6. Provider unavailable | No session is created, and local sign-in still works | |
 | 7. Password reset | A one-time value sets a password, works once and gives no session; MFA is still required; a recovery code works once and reaches only MFA setup | Asking for a reset by email, until CON-105 |
-| 8. Lost administrator | The recovery command with and without clearing MFA, its confirmation and refusals, the notice and the audit record | Promotion when no administrator is active, and local sign-in while it is off |
+| 8. Lost administrator | The recovery command with and without clearing MFA, its confirmation and refusals, the notice and the audit record | Promotion when no administrator is active |
 | 9. Separate requester and approver | | All of it, until CON-97 |
 | 10. Approval no longer valid | | All of it, until CON-97 |
 | 11. Kubernetes refuses | | Tested against a real cluster by `TestClusterProviderIdentities`, which CI does not run |

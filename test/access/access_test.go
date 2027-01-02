@@ -106,7 +106,7 @@ var allowed = map[string][]string{
 // expected returns the refusal a caller should get, or nothing.
 func expected(access, kind, role string) string {
 	switch {
-	case access == "public":
+	case access == "public", access == "public-or-session":
 		return ""
 	case kind == nobody:
 		return "not_signed_in"
@@ -268,7 +268,11 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 				continue
 			}
 			writes++
-			admin.copy().refused(what, 403, "csrf_failed", o.method, o.path, map[string]any{}, change)
+			body := map[string]any{}
+			if o.access == "public-or-session" {
+				body["purpose"] = "link" // the part that uses the session
+			}
+			admin.copy().refused(what, 403, "csrf_failed", o.method, o.path, body, change)
 		}
 	}
 	if writes < 100 {

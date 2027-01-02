@@ -5,14 +5,16 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/consize-oss/consize/internal/sso/ssotest"
 )
 
 func (i *installation) provider(idp *ssotest.Provider, enabled bool) map[string]any {
 	settings := map[string]any{"display_name": "Example", "issuer_url": idp.URL, "client_id": ssotest.ClientID, "ca_certificate": idp.CA(),
-		"enabled": enabled, "uninvited_access": "deny", "default_role": "viewer"}
+		"enabled": enabled, "group_claim": "groups", "uninvited_access": "deny", "default_role": "viewer"}
 	if !enabled {
 		settings["client_secret"] = idp.Accepts
 	}
@@ -46,12 +48,129 @@ func (i *installation) enableSSO(admin *browser) *ssotest.Provider {
 // approve signs in at the provider and returns the callback address.
 func (b *browser) approve(idp *ssotest.Provider, returnTo string) string {
 	b.i.t.Helper()
-	started := b.want(200, "POST", "/api/auth/sso/start", map[string]string{"purpose": "sign_in", "return_to": returnTo})
+	return b.approveFor(idp, "sign_in", returnTo)
+}
+
+func (b *browser) approveFor(idp *ssotest.Provider, purpose, returnTo string) string {
+	b.i.t.Helper()
+	started := b.want(200, "POST", "/api/auth/sso/start", map[string]string{"purpose": purpose, "return_to": returnTo})
 	code, state := idp.Approve(b.i.t, started.body["authorization_url"].(string))
 	return "/api/auth/sso/callback?" + url.Values{"code": {code}, "state": {state}}.Encode()
 }
 
-// Journey 5, as far as it is served: configure, test, enable and sign in.
+// as makes the provider sign in this person, just now, with these groups.
+func as(idp *ssotest.Provider, name string, groups ...string) {
+	idp.Claims = func(c map[string]any) {
+		c["sub"], c["email"], c["email_verified"], c["preferred_username"] = "sub-"+name, name+"@example.com", true, name
+		c["groups"], c["auth_time"] = groups, time.Now().Unix()
+	}
+}
+
+// Journey 5: groups give, change and remove access.
+func TestSingleSignOnGroups(t *testing.T) {
+	t.Parallel()
+	i := install(t)
+	i.start()
+	_, admin := i.firstAdministrator()
+	idp := i.enableSSO(admin)
+	enter := func(name string, groups ...string) (*browser, string) {
+		t.Helper()
+		as(idp, name, groups...)
+		b := i.browser()
+		a := b.send("GET", b.approve(idp, "/"), nil)
+		to, _ := url.Parse(a.header.Get("Location"))
+		return b, to.Query().Get("check")
+	}
+	made := admin.want(201, "POST", "/api/settings/sso/group-mappings", map[string]any{"group": "staff", "role": "viewer"})
+	admin.want(201, "POST", "/api/settings/sso/group-mappings", map[string]any{"group": "platform", "role": "operator"})
+
+	if b, check := enter("lee", "Platform"); b.session() != "" || check != "not_linked" {
+		t.Errorf("a group in another case: session %t, check %q", b.session() != "", check)
+	}
+	first, _ := enter("lee", "platform", "staff", "unmapped")
+	if u := first.want(200, "GET", "/api/auth/session", nil).body["user"].(map[string]any); u["role"] != "operator" {
+		t.Fatalf("highest role: %v", u)
+	}
+	second, _ := enter("lee", "staff")
+	if u := second.want(200, "GET", "/api/auth/session", nil).body["user"].(map[string]any); u["role"] != "viewer" {
+		t.Errorf("after leaving a group: %v", u)
+	}
+	first.refused("a session from before the change", 401, "session_expired", "GET", "/api/resources", nil)
+
+	// Removing the mapping ends access without waiting for a sign-in.
+	admin.want(204, "DELETE", "/api/settings/sso/group-mappings/"+made.body["id"].(string), nil)
+	second.refused("a removed mapping", 401, "session_expired", "GET", "/api/resources", nil)
+	if b, check := enter("lee", "staff"); b.session() != "" || check != "no_access" {
+		t.Errorf("no mapped group: session %t, check %q", b.session() != "", check)
+	}
+}
+
+// Journey 5: an email address never joins accounts, and connecting is explicit.
+func TestSingleSignOnLinking(t *testing.T) {
+	t.Parallel()
+	i := install(t)
+	i.start()
+	_, admin := i.firstAdministrator()
+	idp := i.enableSSO(admin)
+	admin.want(201, "POST", "/api/settings/sso/group-mappings", map[string]any{"group": "staff", "role": "admin"})
+	vera := i.person("vera", "viewer", false)
+	as(idp, "vera", "staff")
+	stranger := i.browser()
+	if a := stranger.send("GET", stranger.approve(idp, "/"), nil); stranger.session() != "" || !strings.Contains(a.header.Get("Location"), "check=email_in_use") {
+		t.Fatalf("the same email address: %s", a.header.Get("Location"))
+	}
+	stranger.refused("connecting while signed out", 401, "not_signed_in", "POST", "/api/auth/sso/start", map[string]string{"purpose": "link"})
+
+	b := i.join(vera)
+	if a := b.send("GET", b.approveFor(idp, "link", "/"), nil); !strings.Contains(a.header.Get("Location"), "sso_link=connected") {
+		t.Fatalf("connecting: %s", a.header.Get("Location"))
+	}
+	linked := i.browser()
+	linked.send("GET", linked.approve(idp, "/"), nil)
+	if u := linked.want(200, "GET", "/api/auth/session", nil).body["user"].(map[string]any); u["id"] != vera.id || u["role"] != "viewer" {
+		t.Errorf("a connected account keeps the role Consize gave it: %v", u)
+	}
+	b.want(204, "DELETE", "/api/account/sso-link", nil)
+	linked.refused("disconnected", 401, "session_expired", "GET", "/api/resources", nil)
+	b.want(200, "GET", "/api/resources", nil)
+}
+
+// Journeys 5 and 8: with local sign-in off, only the provider and the recovery
+// command let anyone in.
+func TestLocalSignInOff(t *testing.T) {
+	t.Parallel()
+	i := install(t)
+	i.start()
+	ada, admin := i.firstAdministrator()
+	idp := i.enableSSO(admin)
+	off := map[string]any{"local_sign_in_enabled": false}
+	if a := admin.send("PUT", "/api/settings/sign-in", off); a.status < 400 {
+		t.Fatal("local sign-in was turned off before an administrator used the provider")
+	}
+	as(idp, "ada")
+	admin.send("GET", admin.approveFor(idp, "link", "/"), nil)
+	b := i.browser()
+	b.send("GET", b.approve(idp, "/"), nil)
+	if b.userID() != ada.id {
+		t.Fatal("the administrator did not sign in through the provider")
+	}
+	admin.want(200, "PUT", "/api/settings/sign-in", off)
+	local := func(p *person) int {
+		return i.browser().send("POST", "/api/auth/sign-in", fields("identifier", p.name, "password", p.phrase)).status
+	}
+	vera := i.person("vera", "viewer", false)
+	if got := []int{local(ada), local(vera)}; got[0] < 400 || got[1] < 400 {
+		t.Errorf("a password worked with local sign-in off: %v", got)
+	}
+	if _, err := i.recover(ada.name, "-local-sign-in-for", "1h"); err != nil {
+		t.Fatal(err)
+	}
+	if got := []int{local(ada), local(vera)}; got[0] != 200 || got[1] < 400 {
+		t.Errorf("recovery lets in only the person it names: %v", got)
+	}
+}
+
+// Journey 5: configure, test, enable and sign in to a connected account.
 func TestSingleSignOn(t *testing.T) {
 	t.Parallel()
 	i := install(t)
