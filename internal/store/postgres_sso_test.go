@@ -197,3 +197,40 @@ func TestPostgresSSOSavesAreAuditedByName(t *testing.T) {
 		t.Fatalf("events = %v", count)
 	}
 }
+
+func TestPostgresSSOSignInAttemptIsUsedOnceByItsBrowser(t *testing.T) {
+	ctx := context.Background()
+	st := identityTestStore(t)
+	state, binding, other := HashOneTimeSecret("state"), HashOneTimeSecret("browser"), HashOneTimeSecret("another browser")
+	attempt := SSOSignInAttempt{StateHash: state, BindingHash: binding, Nonce: "n", CodeVerifier: "v", Revision: 2,
+		CallbackURL: "https://c.example.com/cb", ReturnTo: "/policies", ExpiresAt: time.Now().Add(time.Minute)}
+	if err := st.CreateSSOSignInAttempt(ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TakeSSOSignInAttempt(ctx, state, other); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another browser: %v", err)
+	}
+	got, err := st.TakeSSOSignInAttempt(ctx, state, binding)
+	if err != nil || got.Nonce != "n" || got.CodeVerifier != "v" || got.Revision != 2 || got.ReturnTo != "/policies" || got.CallbackURL != attempt.CallbackURL {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := st.TakeSSOSignInAttempt(ctx, state, binding); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a replay: %v", err)
+	}
+	attempt.ExpiresAt = time.Now().Add(-time.Second)
+	if err := st.CreateSSOSignInAttempt(ctx, attempt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.TakeSSOSignInAttempt(ctx, state, binding); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an expired attempt: %v", err)
+	}
+	// Unfinished sign-ins are bounded, and expired ones do not count.
+	if _, err := st.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts SELECT sha256(convert_to(n::text, 'UTF8')), $1, 'n', 'v', 1, 'c', '/', $2 FROM generate_series(1, $3::int) n`,
+		binding, time.Now().Add(time.Minute), MaxSSOSignInAttempts); err != nil {
+		t.Fatal(err)
+	}
+	attempt.ExpiresAt = time.Now().Add(time.Minute)
+	if err := st.CreateSSOSignInAttempt(ctx, attempt); !errors.Is(err, ErrSSOAttemptLimit) {
+		t.Fatalf("over the limit: %v", err)
+	}
+}
