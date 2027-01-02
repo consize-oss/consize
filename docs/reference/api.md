@@ -143,7 +143,10 @@ See [Email](configuration.md#email).
 | POST | `/api/recommendations/{recommendation_id}/recover` | `changes.recover` | Retry restoring the captured previous state |
 | GET | `/api/actions` | `read` | Action attempts |
 | GET | `/api/action-records` | `read` | Durable action records |
-| GET | `/api/jobs` | `read` | Worker jobs |
+| GET | `/api/jobs` | `read` | Worker jobs. `limit`, `cursor` or `state` asks for a page |
+| GET | `/api/jobs/health` | `read` | Queue health and problems |
+| GET | `/api/jobs/{job_id}` | `read` | One job and the commands the caller may use now |
+| GET | `/api/jobs/{job_id}/timeline` | `read` | The job's events, oldest first, paged |
 
 On the `cancel`, `reconcile` and `recover` routes the identifier in the path is the
 job ID.

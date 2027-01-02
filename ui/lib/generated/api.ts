@@ -265,9 +265,69 @@ export interface paths {
         };
         /**
          * List durable jobs
-         * @description Lists action jobs, including recovery and verification state.
+         * @description Lists action jobs, including recovery and verification state. Without parameters it returns every job. With limit, cursor or state it returns a page, newest action first, and refuses other parameters.
          */
         get: operations["listJobs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read job queue health
+         * @description Durable queue state. It cannot prove that a worker in another process is alive.
+         */
+        get: operations["getJobHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one job and its commands
+         * @description A job ID is the identifier the cancel, reconcile and recover routes take. Offer only the commands marked allowed.
+         */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/jobs/{job_id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a job timeline
+         * @description The job's recorded events, oldest first. The worker's routine claims and releases are left out.
+         */
+        get: operations["getJobTimeline"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2712,7 +2772,7 @@ export interface components {
         SafetyConflict: {
             error: string;
             /** @enum {string} */
-            code: "revision_conflict" | "unsupported_mode" | "policy_denied" | "policy_recommend_only" | "policy_not_file" | "policy_invalid" | "recommendation_not_actionable" | "recommendation_expired" | "execution_in_progress" | "stale_resource" | "action_plugin_unavailable" | "preflight_unsupported" | "rollback_unsupported" | "low_confidence" | "verification_disabled" | "worker_unavailable" | "verification_unsupported" | "metrics_unavailable" | "resource_busy" | "plugin_blocked" | "preflight_busy" | "preflight_not_running";
+            code: "revision_conflict" | "unsupported_mode" | "policy_denied" | "policy_recommend_only" | "policy_not_file" | "policy_invalid" | "recommendation_not_actionable" | "recommendation_expired" | "execution_in_progress" | "stale_resource" | "action_plugin_unavailable" | "preflight_unsupported" | "rollback_unsupported" | "low_confidence" | "verification_disabled" | "worker_unavailable" | "verification_unsupported" | "metrics_unavailable" | "resource_busy" | "plugin_blocked" | "preflight_busy" | "preflight_not_running" | "job_not_found" | "already_dispatched" | "not_unresolved" | "worker_busy" | "job_changed" | "plugin_unavailable" | "external_drift" | "policy_blocked" | "inspection_failed";
             revision?: string;
             next_steps?: string[];
             decision?: components["schemas"]["PolicyDecision"];
@@ -3083,6 +3143,46 @@ export interface components {
             /** Format: date-time */
             oldest_due_at?: string;
         };
+        JobDetail: {
+            job: components["schemas"]["Job"];
+            /** @description The same phase the verification reads report. */
+            phase: string;
+            active: boolean;
+            /** @description Finds the job's audit events. */
+            correlation_id: string;
+            commands: components["schemas"]["VerificationCommand"][];
+            /** @description Zero once nothing will change without an operator. */
+            poll_after_seconds: number;
+        };
+        JobTimeline: {
+            /** Format: int64 */
+            job_id: number;
+            entries: {
+                /** Format: int64 */
+                id: number;
+                /** Format: date-time */
+                at: string;
+                state: string;
+                /** @description Empty where an operator held the job; the audit history names them. */
+                actor: string;
+                message: string;
+            }[];
+            has_more: boolean;
+            next_cursor: string;
+        };
+        JobHealth: {
+            /** @enum {string} */
+            status: "idle" | "healthy" | "degraded" | "unavailable";
+            problems: ("overdue_work" | "expired_leases" | "manual_attention" | "rollback_failed")[];
+            worker: components["schemas"]["WorkerSummary"];
+            /** @description Unfinished jobs with a failed attempt in their current step. */
+            retrying: number;
+            /** @description Unfinished jobs past their deadline, or due and untouched. */
+            overdue: number;
+            rollback_failed: number;
+            /** Format: date-time */
+            oldest_pending_at?: string;
+        };
         ExecutionEnvelope: {
             dispatch_id: string;
             plan_digest: string;
@@ -3354,7 +3454,7 @@ export interface components {
             };
             allowed: boolean;
             /** @enum {string} */
-            reason?: "permission_denied" | "already_dispatched" | "not_unresolved" | "plugin_unavailable" | "worker_busy";
+            reason?: "permission_denied" | "already_dispatched" | "already_cancelled" | "not_unresolved" | "plugin_unavailable" | "worker_busy";
         };
         VerificationRestoration: {
             status: string;
@@ -4393,6 +4493,8 @@ export interface components {
                 "application/json": {
                     jobs: components["schemas"]["Job"][];
                     worker?: components["schemas"]["WorkerSummary"];
+                    has_more?: boolean;
+                    next_cursor?: string;
                 };
             };
         };
@@ -4900,7 +5002,13 @@ export interface operations {
     };
     listJobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Maximum entries per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque next_cursor from the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+                state?: "prepared" | "applying" | "waiting_rollout" | "verifying" | "rollback_pending" | "rolling_back" | "rollback_verifying" | "verified" | "rolled_back" | "manual_intervention" | "cancelled";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4908,8 +5016,94 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["JobsResponse"];
+            400: components["responses"]["ErrorResponse"];
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getJobHealth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queue health. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobHealth"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job, its phase and commands. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            503: components["responses"]["ErrorResponse"];
+        };
+    };
+    getJobTimeline: {
+        parameters: {
+            query?: {
+                /** @description Maximum entries per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque next_cursor from the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: never;
+            path: {
+                job_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of events. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobTimeline"];
+                };
+            };
+            400: components["responses"]["ErrorResponse"];
+            401: components["responses"]["ErrorResponse"];
+            403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
             503: components["responses"]["ErrorResponse"];
         };
     };
@@ -5402,7 +5596,15 @@ export interface operations {
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
             404: components["responses"]["ErrorResponse"];
-            409: components["responses"]["ErrorResponse"];
+            /** @description Refused. The code says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
             503: components["responses"]["ErrorResponse"];
         };
     };
@@ -5425,6 +5627,17 @@ export interface operations {
             400: components["responses"]["ErrorResponse"];
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
+            404: components["responses"]["ErrorResponse"];
+            /** @description Refused. The code says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
+            503: components["responses"]["ErrorResponse"];
         };
     };
     reconcileRecommendationJob: {
@@ -5467,7 +5680,15 @@ export interface operations {
             401: components["responses"]["ErrorResponse"];
             403: components["responses"]["ErrorResponse"];
             404: components["responses"]["ErrorResponse"];
-            409: components["responses"]["ErrorResponse"];
+            /** @description Refused. The code says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyConflict"];
+                };
+            };
             503: components["responses"]["ErrorResponse"];
         };
     };

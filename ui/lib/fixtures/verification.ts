@@ -275,7 +275,7 @@ export const verificationViews: Record<string, components["schemas"]["Verificati
         "method": "POST",
         "path": "/api/recommendations/7/cancel",
         "allowed": false,
-        "reason": "already_dispatched"
+        "reason": "already_cancelled"
       },
       {
         "name": "reconcile",

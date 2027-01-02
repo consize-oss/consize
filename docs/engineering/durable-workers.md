@@ -95,6 +95,26 @@ Shutdown cancels the provider context and makes a bounded attempt to finish/rele
 
 `GET /api/jobs` returns jobs plus `worker` queue diagnostics: queued work, active/expired leases, unresolved manual attention, completed jobs, total phase attempts and the oldest due time. Completion includes verified, rolled-back and cancelled outcomes; it is not a savings metric. A queue snapshot does not prove that an idle remote worker process is alive. Use the lease timestamps and process supervision together.
 
+`GET /api/jobs/{job_id}` returns one job with its phase, correlation ID and the commands the caller may use now. Offer only commands marked `allowed`; the command routes check again, so a read that has gone stale cannot force anything. `GET /api/jobs/{job_id}/timeline` pages through the job's events (the worker's routine claims and releases are left out), and `GET /api/jobs?limit=50` pages through jobs, newest action first.
+
+`GET /api/jobs/health` reports `idle`, `healthy`, `degraded` or `unavailable` (the store is not durable, so no change can be executed). `overdue_work` means a job is past its deadline, or due and untouched, by more than two minutes, `expired_leases` that a worker stopped mid-step, `manual_attention` and `rollback_failed` that an operator is needed.
+
+A refused command returns a `code`, the same word the job lists as the command's reason where one applies:
+
+| Code | Meaning |
+| --- | --- |
+| `job_not_found` | No such job |
+| `already_dispatched` | Too late to cancel |
+| `not_unresolved` | Recover and reconcile apply only to manual intervention |
+| `worker_busy` | A worker holds the job |
+| `job_changed` | The job changed while the command ran |
+| `plugin_unavailable` | The action plugin release that made the change cannot be used |
+| `external_drift` | Something else changed the resource; reconcile it |
+| `policy_blocked` | Policy does not allow recovery |
+| `inspection_failed` | The provider could not be read; nothing was changed |
+
+Recover and reconcile refusals that were `400` before are now `409` with a code, and recovering a missing job is `404`.
+
 Each job includes its dispatch identity, digest, revision, current lease, sanitized failure code and phase-attempt history. Attempts record worker identity, fencing token, phase, start, finish and outcome. Full state transitions remain correlated through the existing action and audit APIs. Detailed claim events are part of audit history; a product activity summary should not count them as separate actions.
 
 ## Upgrade safely
