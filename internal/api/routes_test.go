@@ -31,6 +31,8 @@ var routePermissions = []string{
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
 	"POST /api/auth/sign-in public",
+	"POST /api/auth/password-reset/complete public",
+	"POST /api/auth/notices/{id}/dismiss signed-in",
 	"POST /api/auth/setup public",
 	"POST /api/auth/setup/verify public",
 	"POST /api/auth/reauthenticate mfa-enrolment",

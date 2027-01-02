@@ -105,9 +105,21 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 		fail(err)
 		return
 	}
+	// With local sign-in off, only someone an operator has allowed for a short
+	// time may use it. While nobody is allowed, it is refused before anything
+	// else, as it always was.
+	exception := false
 	if !instance.LocalSignInEnabled {
-		refuseNoLocalSignIn.write(w)
-		return
+		active, err := s.identities.LocalSignInExceptionsActive(ctx)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if !active {
+			refuseNoLocalSignIn.write(w)
+			return
+		}
+		exception = true
 	}
 	// Counted before the account is looked up, so an unknown one is treated
 	// the same way.
@@ -156,6 +168,19 @@ func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) {
 	case user.Status != store.UserActive:
 		refuse("account_disabled")
 		return
+	}
+	if exception {
+		// Answered like a wrong password, so the page does not say which
+		// accounts an operator has allowed.
+		allowed, err := s.identities.LocalSignInAllowed(ctx, user.ID)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if !allowed {
+			refuse("local_sign_in_off")
+			return
+		}
 	}
 	token, current, err := s.sessions.StartWithPassword(ctx, user.ID, credential.ChangedAt)
 	switch {

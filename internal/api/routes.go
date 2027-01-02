@@ -107,6 +107,8 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/setup/verify", public: true, handler: write(s.handleVerifySetup)},
 		{pattern: "/api/auth/setup", public: true, handler: write(s.handleSetup)},
 		{pattern: "/api/auth/sign-in", public: true, handler: write(s.handleSignIn)},
+		{pattern: "/api/auth/password-reset/complete", public: true, handler: write(s.handleCompletePasswordReset)},
+		{pattern: "/api/auth/notices/{id}/dismiss", session: &sessionRoute{method: http.MethodPost, handler: s.handleDismissNotice}},
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate, states: enrolling}},
 		{pattern: "/api/auth/reauthenticate/passkey-options", session: &sessionRoute{method: http.MethodPost, handler: s.startPasskeyUse(store.PasskeyConfirm)}},
 		{pattern: "/api/auth/mfa/factors", session: &sessionRoute{method: http.MethodGet, handler: s.handleListFactors, states: enrolling}},
