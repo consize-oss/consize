@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/consize-oss/consize/internal/pgtest"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
 	"github.com/jackc/pgx/v5"
@@ -67,10 +68,7 @@ func TestMain(m *testing.M) {
 
 func postgresTestURL(t *testing.T) string {
 	t.Helper()
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
+	base := pgtest.URL(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {

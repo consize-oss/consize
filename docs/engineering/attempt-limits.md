@@ -34,8 +34,9 @@ lose the one attempt, so someone signing in does not hide an attack on them.
 | | User | 20 | 30 s to 15 min | Now |
 | TOTP, passkey and recovery code | Pending session | 5 | The session ends | Now |
 | | User | 10 | 30 s to 15 min | Now |
-| Invitation and email links | Link | 20 | 30 s to 15 min | The tickets that add each link |
+| Invitation, email and reset links | Link | 20 | 30 s to 15 min | Reset links now; the rest with their tickets |
 | | Address | 50 | 10 s to 15 min | The same |
+| Creating a reset link | Administrator | 10 | 30 s to 15 min | Now |
 | Reset and verification requests | Identifier | 3 | 1 min to 1 h | The tickets that send them |
 | | Address | 50 | 10 s to 15 min | The same |
 | SSO start and callback | Address | 50 | 10 s to 15 min | The SSO ticket |

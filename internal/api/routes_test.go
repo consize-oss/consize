@@ -16,6 +16,8 @@ import (
 
 // routePermissions pins who may call each served operation. Changing it is a
 // security decision.
+var parameterName = regexp.MustCompile(`\{[^}]+\}`)
+
 var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
@@ -51,6 +53,21 @@ var routePermissions = []string{
 	"POST /api/invitations access.manage recent",
 	"POST /api/invitations/{id}/resend access.manage recent",
 	"POST /api/invitations/{id}/cancel access.manage recent",
+	"PATCH /api/account/profile signed-in",
+	"GET /api/account/sessions signed-in",
+	"DELETE /api/account/sessions/{id} signed-in",
+	"POST /api/account/revoke-other-sessions signed-in",
+	"GET /api/users access.manage",
+	"GET /api/users/{id} access.manage",
+	"PATCH /api/users/{id} access.manage recent",
+	"POST /api/users/{id}/disable access.manage recent",
+	"POST /api/users/{id}/enable access.manage recent",
+	"GET /api/users/{id}/sessions access.manage",
+	"DELETE /api/users/{id}/sessions/{id} access.manage recent",
+	"POST /api/users/{id}/revoke-sessions access.manage recent",
+	"POST /api/users/{id}/reset-mfa access.manage recent",
+	"POST /api/users/{id}/password-reset access.manage recent",
+	"DELETE /api/users/{id}/password-reset access.manage recent",
 	"GET /api/service-credentials access.manage",
 	"POST /api/service-credentials access.manage recent",
 	"POST /api/service-credentials/{id}/rotate access.manage recent",
@@ -148,11 +165,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 				if sr.recent {
 					level += " recent"
 				}
-				got = append(got, sr.method+" "+rt.pattern+" "+level)
+				got = append(got, sr.method+" "+parameterName.ReplaceAllString(rt.pattern, "{id}")+" "+level)
 			}
 		}
 		for verb, permission := range rt.needs {
-			entry := verb + " " + rt.pattern + " " + string(permission)
+			entry := verb + " " + parameterName.ReplaceAllString(rt.pattern, "{id}") + " " + string(permission)
 			if slices.Contains(rt.recent, verb) {
 				entry += " recent"
 			}
@@ -166,7 +183,6 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 
 func TestContractStatesTheServedPermissions(t *testing.T) {
 	_, operations := loadContract(t)
-	parameter := regexp.MustCompile(`\{[^}]+\}`)
 	var got []string
 	for _, o := range operations {
 		if !o.planned() {
@@ -174,7 +190,7 @@ func TestContractStatesTheServedPermissions(t *testing.T) {
 			if o.spec["x-consize-recent-authentication"] == true {
 				access += " recent"
 			}
-			got = append(got, o.method+" "+parameter.ReplaceAllString(o.path, "{id}")+" "+access)
+			got = append(got, o.method+" "+parameterName.ReplaceAllString(o.path, "{id}")+" "+access)
 		}
 	}
 	if got, want := sorted(got), sorted(routePermissions); !slices.Equal(got, want) {

@@ -21,6 +21,7 @@ import (
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/pgtest"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/session/sessiontest"
@@ -114,6 +115,8 @@ func guarded(s *Server, rt route, reached *bool) http.HandlerFunc {
 			copied.also[i].handler = stub
 		}
 		rt.session = &copied
+	} else if rt.person != nil {
+		rt.person = func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
 	} else {
 		rt.handler = func(w http.ResponseWriter, _ *http.Request) { *reached = true; w.WriteHeader(204) }
 	}
@@ -150,6 +153,7 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 			}
 			reached = false
 			writes++
+			reached = false
 			for name, headers := range map[string][]string{
 				"no CSRF value":         {session.CSRFHeader, ""},
 				"wrong CSRF value":      {session.CSRFHeader, "guess"},
@@ -396,13 +400,10 @@ func TestSessionTokenNeverLeavesTheCookie(t *testing.T) {
 }
 
 // postgresServer returns a function that starts the API on one empty database.
-// The test is skipped without CONSIZE_TEST_DATABASE_URL.
+// Without one the test is skipped, and in CI it fails.
 func postgresServer(t *testing.T) func() (*Server, *store.Postgres) {
 	t.Helper()
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
+	base := pgtest.URL(t)
 	ctx := context.Background()
 	schema := fmt.Sprintf("consize_api_%d", time.Now().UnixNano())
 	admin, err := pgx.Connect(ctx, base)
@@ -487,7 +488,7 @@ func TestCurrentSessionMatchesTheContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for schema, value := range map[string]any{"Session": sessionView{}, "CurrentUser": userView{}, "SignInStatus": signInStatus{}} {
+	for schema, value := range map[string]any{"Session": sessionView{}, "CurrentUser": userView{}, "SignInStatus": signInStatus{}, "User": directoryUserView{}} {
 		line := regexp.MustCompile(`(?m)^    ` + schema + `: .*$`).FindString(string(raw))
 		if line == "" {
 			t.Fatalf("schema %s not found", schema)

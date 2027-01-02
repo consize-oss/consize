@@ -272,11 +272,11 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		t.Fatal("a refused cancel was recorded")
 	}
 	// An invitation that ran out no longer blocks the address, and is recorded as expired.
-	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(34), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(70), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	st.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
-	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(35), ExpiresAt: time.Now().Add(3 * time.Hour)}); err != nil {
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(71), ExpiresAt: time.Now().Add(3 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	st.now = time.Now
@@ -310,6 +310,39 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		}
 	}
 	onlyEvent(t, st, audit.EventSSOTested)
+
+	// A reset link an administrator makes, cancels and then sees used, and an
+	// account enabled again.
+	link := ResetLink{UserID: accepted.ID, CreatedBy: admin.ID, Reason: "forgot it", Hash: fixtureHash(34)}
+	if _, err := st.CreateResetLink(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CancelResetLinks(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	link.Hash = fixtureHash(35)
+	if _, err := st.CreateResetLink(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CompletePasswordReset(ctx, link.Hash, "$argon2id$v=19$example$c2FsdA$aGFzaA"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DisableUser(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnableUser(ctx, accepted.ID); err != nil {
+		t.Fatal(err)
+	}
+	onlyEvent(t, st, audit.EventPassResetCancelled)
+	if onlyEvent(t, st, audit.EventUserEnabled).Details["target_user_id"] != accepted.ID {
+		t.Fatal("enable event names the wrong person")
+	}
+	if err := st.ResetMFA(ctx, MFAReset{UserID: accepted.ID, ResetBy: admin.ID, Reason: "lost the phone"}); err != nil {
+		t.Fatal(err)
+	}
+	if onlyEvent(t, st, audit.EventMFAReset).Details["target_user_id"] != accepted.ID {
+		t.Fatal("reset event names the wrong person")
+	}
 
 	// Reaching an attempt limit, and clearing it.
 	limits, err := limit.New(limit.Config{})

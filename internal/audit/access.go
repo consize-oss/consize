@@ -57,9 +57,11 @@ const (
 	EventMFAFactorRemoved      = "mfa.factor_removed"
 	EventMFACodesGenerated     = "mfa.recovery_codes_generated"
 	EventMFACodesReplaced      = "mfa.recovery_codes_replaced"
+	EventMFAReset              = "mfa.reset"
 	EventPassChanged           = "password.changed"
 	EventPassResetAsked        = "password.reset_requested"
 	EventPassResetDone         = "password.reset_completed"
+	EventPassResetCancelled    = "password.reset_cancelled"
 	EventEmailVerified         = "email.verified"
 	EventEmailSettingsChanged  = "email.settings_changed"
 	EventEmailDeliveryFailed   = "email.delivery_failed"
@@ -128,11 +130,13 @@ var Catalogue = []Spec{
 	spec(EventMFAFactorRemoved, FamilySecurity, KindOutcome, ResultSucceeded, SeverityWarning, VisibilitySummary, "factor_removed", "Second factor removed"),
 	spec(EventMFACodesGenerated, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "recovery_codes_generated", "Recovery codes generated"),
 	spec(EventMFACodesReplaced, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "recovery_codes_replaced", "Recovery codes replaced"),
+	spec(EventMFAReset, FamilySecurity, KindOutcome, ResultSucceeded, SeverityWarning, VisibilitySummary, "mfa_reset", "Second factors reset by an administrator"),
 
 	// Password.
 	spec(EventPassChanged, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_changed", "Password changed"),
 	spec(EventPassResetAsked, FamilySecurity, KindCommand, ResultRequested, SeverityInfo, VisibilityDetail, "password_reset_requested", "Password reset requested"),
 	spec(EventPassResetDone, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_completed", "Password reset completed"),
+	spec(EventPassResetCancelled, FamilySecurity, KindCommand, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_reset_cancelled", "Password reset link cancelled"),
 
 	// Email.
 	spec(EventEmailVerified, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "email_verified", "Email address verified"),

@@ -80,13 +80,16 @@ func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Requ
 		refuseUnavailable.write(w)
 		return
 	}
-	switch _, err := s.identities.CompletePasswordReset(ctx, digest, hash); {
+	reset, err := s.identities.CompletePasswordReset(ctx, digest, hash)
+	switch {
 	case errors.Is(err, store.ErrSingleUseInvalid):
 		refuseBadLink.write(w)
 	case err != nil:
 		slog.Error("password reset unavailable", "error", err)
 		refuseUnavailable.write(w)
 	default:
+		s.notify(ctx, reset.ID, "Your password was reset",
+			"The password on your Consize account was set with a reset link, and every session was ended.")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
