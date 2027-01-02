@@ -552,8 +552,8 @@ func getJSONTx[T any](ctx context.Context, tx pgx.Tx, q rowQuerier, query string
 	}
 	return decode[T](payload)
 }
-func listJSON[T any](ctx context.Context, q rowsQuerier, query string) ([]T, error) {
-	rows, err := q.Query(ctx, query)
+func listJSON[T any](ctx context.Context, q rowsQuerier, query string, args ...any) ([]T, error) {
+	rows, err := q.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

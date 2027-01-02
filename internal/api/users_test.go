@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,7 +256,7 @@ func TestResetLink(t *testing.T) {
 	if len(w.Result().Cookies()) != 0 {
 		t.Fatal("the link signed somebody in")
 	}
-	refused(t, "used link", f.complete(third, "yet another long passphrase"), 410, "token_used")
+	refused(t, "used link", f.complete(third, "yet another long passphrase"), 400, "token_invalid")
 	refused(t, "old session", f.call(theirs, "GET", "/api/auth/session", nil), 401, "session_expired")
 	before := testPhrase
 	refused(t, "old password", f.call("", "POST", "/api/auth/sign-in", map[string]string{"identifier": "bob", "password": before}), 401, "invalid_credentials")
@@ -396,12 +396,14 @@ func TestResetLinksAreRateLimited(t *testing.T) {
 	limited("creating links", func() *httptest.ResponseRecorder {
 		return f.call(held, "POST", "/api/users/"+member.ID+"/password-reset", map[string]string{"reason": "again"})
 	}, 10)
-	limited("one wrong link", func() *httptest.ResponseRecorder { return f.complete("not-a-link", "another long passphrase") }, 20)
+	limited("one wrong link", func() *httptest.ResponseRecorder {
+		return f.complete(strings.Repeat("A", 43), "another long passphrase")
+	}, 20)
 	limited("many wrong links", func() func() *httptest.ResponseRecorder {
 		n := 0
 		return func() *httptest.ResponseRecorder {
 			n++
-			return f.complete("guess-"+strconv.Itoa(n), "another long passphrase")
+			return f.complete(fmt.Sprintf("%043d", n*4), "another long passphrase")
 		}
 	}(), 50)
 }
@@ -411,12 +413,10 @@ func TestNoResetWhilePasswordSignInIsOff(t *testing.T) {
 	admin, member := f.person("alice", store.RoleAdmin), f.person("bob", store.RoleViewer)
 	held := f.signedIn(admin)
 	// The database allows this only once SSO works, so the answer is faked.
+	// Completion stays open: operator recovery relies on it during an outage.
 	f.s.identities = signInOff{f.s.identities}
 	if w := f.call(held, "POST", "/api/users/"+member.ID+"/password-reset", map[string]string{"reason": "forgot"}); w.Code != 409 || !strings.Contains(w.Body.String(), "no_local_password") {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
-	}
-	if w := f.complete("any-link", "another long passphrase"); w.Code != 409 || !strings.Contains(w.Body.String(), "feature_not_configured") {
-		t.Fatalf("complete: %d %s", w.Code, w.Body)
 	}
 }
 

@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/consize-oss/consize/internal/audit"
-	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/google/uuid"
@@ -39,8 +37,6 @@ var (
 		{store.ErrUserDisabled, &refusal{http.StatusConflict, "user_disabled", "the account is disabled"}},
 		{store.ErrNoLocalSignIn, &refusal{http.StatusConflict, "no_local_password", "the account does not sign in with a password"}},
 		{store.ErrSingleUseInvalid, refuseBadLink},
-		{store.ErrLinkExpired, &refusal{http.StatusGone, "token_expired", "the link has expired"}},
-		{store.ErrLinkUsed, &refusal{http.StatusGone, "token_used", "the link was already used"}},
 	}
 )
 
@@ -520,69 +516,4 @@ func (s *Server) handleResetLink(w http.ResponseWriter, r *http.Request, c calle
 		URL       string    `json:"url"`
 		ExpiresAt time.Time `json:"expires_at"`
 	}{strings.TrimRight(s.cfg.Auth.PublicURL, "/") + "/reset-password#token=" + token, expires})
-}
-
-// handleCompletePasswordReset is public: the link is the proof. It signs nobody
-// in, and MFA still applies to the next sign-in.
-func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	if !s.auth.Enabled() || s.directory == nil {
-		refuseNoAccounts.write(w)
-		return
-	}
-	var in struct {
-		Token    string `json:"token"`
-		Password string `json:"password"`
-	}
-	if !s.decodePublic(w, r, &in) {
-		return
-	}
-	if in.Token == "" || len(in.Token) > 512 || in.Password == "" {
-		refuseInvalidRequest.write(w)
-		return
-	}
-	ctx := r.Context()
-	instance, err := s.identities.GetIdentityInstance(ctx)
-	if err != nil {
-		refuseDirectory(w, "password reset", err)
-		return
-	}
-	if !instance.LocalSignInEnabled {
-		refuseNoLocalSignIn.write(w)
-		return
-	}
-	tokenHash := store.HashOneTimeSecret(in.Token)
-	try, ok := s.beginAttempt(w, r, s.limits.Link(hex.EncodeToString(tokenHash), s.source(r)))
-	if !ok {
-		return
-	}
-	// The link is checked first, so nothing is hashed for a caller without one.
-	user, err := s.directory.CheckResetToken(ctx, tokenHash)
-	if err != nil {
-		// Only a link that does not work stays counted.
-		if !errors.Is(err, store.ErrSingleUseInvalid) && !errors.Is(err, store.ErrLinkExpired) && !errors.Is(err, store.ErrLinkUsed) {
-			try.dropped()
-		}
-		refuseDirectory(w, "password reset", err)
-		return
-	}
-	// The link is real, so nothing was guessed.
-	defer try.succeeded()
-	if problem := password.Check(in.Password, user.Username, user.Email); problem != "" {
-		invalidField(w, "password", problem)
-		return
-	}
-	hash, err := s.hasher.Hash(ctx, in.Password)
-	if err != nil {
-		refuseDirectory(w, "password reset", err)
-		return
-	}
-	if err := s.directory.CompletePasswordReset(ctx, tokenHash, hash); err != nil {
-		refuseDirectory(w, "password reset", err)
-		return
-	}
-	s.notify(ctx, user.ID, "Your password was reset",
-		"The password on your Consize account was set with a reset link, and every session was ended.")
-	w.WriteHeader(http.StatusNoContent)
 }

@@ -29,7 +29,7 @@ Some existing reference pages and `SECURITY.md` describe password accounts, setu
 | Invitations and the user directory | Proposed | CON-116, CON-95 |
 | Named, deny-by-default permissions on every request | Proposed | CON-86 |
 | Different requester and approver for governed changes | Proposed | CON-28, CON-97 |
-| Audited local recovery command | Proposed | CON-115 |
+| Audited local recovery command | Implemented | CON-115 |
 | Identity events in the audit history | Proposed | CON-87 |
 | Rate limits on sign-in, setup, invitation, MFA and recovery | Proposed | CON-94 |
 | Managed service credentials and separate read and write provider identities | Proposed | CON-98, CON-90 |

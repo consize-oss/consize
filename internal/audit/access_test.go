@@ -190,3 +190,22 @@ func TestAuditGuideListsTheCatalogue(t *testing.T) {
 		t.Errorf("the guide lists %d events, the code has %d", len(documented), len(Catalogue))
 	}
 }
+
+func TestTheOperatorAndWrittenReasonOfARecoveryAreForAdministratorsOnly(t *testing.T) {
+	event := Event{Type: EventRecoveryCompleted, Details: map[string]any{"operator": "ops@host", "recovery_reason": "ticket 12", "actions": []string{"clear_mfa"}, "target_user_id": "u1"}}
+	got := Restrict([]Event{event}, false)
+	if len(got) != 1 {
+		t.Fatalf("%d events", len(got))
+	}
+	for _, key := range []string{"operator", "recovery_reason"} {
+		if _, ok := got[0].Details[key]; ok {
+			t.Errorf("%s is shown to someone who is not an administrator", key)
+		}
+	}
+	if got[0].Details["target_user_id"] != "u1" || got[0].Details["actions"] == nil {
+		t.Errorf("the rest was removed too: %v", got[0].Details)
+	}
+	if full := Restrict([]Event{event}, true); full[0].Details["operator"] != "ops@host" {
+		t.Error("an administrator does not see the operator")
+	}
+}

@@ -21,8 +21,6 @@ var (
 	ErrVersionConflict  = &identityFault{"the account changed since it was read"}
 	ErrUserDisabled     = &identityFault{"the account is disabled"}
 	ErrNoLocalSignIn    = &identityFault{"the account does not sign in with a password"}
-	ErrLinkExpired      = &identityFault{"the link has expired"}
-	ErrLinkUsed         = &identityFault{"the link was already used"}
 	ErrApprovalCooldown = &identityFault{"the requester reset this account's password in the last 24 hours, so another approver must decide"}
 )
 
@@ -113,9 +111,4 @@ type UserDirectory interface {
 	// expires. It changes neither the password nor any session.
 	CreateResetLink(ctx context.Context, link ResetLink) (expiresAt time.Time, err error)
 	CancelResetLinks(ctx context.Context, userID string) error
-	// CheckResetToken returns the account a usable link is for.
-	CheckResetToken(ctx context.Context, tokenHash []byte) (User, error)
-	// CompletePasswordReset uses the link, sets the password and revokes every
-	// session, or does none of it. It starts no session.
-	CompletePasswordReset(ctx context.Context, tokenHash []byte, passwordHash string) error
 }

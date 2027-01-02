@@ -311,7 +311,7 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	if _, err := st.CreateResetLink(ctx, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CompletePasswordReset(ctx, link.Hash, "$argon2id$v=19$example$c2FsdA$aGFzaA"); err != nil {
+	if _, err := st.CompletePasswordReset(ctx, link.Hash, "$argon2id$v=19$example$c2FsdA$aGFzaA"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DisableUser(ctx, accepted.ID); err != nil {
@@ -350,6 +350,24 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 		t.Fatal("the cleared limit names the wrong person")
 	}
 
+	// A local recovery run, and one that is refused.
+	_, resetHash, err := NewOneTimeSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovery := RecoveryRequest{Identifier: member.Username, Reason: "audit test", Operator: "ops@test", ResetHash: resetHash, ResetExpires: time.Now().Add(time.Hour), Promote: false}
+	if _, err := st.RecoverAdministrator(ctx, recovery); !errors.Is(err, ErrRecoveryNotAdministrator) {
+		t.Fatalf("a refused recovery: %v", err)
+	}
+	recovery.Identifier = admin.Username
+	if _, err := st.RecoverAdministrator(ctx, recovery); err != nil {
+		t.Fatal(err)
+	}
+	onlyEvent(t, st, audit.EventRecoveryFailed)
+	onlyEvent(t, st, audit.EventRecoveryCompleted)
+	if n := len(identityEvents(t, st, audit.EventRecoveryStarted)); n != 2 {
+		t.Fatalf("%d recovery.started events, want 2", n)
+	}
 	// Email settings, and a message that could not be sent.
 	smtp := email.Settings{Host: "smtp.example.com", Port: 587, Encryption: email.StartTLS, SenderAddress: "consize@example.com", Timeout: email.DefaultTimeout}
 	for i := 0; i < 2; i++ {

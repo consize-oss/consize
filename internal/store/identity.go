@@ -366,6 +366,20 @@ type IdentityStore interface {
 	// returns how many counters it reset.
 	ClearAttempts(ctx context.Context, target string) (int, error)
 
+	// RecoverAdministrator restores one account for the operator of the
+	// installation. See docs/engineering/administrator-recovery.md.
+	RecoverAdministrator(ctx context.Context, request RecoveryRequest) (RecoveryResult, error)
+	// CompletePasswordReset spends a reset value, sets the password and ends
+	// the person's sessions.
+	CompletePasswordReset(ctx context.Context, tokenHash []byte, passwordHash string) (User, error)
+	// LocalSignInAllowed reports whether a person may sign in locally while
+	// local sign-in is off for everyone else. LocalSignInExceptionsActive
+	// reports whether anyone may.
+	LocalSignInAllowed(ctx context.Context, userID string) (bool, error)
+	LocalSignInExceptionsActive(ctx context.Context) (bool, error)
+	ListAdministratorNotices(ctx context.Context, userID string) ([]AdministratorNotice, error)
+	DismissAdministratorNotice(ctx context.Context, userID, noticeID string) error
+
 	// PurgeExpiredIdentity removes tokens and sessions that expired, were used
 	// or were revoked before the cutoff. It never touches audit events.
 	PurgeExpiredIdentity(ctx context.Context, before time.Time) (IdentityPurge, error)

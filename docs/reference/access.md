@@ -185,6 +185,25 @@ without what was typed.
 How passwords are stored is in
 [Password hashing](../engineering/password-hashing.md).
 
+### Recovering a locked-out administrator
+
+If an administrator has lost their password, authenticator and recovery codes,
+or the identity provider is down and local sign-in is off, the person who runs
+Consize can restore that one account. Run this where Consize runs, with the same
+database settings and `CONSIZE_IDENTITY_SECRET_KEY` as the server:
+
+```sh
+consize recover-administrator -dry-run -reason "phone lost" -reset-password -clear-mfa sam
+consize recover-administrator -reason "phone lost" -confirm "recover sam" -reset-password -clear-mfa sam
+```
+
+It ends the person's sessions and recovery codes, and can print a one-time value
+that sets a new password (30 minutes, once), remove second factors, turn the
+account back on, or allow local sign-in for that person for a few hours. The
+person must set up a second factor again before anything opens. Every run is in
+the audit history, and every administrator sees a notice at next sign-in. Full
+details: [Administrator recovery](../engineering/administrator-recovery.md).
+
 ### Attempt limits
 
 Wrong passwords and setup tokens are followed by a wait, which doubles each time.
@@ -268,7 +287,8 @@ Reset links, and every change above, are in the audit history. Consize does not
 send notices yet, and the page that opens a reset link is not built yet.
 Without `public_url` the link is a path to put after your Consize address.
 
-While password sign-in is turned off, no link can be created or used.
+While password sign-in is turned off, no link can be created. A link or a
+recovery value that already exists can still be spent.
 
 ### Resetting lost two-factor authentication
 

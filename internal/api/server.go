@@ -308,24 +308,6 @@ func (s *Server) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"providers": results})
 }
 
-func (s *Server) handleJobs(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	st, ok := s.st.(store.JobStore)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "job store unavailable")
-		return
-	}
-	jobs, err := st.ListJobs(r.Context())
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": jobs, "worker": store.SummarizeJobs(jobs, time.Now().UTC())})
-}
-
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -579,11 +561,15 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 		}
 		job, err := st.CancelJob(r.Context(), id, actor)
 		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "job not found")
+			writeConflict(w, http.StatusNotFound, "job_not_found", "job not found")
 			return
 		}
 		if errors.Is(err, store.ErrCannotCancel) {
-			writeError(w, http.StatusConflict, "Job has been claimed or dispatched; cancellation cannot guarantee no mutation")
+			code := "already_dispatched"
+			if current, err := st.GetJob(r.Context(), id); err == nil && current.State == "prepared" {
+				code = "worker_busy"
+			}
+			writeConflict(w, http.StatusConflict, code, "Job has been claimed or dispatched; cancellation cannot guarantee no mutation")
 			return
 		}
 		if err != nil {
@@ -599,6 +585,9 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		job, err := s.controller.Recover(r.Context(), id, actor)
+		if writeCommandRefusal(w, err) {
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -612,12 +601,7 @@ func (s *Server) handleRecommendationAction(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		result, err := s.controller.Reconcile(r.Context(), id, actor)
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "job not found")
-			return
-		}
-		if errors.Is(err, store.ErrJobBusy) || errors.Is(err, store.ErrJobChanged) {
-			writeError(w, http.StatusConflict, "job changed or is owned by a worker; reload its current state before retrying reconciliation")
+		if writeCommandRefusal(w, err) {
 			return
 		}
 		if err != nil {

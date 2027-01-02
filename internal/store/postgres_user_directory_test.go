@@ -62,7 +62,7 @@ func TestPostgresResetLinkExpiresAndIsUsedOnce(t *testing.T) {
 		t.Fatalf("lifetime %s", got)
 	}
 	st.now = func() time.Time { return now.Add(ResetLinkLifetime + time.Minute) }
-	if err := st.CompletePasswordReset(ctx, link.Hash, hash); !errors.Is(err, ErrLinkExpired) {
+	if _, err := st.CompletePasswordReset(ctx, link.Hash, hash); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Fatalf("expired link: %v", err)
 	}
 	st.now = time.Now
@@ -71,11 +71,11 @@ func TestPostgresResetLinkExpiresAndIsUsedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	won := 0
-	for _, err := range runTogether(8, func(int) error { return st.CompletePasswordReset(ctx, link.Hash, hash) }) {
+	for _, err := range runTogether(8, func(int) error { _, err := st.CompletePasswordReset(ctx, link.Hash, hash); return err }) {
 		switch {
 		case err == nil:
 			won++
-		case !errors.Is(err, ErrLinkUsed):
+		case !errors.Is(err, ErrSingleUseInvalid):
 			t.Fatal(err)
 		}
 	}
@@ -100,7 +100,7 @@ func TestPostgresNoApprovalAfterAnAdministratorReset(t *testing.T) {
 	if _, err := st.CreateResetLink(ctx, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.CompletePasswordReset(ctx, link.Hash, hash); err != nil {
+	if _, err := st.CompletePasswordReset(ctx, link.Hash, hash); err != nil {
 		t.Fatal(err)
 	}
 	request := func(recommendation int64, requester string) Approval {

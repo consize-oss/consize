@@ -363,6 +363,7 @@ var accessTable = []string{
 	"completePasswordReset public",
 	"changePassword signed-in!",
 	"updateOwnProfile signed-in",
+	"dismissNotice signed-in",
 	"listOwnSessions signed-in",
 	"revokeOwnSession signed-in",
 	"revokeOtherSessions signed-in",

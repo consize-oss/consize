@@ -49,6 +49,8 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/setup` | public | Create the first administrator |
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
+| POST | `/api/auth/password-reset/complete` | public | Set a new password from a one-time reset value; gives no session |
+| POST | `/api/auth/notices/{notice_id}/dismiss` | signed in | Dismiss an administrator notice |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
 | POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
@@ -63,7 +65,6 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/mfa/challenge` | signed in | Finish sign-in with a one-time code; only for a session that is waiting for it |
 | POST | `/api/auth/mfa/recovery` | signed in | Finish sign-in with a recovery code, into a limited session that can only set up a new factor |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
-| POST | `/api/auth/password-reset/complete` | public | Set a new password from a one-time link |
 | PATCH | `/api/account/profile` | signed in | Change your display name |
 | GET | `/api/account/sessions` | signed in | Your live sessions |
 | DELETE | `/api/account/sessions/{session_id}` | signed in | End one of your sessions |
@@ -160,7 +161,10 @@ See [Email](configuration.md#email).
 | POST | `/api/recommendations/{recommendation_id}/recover` | `changes.recover` | Retry restoring the captured previous state |
 | GET | `/api/actions` | `read` | Action attempts |
 | GET | `/api/action-records` | `read` | Durable action records |
-| GET | `/api/jobs` | `read` | Worker jobs |
+| GET | `/api/jobs` | `read` | Worker jobs. `limit`, `cursor` or `state` asks for a page |
+| GET | `/api/jobs/health` | `read` | Queue health and problems |
+| GET | `/api/jobs/{job_id}` | `read` | One job and the commands the caller may use now |
+| GET | `/api/jobs/{job_id}/timeline` | `read` | The job's events, oldest first, paged |
 
 On the `cancel`, `reconcile` and `recover` routes the identifier in the path is the
 job ID.
