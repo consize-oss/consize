@@ -6,7 +6,7 @@ The access suite builds Consize, runs it against a new PostgreSQL and uses it ov
 scripts/test/access.sh
 ```
 
-The script starts the pinned PostgreSQL image on a free local port, runs `test/access` and removes the container. Arguments go to `go test`, for example `scripts/test/access.sh -run TestSessionsEnd -v`. To use your own disposable PostgreSQL, set `CONSIZE_TEST_DATABASE_URL`. Each test creates and drops its own databases, so the user needs `CREATEDB`.
+The script starts the pinned PostgreSQL image on a free local port, runs `test/access` and removes the container. Arguments go to `go test`, for example `scripts/test/access.sh -run TestSessionsEnd -v`. To use your own disposable PostgreSQL, set `CONSIZE_TEST_DATABASE_URL`. Each test creates and drops its own databases, so the user needs `CREATEDB`. One run uses about 50 connections.
 
 Passwords, keys and tokens are generated for each run. The identity provider and mail server are local test servers.
 
