@@ -339,6 +339,8 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	}
 	onlyEvent(t, st, audit.EventEmailDeliveryFailed)
 
+	exerciseServiceCredentialEvents(t, st)
+
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {
 		t.Fatalf("integrity: %+v", report)

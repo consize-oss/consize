@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 
 	"k8s.io/client-go/tools/clientcmd"
+
+	"github.com/consize-oss/consize/internal/config"
 )
 
 // DefaultAdminTokenEnv names the variable that must hold the API admin token.
@@ -40,9 +42,9 @@ type InitOptions struct {
 	PrometheusURL string
 	// Namespaces limits Kubernetes discovery; empty means all namespaces.
 	Namespaces []string
-	// EnableAuth turns on bearer-token API auth (token read from DefaultAdminTokenEnv).
-	// The bundled UI does not send tokens yet, so local mode defaults to loopback-only
-	// with auth off; serve refuses non-loopback addresses unless auth is enabled.
+	// EnableAuth turns on accounts and API tokens. Secrets are read from the
+	// environment. Without it Consize runs in developer mode: no sign-in, and
+	// serve refuses any address that is not loopback.
 	EnableAuth bool
 	// Force replaces a differing existing configuration (after saving a .bak copy).
 	Force bool
@@ -56,6 +58,7 @@ type InitResult struct {
 	DataDir       string   `json:"data_dir"`
 	DataDirStatus string   `json:"data_dir_status"` // created | existing
 	Kubernetes    string   `json:"kubernetes"`      // enabled:<context> | disabled
+	Mode          string   `json:"mode"`            // developer | accounts
 	Notes         []string `json:"notes,omitempty"`
 	NextSteps     []string `json:"next_steps"`
 }
@@ -83,7 +86,7 @@ func Init(opts InitOptions) (InitResult, error) {
 	if err != nil {
 		return InitResult{}, err
 	}
-	res := InitResult{SchemaVersion: SchemaVersion, ConfigPath: configPath, DataDir: dataDir}
+	res := InitResult{SchemaVersion: SchemaVersion, ConfigPath: configPath, DataDir: dataDir, Mode: Mode(opts.EnableAuth)}
 
 	kube, notes, err := resolveKubernetes(opts)
 	if err != nil {
@@ -141,17 +144,49 @@ func Init(opts InitOptions) (InitResult, error) {
 		res.Notes = append(res.Notes, "previous configuration saved to "+configPath+".bak")
 	default:
 		res.ConfigStatus = "kept_existing"
+		if loaded, err := config.LoadBootstrap(configPath); err == nil {
+			res.Mode = Mode(loaded.Auth.Enabled)
+		}
 		res.Notes = append(res.Notes, "an existing, different configuration was left untouched; use -force to replace it (a .bak copy is kept)")
 	}
 
-	if opts.EnableAuth {
-		res.NextSteps = append(res.NextSteps, "export "+DefaultAdminTokenEnv+`="$(openssl rand -hex 32)"   # keep this out of the config file`)
+	accounts := res.Mode == ModeAccounts
+	if accounts {
+		res.NextSteps = append(res.NextSteps,
+			"create two secrets, once, and keep them in your password manager: `openssl rand -base64 32` for the encryption key, `openssl rand -hex 32` for the API token",
+			"before every start, export CONSIZE_DATABASE_URL (PostgreSQL), "+IdentityKeyEnv+" (the encryption key) and "+DefaultAdminTokenEnv+" (the API token)",
+		)
+		res.Notes = append(res.Notes, "always use the same encryption key: if it is lost or replaced, two-factor codes stop working")
 	}
 	res.NextSteps = append(res.NextSteps,
 		"consize doctor -config "+configPath,
-		"consize serve -config "+configPath,
+		"consize up -config "+configPath,
 	)
+	if accounts {
+		res.NextSteps = append(res.NextSteps, "consize setup-token -config "+configPath+"   # creates the first administrator")
+	}
 	return res, nil
+}
+
+const (
+	ModeDeveloper = "developer"
+	ModeAccounts  = "accounts"
+)
+
+// Mode names how people reach an installation.
+func Mode(authEnabled bool) string {
+	if authEnabled {
+		return ModeAccounts
+	}
+	return ModeDeveloper
+}
+
+// DescribeMode explains a mode in one line.
+func DescribeMode(mode string) string {
+	if mode == ModeAccounts {
+		return "accounts (people sign in)"
+	}
+	return "developer (no sign-in, this machine only)"
 }
 
 func resolveKubernetes(opts InitOptions) (map[string]any, []string, error) {
@@ -253,7 +288,10 @@ func renderConfig(opts InitOptions, statePath string, kube map[string]any) ([]by
 	if opts.EnableAuth {
 		cfg["auth"] = map[string]any{
 			"enabled": true,
-			"tokens":  []map[string]string{{"subject": "local-admin", "role": "admin", "token_env": DefaultAdminTokenEnv}},
+			// The ID matches the default for the environment variable, so moving
+			// between the two keeps stored secrets readable.
+			"encryption_keys": []map[string]string{{"id": DefaultIdentityKeyID, "env": IdentityKeyEnv}},
+			"tokens":          []map[string]string{{"subject": "local-admin", "role": "admin", "token_env": DefaultAdminTokenEnv}},
 		}
 	}
 	if kube["enabled"] != true {

@@ -69,10 +69,34 @@ func (i Identity) Can(p Permission) bool {
 	if i.Kind == KindLocal {
 		return true
 	}
+	if i.Kind == KindService {
+		return Grantable(p) && i.Grants&NewPermissionSet(p) != 0
+	}
 	if slices.Contains(rolePermissions[i.Role], p) {
 		return true
 	}
 	return p == PermissionApproveChanges && i.CanApprove && grantableApproval(i.Role)
+}
+
+// PermissionSet is a set of permissions that keeps Identity comparable.
+type PermissionSet uint32
+
+// NewPermissionSet holds the known permissions among those given.
+func NewPermissionSet(permissions ...Permission) PermissionSet {
+	var set PermissionSet
+	for _, p := range permissions {
+		if at := slices.Index(allPermissions, p); at >= 0 {
+			set |= 1 << at
+		}
+	}
+	return set
+}
+
+// Grantable reports whether a service credential may hold p. It never manages
+// access, which covers users, sign-in settings and other credentials, and it
+// never approves a change.
+func Grantable(p Permission) bool {
+	return p.Valid() && p != PermissionManageAccess && p != PermissionApproveChanges
 }
 
 // grantableApproval reports whether approval can be added to a role. A viewer

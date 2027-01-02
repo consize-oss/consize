@@ -302,7 +302,7 @@ func (s *Server) validateSSOUpdate(u ssoSettingsUpdate) []violation {
 	return out
 }
 
-func clientSecretContext(issuer string) []byte { return []byte("sso-client\x00" + issuer) }
+func clientSecretContext(issuer string) []byte { return sso.CredentialContext(issuer) }
 
 var (
 	errSSONotTested = errors.New("not tested")

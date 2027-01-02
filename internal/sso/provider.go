@@ -89,6 +89,9 @@ type Provider struct {
 	fetched time.Time
 }
 
+// CredentialContext binds a sealed client secret to its issuer.
+func CredentialContext(issuer string) []byte { return []byte("sso-client\x00" + issuer) }
+
 // ValidateIssuer rejects an address that could never be an issuer.
 func ValidateIssuer(issuer string, allowLoopback bool) error {
 	u, err := url.Parse(issuer)

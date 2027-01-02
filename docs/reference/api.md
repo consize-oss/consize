@@ -50,6 +50,10 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
+| GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
+| POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
+| POST | `/api/service-credentials/{credential_id}/rotate` | `access.manage` | Replace a credential's value; needs a recent confirmation |
+| POST | `/api/service-credentials/{credential_id}/revoke` | `access.manage` | Revoke a credential; needs a recent confirmation |
 | GET | `/api/auth/mfa/factors` | signed in | List your confirmed factors and unused recovery codes; open while MFA is being set up |
 | POST | `/api/auth/mfa/totp` | signed in | Start TOTP setup and return the key once; needs a recent confirmation; open while MFA is being set up |
 | POST | `/api/auth/mfa/totp/confirm` | signed in | Activate the factor with a code; the first factor also returns the recovery codes once; open while MFA is being set up |
