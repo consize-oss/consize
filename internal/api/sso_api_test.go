@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -30,6 +31,7 @@ type ssoFake struct {
 	mu       sync.Mutex
 	provider *store.SSOProvider
 	attempts map[string]store.SSOTestAttempt
+	signIns  map[string]store.SSOSignInAttempt
 }
 
 func (f *ssoFake) GetSSOProvider(context.Context) (store.SSOProvider, error) {
@@ -79,6 +81,24 @@ func (f *ssoFake) TakeSSOTestAttempt(_ context.Context, hash []byte, sessionID s
 	return a, nil
 }
 
+func (f *ssoFake) CreateSSOSignInAttempt(_ context.Context, a store.SSOSignInAttempt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.signIns[string(a.StateHash)] = a
+	return nil
+}
+
+func (f *ssoFake) TakeSSOSignInAttempt(_ context.Context, hash, binding []byte) (store.SSOSignInAttempt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.signIns[string(hash)]
+	if !ok || !bytes.Equal(a.BindingHash, binding) || time.Now().After(a.ExpiresAt) {
+		return store.SSOSignInAttempt{}, store.ErrNotFound
+	}
+	delete(f.signIns, string(hash))
+	return a, nil
+}
+
 func (f *ssoFake) CountSSOOnlyUsers(context.Context) (int, error) { return 2, nil }
 
 type ssoHarness struct {
@@ -93,7 +113,7 @@ type ssoHarness struct {
 func newSSOHarness(t *testing.T) *ssoHarness {
 	t.Helper()
 	s, users := withSessions(t)
-	data := &ssoFake{attempts: map[string]store.SSOTestAttempt{}}
+	data := &ssoFake{attempts: map[string]store.SSOTestAttempt{}, signIns: map[string]store.SSOSignInAttempt{}}
 	key := store.SecretKey{ID: "k1", Key: []byte(strings.Repeat("k", 32))}
 	ring, err := store.NewKeyring(key)
 	if err != nil {

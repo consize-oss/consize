@@ -303,6 +303,27 @@ address does not enable the provider: save with `enabled` true again.
 | `settings_changed` | The settings changed during the test: start again |
 | `dns`, `tls`, `discovery`, `issuer`, `features`, `keys` | Run the connection test |
 
+### Signing in through the provider
+
+`POST /api/auth/sso/start` with `{"purpose":"sign_in","return_to":"/"}` returns
+the provider address to open. The provider returns to the same callback, which
+gives the browser a Consize session and no provider token.
+
+Only a person whose provider identity (issuer and subject) is already linked to
+an active account gets in. Email address and name never identify an account.
+Consize cannot create that link yet (CON-106), so the sign-in page does not
+offer single sign-on, and nobody is added or given a role by signing in.
+
+| `check` on `/sign-in?error=...` | Meaning |
+|---|---|
+| `not_linked` | The provider verified the person, but no account is linked |
+| `account` | The linked account is disabled |
+| `provider` | The provider reported an error, or the person cancelled |
+| `settings_changed` | The settings changed, or single sign-on was turned off |
+| `client_credential`, `token_endpoint`, `id_token`, `discovery`, `keys` | An administrator should run the connection test |
+
+Signing out ends the Consize session. The session at the provider may continue.
+
 ### Addresses Consize will call
 
 The issuer address comes from an administrator, and the token and key addresses
