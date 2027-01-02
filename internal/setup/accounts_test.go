@@ -18,6 +18,7 @@ import (
 
 	"github.com/consize-oss/consize/internal/email"
 	"github.com/consize-oss/consize/internal/email/emailtest"
+	"github.com/consize-oss/consize/internal/pgtest"
 	"github.com/consize-oss/consize/internal/sso"
 	"github.com/consize-oss/consize/internal/sso/ssotest"
 	"github.com/consize-oss/consize/internal/store"
@@ -173,10 +174,7 @@ func TestDoctorDeploymentEmailAndClientCredentials(t *testing.T) {
 // accountDatabase returns an empty database address.
 func accountDatabase(t *testing.T) (admin *pgx.Conn, schema, address string) {
 	t.Helper()
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
+	base := pgtest.URL(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {

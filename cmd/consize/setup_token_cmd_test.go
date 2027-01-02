@@ -5,11 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/consize-oss/consize/internal/pgtest"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -71,10 +71,7 @@ func TestPostgresSetupTokenIsShownOnce(t *testing.T) {
 // commandDatabase returns an empty database for a command to work on.
 func commandDatabase(t *testing.T) (admin *pgx.Conn, schema, address string) {
 	t.Helper()
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
+	base := pgtest.URL(t)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
