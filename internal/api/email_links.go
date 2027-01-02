@@ -108,7 +108,12 @@ func (s *Server) handleResetRequest(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Identifier string `json:"identifier"`
 	}
-	if !s.canSendLinks(w, r) || !s.decodePublic(w, r, &in) {
+	if s.transport == nil || s.sessions == nil {
+		refuseNoLinks.write(w)
+		return
+	}
+	// Where the request came from is checked before anything is answered.
+	if !s.decodePublic(w, r, &in) || !s.canSendLinks(w, r) {
 		return
 	}
 	if in.Identifier == "" || utf8.RuneCountInString(in.Identifier) > maxIdentifierLength {

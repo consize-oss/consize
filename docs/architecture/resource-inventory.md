@@ -87,7 +87,7 @@ rather than increasing these limits without capacity testing.
 
 Run `go test -race ./internal/inventory ./internal/store ./internal/api ./internal/policy`.
 Set `CONSIZE_TEST_DATABASE_URL` to an isolated PostgreSQL test database to include
-the transaction/concurrent-refresh suite. In CI, the existing store harness starts
-the pinned PostgreSQL image automatically. The canonical OpenAPI schema and
+the transaction/concurrent-refresh suite. In CI, `scripts/ci/backend.sh` starts
+the pinned PostgreSQL image. The canonical OpenAPI schema and
 `ui/lib/generated/api.ts` define the response; UI integration is CON-41/42 and
 layout/gap-review work remains CON-74.
