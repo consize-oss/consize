@@ -1657,13 +1657,13 @@ export interface paths {
         };
         /**
          * List invitations
-         * @description Planned in CON-116, not served yet. Newest first.
+         * @description Newest first.
          */
         get: operations["listInvitations"];
         put?: never;
         /**
          * Invite a person
-         * @description Planned in CON-116, not served yet. Sends the link by email when configured and returns no link. Otherwise returns the link once for the administrator to deliver. A failed delivery still creates the invitation, with delivery failed.
+         * @description Sends the link by email when email is configured with a public https address, and returns no link. Otherwise returns the link once for the administrator to deliver, and the address stays unverified when the person accepts. A failed delivery still creates the invitation, with delivery failed; send it again. An address that has an account is identifier_taken, and one with a live invitation is invitation_pending. Without auth.public_url the link is built only when the request comes from this computer, and then carries the local_address_only warning; otherwise nothing is created and the answer is feature_not_configured.
          */
         post: operations["createInvitation"];
         delete?: never;
@@ -1683,7 +1683,7 @@ export interface paths {
         put?: never;
         /**
          * Resend an invitation
-         * @description Planned in CON-116, not served yet. Issues a new link and invalidates the old one.
+         * @description Issues a new link, ends the old one and starts the 24 hours again. An invitation that ran out can be sent again; one that was accepted or cancelled cannot. Delivery follows the same rules as createInvitation.
          */
         post: operations["resendInvitation"];
         delete?: never;
@@ -1703,7 +1703,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an invitation
-         * @description Planned in CON-116, not served yet. The link stops working.
+         * @description The link stops working. An invitation that ran out can still be cancelled.
          */
         post: operations["cancelInvitation"];
         delete?: never;
@@ -1723,7 +1723,7 @@ export interface paths {
         put?: never;
         /**
          * Inspect an invitation
-         * @description Planned in CON-116, not served yet. POST so the token never appears in a URL. Does not consume it.
+         * @description POST so the token never appears in a URL. Does not consume it. A link that is unknown is token_invalid; one that ran out, was used, or was cancelled or replaced, or whose inviter no longer holds access.manage, is 410 with the matching code. join_methods lists what this installation offers now. mfa_required applies to a password sign-in: the role asks for a second factor, and a provider's own sign-in carries the provider's.
          */
         post: operations["inspectInvitation"];
         delete?: never;
@@ -1743,7 +1743,7 @@ export interface paths {
         put?: never;
         /**
          * Accept an invitation with a local account
-         * @description Planned in CON-116, not served yet. Creates the account and consumes the token in one transaction, then sets the session cookie. An invitation whose inviter no longer holds access.manage is token_cancelled. To join with SSO call startSso with purpose accept_invitation.
+         * @description Creates the account and consumes the token in one transaction, then sets the session cookie. The role, the approval permission and the email address are the invitation's; nothing sent here changes them. The address is marked verified only when Consize emailed the link. An invitation whose inviter no longer holds access.manage is token_cancelled. If the username is taken nothing is used and the same link can be tried again. Someone who is signed in must sign out first (already_signed_in). To join with SSO call startSso with purpose accept_invitation.
          */
         post: operations["acceptInvitation"];
         delete?: never;
@@ -1763,7 +1763,7 @@ export interface paths {
         put?: never;
         /**
          * Start an SSO flow
-         * @description Returns the provider address to navigate to, and binds the attempt (state, nonce, PKCE) to this browser with an HTTP-only cookie that lasts ten minutes. Only purpose sign_in is served: accept_invitation, reauthenticate and link are answered with invalid_request until they are built. The request must come from this site.
+         * @description Returns the provider address to navigate to, and binds the attempt (state, nonce, PKCE) to this browser with an HTTP-only cookie that lasts ten minutes. The purposes sign_in and accept_invitation are served; reauthenticate and link are answered with invalid_request until they are built. accept_invitation needs invitation_token and checks it first (token_invalid, or 410 for a link that cannot be used); the person must not be signed in (already_signed_in). When the provider returns, the account is created only if its ID token carries the invited address with email_verified true. The request must come from this site.
          */
         post: operations["startSso"];
         delete?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         };
         /**
          * Finish an SSO flow
-         * @description The provider's redirect lands here, and the answer is always a redirect to a UI path. A sign-in started by this browser gets a Consize session and goes to its return_to path, only when the verified issuer and subject are already linked to an active account; otherwise it goes to /sign-in with error and check. An administrator's test sign-in changes no session and goes to / with sso_test=passed or error. error is sso_failed, sso_cancelled or sso_provider_unavailable, and check names what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, not_linked, account, dns, tls, discovery, issuer, features or keys. Each attempt is used once. The invitation, reauthentication and link flows are not served yet.
+         * @description The provider's redirect lands here, and the answer is always a redirect to a UI path. A sign-in started by this browser gets a Consize session and goes to its return_to path, only when the verified issuer and subject are already linked to an active account; otherwise it goes to /sign-in with error and check. An administrator's test sign-in changes no session and goes to / with sso_test=passed or error. error is sso_failed, sso_cancelled or sso_provider_unavailable, and check names what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, not_linked, account, invitation_email, invitation_email_unverified, invitation_expired, invitation_used, invitation_cancelled, already_linked, username_taken, signed_in, dns, tls, discovery, issuer, features or keys. Each attempt is used once. An attempt started to accept an invitation never signs in an identity that is already linked: it creates the account, or goes to /sign-in with check invitation_email, invitation_email_unverified, invitation_expired, invitation_used, invitation_cancelled, already_linked, username_taken or signed_in. The reauthentication and link flows are not served yet.
          */
         get: operations["completeSso"];
         put?: never;
@@ -3824,7 +3824,7 @@ export interface components {
             /** @description Message for people. It can change; do not branch on it. */
             error: string;
             /** @enum {string} */
-            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "managed_by_deployment" | "unavailable";
+            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "invitation_pending" | "already_signed_in" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "managed_by_deployment" | "unavailable";
             retry_after_seconds?: number;
             violations?: {
                 field: string;
@@ -4095,9 +4095,11 @@ export interface components {
             invitation: components["schemas"]["Invitation"];
             /**
              * Format: uri
-             * @description Returned only when email is not configured. Shown once. The token is in the URL fragment.
+             * @description Returned only when Consize does not send the email itself. Shown once. The token is in the URL fragment.
              */
             invitation_link?: string;
+            /** @description local_address_only: the link uses this computer's own address, so it opens only from this computer. Set auth.public_url to make links that others can open. */
+            warnings?: "local_address_only"[];
         };
         InvitationInspection: {
             installation_name: string;
@@ -9443,7 +9445,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description identifier_taken */
+            /** @description identifier_taken or invitation_pending or feature_not_configured */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9556,7 +9558,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description invitation_not_pending */
+            /** @description invitation_not_pending or identifier_taken or feature_not_configured */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9729,6 +9731,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
+            /** @description feature_not_configured */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
             /** @description token_expired or token_used or token_cancelled */
             410: {
                 headers: {
@@ -9824,7 +9836,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description identifier_taken or feature_not_configured */
+            /** @description identifier_taken or feature_not_configured or already_signed_in */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9935,7 +9947,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description feature_not_configured */
+            /** @description feature_not_configured or already_signed_in */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];

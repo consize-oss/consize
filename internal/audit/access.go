@@ -72,6 +72,7 @@ const (
 	EventInvitationCancelled   = "invitation.cancelled"
 	EventInvitationAccepted    = "invitation.accepted"
 	EventInvitationExpired     = "invitation.expired"
+	EventInvitationFailed      = "invitation.failed"
 	EventSSOSettingsChanged    = "sso.settings_changed"
 	EventSSOTested             = "sso.tested"
 	EventSSOTestFailed         = "sso.test_failed"
@@ -150,6 +151,7 @@ var Catalogue = []Spec{
 	spec(EventInvitationCancelled, FamilyAuthorization, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "invitation_cancelled", "Invitation cancelled"),
 	spec(EventInvitationAccepted, FamilyAuthorization, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "invitation_accepted", "Invitation accepted"),
 	spec(EventInvitationExpired, FamilyAuthorization, KindObservation, ResultSucceeded, SeverityInfo, VisibilityDetail, "invitation_expired", "Invitation expired"),
+	restricted(spec(EventInvitationFailed, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "invitation_failed", "Invitation link refused")),
 
 	// SSO.
 	spec(EventSSOSettingsChanged, FamilyConfiguration, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_settings_changed", "Sign-in settings changed"),

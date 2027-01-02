@@ -48,10 +48,16 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/setup/verify` | public | Check a setup token without using it |
 | POST | `/api/auth/setup` | public | Create the first administrator |
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
+| POST | `/api/auth/invitations/inspect` | public | Read what an invitation link offers without using it |
+| POST | `/api/auth/invitations/accept` | public | Accept an invitation with a username and password; signs you in |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
 | POST | `/api/auth/password-reset/complete` | public | Set a new password from a one-time reset value; gives no session |
 | POST | `/api/auth/notices/{notice_id}/dismiss` | signed in | Dismiss an administrator notice |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
+| GET | `/api/invitations` | `access.manage` | List invitations, newest first; a signed-in administrator only |
+| POST | `/api/invitations` | `access.manage` | Invite a person; needs a recent confirmation |
+| POST | `/api/invitations/{invitation_id}/resend` | `access.manage` | Give an invitation a new link; needs a recent confirmation |
+| POST | `/api/invitations/{invitation_id}/cancel` | `access.manage` | Cancel an invitation; needs a recent confirmation |
 | GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
 | POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
 | POST | `/api/service-credentials/{credential_id}/rotate` | `access.manage` | Replace a credential's value; needs a recent confirmation |

@@ -199,6 +199,37 @@ func TestSignInVerifiesTheToken(t *testing.T) {
 	}
 }
 
+// The address a provider vouches for is read as claimed, and only a true value
+// counts. Nothing else identifies the person.
+func TestSignInReadsTheVerifiedAddressStrictly(t *testing.T) {
+	fake := ssotest.New(t)
+	p := client(t, fake.URL, fake.CA())
+	for name, c := range map[string]struct {
+		claims   func(map[string]any)
+		verified bool
+	}{
+		"true":              {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = true }, true},
+		"the word true":     {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = "true" }, true},
+		"false":             {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = false }, false},
+		"the word false":    {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = "false" }, false},
+		"another word":      {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = "yes" }, false},
+		"a number":          {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = 1 }, false},
+		"a list":            {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = []bool{true} }, false},
+		"null":              {func(c map[string]any) { c["email"] = "kim@example.com"; c["email_verified"] = nil }, false},
+		"not said":          {func(c map[string]any) { c["email"] = "kim@example.com" }, false},
+		"no address at all": {func(c map[string]any) { c["email_verified"] = true }, true},
+	} {
+		fake.Claims = c.claims
+		identity, err := signInAt(t, p, fake, "n", "n")
+		if err != nil || identity.EmailVerified != c.verified || identity.Subject != "person-1" {
+			t.Errorf("%s: %+v %v", name, identity, err)
+		}
+		if name == "true" && identity.Email != "kim@example.com" {
+			t.Errorf("the address: %+v", identity)
+		}
+	}
+}
+
 func TestNoConnectionIsNotReportedAsPassedTLS(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	address := server.URL
