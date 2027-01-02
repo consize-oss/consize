@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/consize-oss/consize/internal/audit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -108,7 +109,10 @@ func (p *Postgres) ChangePassword(ctx context.Context, c PasswordChange) error {
 		}
 		_, err = tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2
             WHERE user_id = $1 AND purpose = $3 AND used_at IS NULL AND revoked_at IS NULL`, c.UserID, now, PurposeReset)
-		return err
+		if err != nil {
+			return err
+		}
+		return queueNotice(ctx, tx, c.UserID, audit.EventPassChanged)
 	})
 }
 

@@ -441,6 +441,17 @@ func (p *Postgres) CompletePasswordReset(ctx context.Context, tokenHash []byte, 
 		if user.Status != UserActive {
 			return ErrSingleUseInvalid
 		}
+		// An emailed value works only for the address it was sent to, and does
+		// not give an account its first password. The operator's has no address.
+		var emailed, sameAddress, hasPassword bool
+		if err := tx.QueryRow(ctx, `SELECT t.email_normalized IS NOT NULL, COALESCE(t.email_normalized = u.email_normalized, false),
+			EXISTS(SELECT 1 FROM password_credentials c WHERE c.user_id = u.id)
+			FROM one_time_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`, tokenHash).Scan(&emailed, &sameAddress, &hasPassword); err != nil {
+			return err
+		}
+		if emailed && !(sameAddress && hasPassword) {
+			return ErrSingleUseInvalid
+		}
 		out = user
 		ctx = actedBy(ctx, user.ID)
 		if err := setPasswordHash(ctx, tx, user.ID, passwordHash, now); err != nil {

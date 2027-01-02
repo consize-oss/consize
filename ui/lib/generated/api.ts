@@ -1375,7 +1375,7 @@ export interface paths {
         put?: never;
         /**
          * Verify an email address
-         * @description Planned in CON-105, not served yet. The UI reads the token from the link fragment and posts it here.
+         * @description The UI reads the token from the link fragment and posts it here. It verifies only the address the link was sent to, and never creates a session. The link works once, for 60 minutes.
          */
         post: operations["verifyEmail"];
         delete?: never;
@@ -1395,7 +1395,7 @@ export interface paths {
         put?: never;
         /**
          * Send the verification email again
-         * @description Planned in CON-105, not served yet. Sends to the signed-in person's own address.
+         * @description Queues a link to the signed-in person's own unverified address and replaces any earlier one. 409 when email is not available or there is no unverified address.
          */
         post: operations["resendEmailVerification"];
         delete?: never;
@@ -1415,7 +1415,7 @@ export interface paths {
         put?: never;
         /**
          * Request a password reset
-         * @description Planned in CON-105, not served yet. Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response after comparable work and no message. Delivery happens after the response and its failure is not reported.
+         * @description Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response and no message. The account is looked up after the response, so its failure is not reported.
          */
         post: operations["requestPasswordReset"];
         delete?: never;
@@ -1435,7 +1435,7 @@ export interface paths {
         put?: never;
         /**
          * Set a new password from a reset link
-         * @description Spends a one-time reset value, sets the new password and revokes every session and other reset value of the account. It gives no session: sign in next, and the second factor is still required, or must be set up. Today the value comes from the operator recovery command (CON-115); CON-105 adds the emailed request. The value stays counted against the address and the value until it proves valid.
+         * @description Spends a one-time reset value, sets the new password and revokes every session and other reset value of the account. It gives no session: sign in next, and the second factor is still required, or must be set up. The value comes from the operator recovery command or from the emailed request. An emailed value works only for the address it was sent to. The value stays counted against the address and the value until it proves valid.
          */
         post: operations["completePasswordReset"];
         delete?: never;

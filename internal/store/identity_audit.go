@@ -41,7 +41,14 @@ func (p *Postgres) recordIdentity(ctx context.Context, tx pgx.Tx, eventType, rea
 	if err != nil {
 		return err
 	}
-	return insertAuditEvent(ctx, tx, event)
+	if err := insertAuditEvent(ctx, tx, event); err != nil {
+		return err
+	}
+	// Every path that records such a change owes the person a notice.
+	if target, ok := details["target_user_id"].(string); ok && noticeEvents[eventType] {
+		return queueNotice(ctx, tx, target, eventType)
+	}
+	return nil
 }
 
 // actedBy names the person in the context, or else the given user. It is for

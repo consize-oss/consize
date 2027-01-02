@@ -231,6 +231,12 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		s.ssoUnavailable(w, err)
 		return true
 	}
+	if identity.VerifiedEmail != "" && s.emailLinks != nil {
+		// The person is signed in whether or not this is recorded.
+		if err := s.emailLinks.VerifyEmailFromProvider(ctx, link.UserID, identity.VerifiedEmail); err != nil {
+			slog.Error("verified address not recorded", "error", err)
+		}
+	}
 	// A redirect, so the code does not stay in the address bar or history.
 	http.Redirect(w, r, attempt.ReturnTo, http.StatusSeeOther)
 	return true

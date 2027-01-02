@@ -306,7 +306,12 @@ func (p *Provider) AuthorizationURL(ctx context.Context, redirect, state, nonce,
 }
 
 // Identity is what a verified ID token says.
-type Identity struct{ Issuer, Subject string }
+type Identity struct {
+	Issuer, Subject string
+	// Email is set only when the validated token says the provider verified
+	// it. It never identifies an account.
+	VerifiedEmail string
+}
 
 // Exchange trades the code for tokens and verifies the ID token. The tokens are
 // dropped.
@@ -337,6 +342,9 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 	}
 	var claims struct {
 		AuthorizedParty string `json:"azp"`
+		Email           string `json:"email"`
+		// Some providers send other types here. Only true counts.
+		EmailVerified any `json:"email_verified"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return Identity{}, fail(CheckIdentity, "the ID token did not verify; check the client ID and the provider's signing keys and clock")
@@ -346,5 +354,9 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 		len(idToken.Audience) > 1 && claims.AuthorizedParty == "" {
 		return Identity{}, fail(CheckIdentity, "the ID token does not belong to this sign-in")
 	}
-	return Identity{Issuer: idToken.Issuer, Subject: idToken.Subject}, nil
+	identity := Identity{Issuer: idToken.Issuer, Subject: idToken.Subject}
+	if claims.EmailVerified == true {
+		identity.VerifiedEmail = claims.Email
+	}
+	return identity, nil
 }

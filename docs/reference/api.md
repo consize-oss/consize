@@ -69,6 +69,9 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/mfa/challenge/passkey-options` | signed in | Get the browser options to finish sign-in with a passkey; only for a session that is waiting for it |
 | POST | `/api/auth/mfa/recovery` | signed in | Finish sign-in with a recovery code, into a limited session that can only set up a new factor |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
+| POST | `/api/auth/email/verify` | public | Verify an address from its link |
+| POST | `/api/auth/password-reset/request` | public | Email a password reset link |
+| POST | `/api/account/email/verification` | signed in | Email yourself a verification link |
 | POST | `/api/auth/sso/start` | public | Start single sign-on |
 | GET | `/api/auth/sso/callback` | public | Finish a sign-in or an administrator's test sign-in |
 | GET | `/api/settings/sso` | `access.manage` | OIDC provider settings, without the secret; signed-in people only, not tokens |

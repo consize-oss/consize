@@ -223,3 +223,26 @@ func TestWithdrawnKeysExpire(t *testing.T) {
 		t.Fatalf("the key set was kept: %v", err)
 	}
 }
+
+// An address is passed on only when the signed token says it was verified.
+func TestSignInReportsOnlyAVerifiedAddress(t *testing.T) {
+	fake := ssotest.New(t)
+	p := client(t, fake.URL, fake.CA())
+	for name, c := range map[string]struct {
+		verified any
+		want     string
+	}{"verified": {true, "sam@example.com"}, "unverified": {false, ""}, "a string": {"true", ""}, "absent": {nil, ""}} {
+		fake.Claims = func(claims map[string]any) {
+			claims["email"] = "sam@example.com"
+			if c.verified != nil {
+				claims["email_verified"] = c.verified
+			} else {
+				delete(claims, "email_verified")
+			}
+		}
+		identity, err := signInAt(t, p, fake, "nonce-1", "nonce-1")
+		if err != nil || identity.VerifiedEmail != c.want {
+			t.Errorf("%s: %q %v, want %q", name, identity.VerifiedEmail, err, c.want)
+		}
+	}
+}

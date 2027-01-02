@@ -52,11 +52,16 @@ type Server struct {
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
 	identities store.IdentityStore
 	// Set with the identity store, when it also holds service credentials.
-	credentials       store.ServiceCredentialStore
-	sessions          *session.Manager
-	hasher            *password.Hasher
-	limits            *limit.Limits
-	mailer            *email.Mailer
+	credentials store.ServiceCredentialStore
+	sessions    *session.Manager
+	hasher      *password.Hasher
+	limits      *limit.Limits
+	mailer      *email.Mailer
+	// Set with the mailer. Holds the links sent to people's addresses.
+	emailLinks store.EmailLinkStore
+	// Reset requests finish after their response, a few at a time.
+	resetSlots        chan struct{}
+	background        sync.WaitGroup
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -180,6 +185,8 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	}
 	if messages, ok := st.(email.Store); ok && authorizer.Enabled() {
 		s.mailer = email.New(messages, deployedEmail, transport.PublicOrigin())
+		s.emailLinks, _ = st.(store.EmailLinkStore)
+		s.resetSlots = make(chan struct{}, 32)
 	} else if deployedEmail != nil {
 		return nil, errors.New("email needs authentication and PostgreSQL")
 	}
@@ -257,6 +264,9 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	if s.mailer != nil {
 		workers = append(workers, s.mailer.Run)
+		if s.emailLinks != nil {
+			workers = append(workers, s.runAccountMail)
+		}
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

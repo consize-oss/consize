@@ -312,6 +312,15 @@ func (l *Limits) Email(identifier, source string) []Rule {
 	}
 }
 
+// OwnEmail limits a signed-in person asking for a message to their own address.
+// It is counted apart from Email, which anyone can use up by naming an account.
+// Do not settle it.
+func (l *Limits) OwnEmail(userID, source string) []Rule {
+	rules := l.Email(userID, source)
+	rules[0].Scope = "email.own"
+	return rules
+}
+
 // SSO limits starting and finishing a sign-in at the provider.
 func (l *Limits) SSO(source string) []Rule { return []Rule{l.source("sso", source)} }
 
