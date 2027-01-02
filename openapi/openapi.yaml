@@ -1153,7 +1153,7 @@ paths:
       tags: [Access]
       operationId: reauthenticate
       summary: "Confirm your identity"
-      description: "Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-114 lands, method passkey returns invalid_request. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate."
+      description: "Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. passkey needs no password: get the options first. It answers mfa_code_invalid if the passkey is not accepted. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate."
       x-consize-access: mfa-enrolment
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1170,10 +1170,7 @@ paths:
       tags: [Access]
       operationId: getReauthenticationPasskeyOptions
       summary: "Get passkey options to confirm your identity"
-      description: "Planned in CON-114, not served yet. Returns WebAuthn request options for reauthenticate."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-114
+      description: "Returns WebAuthn request options for reauthenticate with method passkey. They ask for one of your own passkeys, with user verification. The challenge works once, in this session, for 5 minutes, and asking again replaces it. passkey_unavailable means this is not the installation's HTTPS address, or you have no passkey for it."
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1238,10 +1235,7 @@ paths:
       tags: [Access]
       operationId: startPasskeyEnrolment
       summary: "Start passkey registration"
-      description: "Planned in CON-114, not served yet. Returns WebAuthn creation options. Only works on the configured HTTPS address."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-114
+      description: "Returns WebAuthn creation options. Works only at the installation's HTTPS address (auth.public_url), which also decides the relying party; passkeys you already have are excluded. Pass enrolment_id to registerPasskey within 5 minutes. Asking again replaces the challenge."
       x-consize-access: mfa-enrolment
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1251,6 +1245,7 @@ paths:
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '409': {"description": "passkey_unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"passkey_unavailable": {"$ref": "#/components/examples/passkey_unavailable"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/auth/mfa/passkeys:
@@ -1258,17 +1253,14 @@ paths:
       tags: [Access]
       operationId: registerPasskey
       summary: "Register a passkey"
-      description: "Planned in CON-114, not served yet. Verifies the browser result and activates the passkey."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-114
+      description: "Verifies the browser result and activates the passkey. Send the credential as PublicKeyCredential.toJSON() gives it. The challenge is used up whatever the result, so start again after a failure. The first factor also returns recovery codes, once. Attestation is not requested. The session cookie is replaced."
       x-consize-access: mfa-enrolment
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasskeyRegistration"}}}}
       responses:
-        '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EnrolmentResult"}, "example": {"factor": {"id": "mfa_1", "type": "totp", "label": "Phone", "created_at": "2027-01-01T09:00:00Z"}, "session": {"state": "active", "kind": "user", "user": {"id": "usr_1", "display_name": "Sam", "role": "admin"}, "permissions": ["read", "access.manage", "changes.approve"], "auth_method": "password", "idle_expires_at": "2027-01-01T09:00:00Z", "absolute_expires_at": "2027-01-01T21:00:00Z"}, "recovery_codes": ["example-code-1"]}}}}
+        '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EnrolmentResult"}, "example": {"factor": {"id": "mfa_1", "type": "passkey", "label": "Laptop", "created_at": "2027-01-01T09:00:00Z"}, "session": {"state": "active", "kind": "user", "user": {"id": "usr_1", "display_name": "Sam", "role": "admin"}, "permissions": ["read", "access.manage", "changes.approve"], "auth_method": "password", "idle_expires_at": "2027-01-01T09:00:00Z", "absolute_expires_at": "2027-01-01T21:00:00Z"}, "recovery_codes": ["example-code-1"]}}}}
         '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or recent_authentication_required or insecure_transport", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}, "insecure_transport": {"$ref": "#/components/examples/insecure_transport"}}}}}
@@ -1333,10 +1325,7 @@ paths:
       tags: [Access]
       operationId: getPasskeyChallenge
       summary: "Get passkey challenge options"
-      description: "Planned in CON-114, not served yet. Returns WebAuthn request options for the challenge."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-114
+      description: "Returns WebAuthn request options for completeMfaChallenge with method passkey. They ask for one of your own passkeys, with user verification. The challenge works once, in this session, for 5 minutes, and asking again replaces it."
       x-consize-access: mfa-challenge
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1352,7 +1341,7 @@ paths:
       tags: [Access]
       operationId: completeMfaChallenge
       summary: "Complete the MFA challenge"
-      description: "Moves the session to active and replaces the session cookie. Only method totp is answered until passkeys arrive (CON-114). A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited."
+      description: "Moves the session to active and replaces the session cookie. Method totp needs code; method passkey needs credential, the answer to getPasskeyChallenge. A passkey that is not accepted answers mfa_code_invalid and counts as an attempt; so does one whose signature counter did not increase. A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited."
       x-consize-access: mfa-challenge
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -3951,7 +3940,7 @@ components:
     Permission: {"type": "string", "enum": ["read", "discovery.run", "recommendations.review", "changes.request", "changes.approve", "changes.recover", "policies.manage", "integrations.manage", "access.manage"]}
     Role: {"type": "string", "enum": ["viewer", "operator", "admin"]}
     AccessError: {"type": "object", "additionalProperties": false, "required": ["error", "code"], "properties": {"error": {"type": "string", "description": "Message for people. It can change; do not branch on it."}, "code": {"type": "string", "enum": ["invalid_request", "token_invalid", "token_expired", "token_used", "token_cancelled", "not_signed_in", "session_expired", "invalid_credentials", "mfa_code_invalid", "mfa_required", "mfa_enrolment_required", "recent_authentication_required", "permission_denied", "csrf_failed", "insecure_transport", "self_approval", "not_found", "setup_complete", "feature_not_configured", "sso_required_for_sign_in", "last_sign_in_method", "identifier_taken", "last_administrator", "own_account_change", "last_factor_required", "passkey_unavailable", "sso_not_verified", "invitation_not_pending", "permission_not_grantable", "approval_already_decided", "approval_stale", "approval_expired", "approval_cancelled", "policy_denied", "validation_failed", "rate_limited", "delivery_failed", "managed_by_deployment", "unavailable"]}, "retry_after_seconds": {"type": "integer", "minimum": 0}, "violations": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "message"], "properties": {"field": {"type": "string"}, "message": {"type": "string"}}}}}}
-    SignInStatus: {"type": "object", "additionalProperties": false, "required": ["authentication_enabled", "setup_required", "setup_allowed", "local_sign_in_enabled", "sso", "email_configured", "passkeys_available", "installation_name"], "properties": {"authentication_enabled": {"type": "boolean"}, "setup_required": {"type": "boolean"}, "setup_allowed": {"type": "boolean", "description": "False when setup is blocked because this connection is public plain HTTP."}, "local_sign_in_enabled": {"type": "boolean"}, "sso": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}, "display_name": {"type": "string"}}}, "email_configured": {"type": "boolean"}, "passkeys_available": {"type": "boolean"}, "installation_name": {"type": "string"}}}
+    SignInStatus: {"type": "object", "additionalProperties": false, "required": ["authentication_enabled", "setup_required", "setup_allowed", "local_sign_in_enabled", "sso", "email_configured", "passkeys_available", "installation_name"], "properties": {"authentication_enabled": {"type": "boolean"}, "setup_required": {"type": "boolean"}, "setup_allowed": {"type": "boolean", "description": "False when setup is blocked because this connection is public plain HTTP."}, "local_sign_in_enabled": {"type": "boolean"}, "sso": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}, "display_name": {"type": "string"}}}, "email_configured": {"type": "boolean"}, "passkeys_available": {"type": "boolean", "description": "Whether passkeys work at the address of this request."}, "passkeys_unavailable_reason": {"type": "string", "enum": ["public_address_missing", "https_required", "ip_address", "different_address"], "description": "Set when accounts are on and passkeys_available is false."}, "installation_name": {"type": "string"}}}
     CurrentUser: {"type": "object", "additionalProperties": false, "required": ["display_name"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}}}
     Session: {"type": "object", "additionalProperties": false, "required": ["state", "kind", "permissions"], "properties": {"state": {"type": "string", "enum": ["active", "mfa_required", "mfa_enrolment_required"]}, "kind": {"type": "string", "enum": ["user", "token", "local"], "description": "user is a signed-in person, token a configured or service bearer credential, local the loopback mode with authentication off."}, "user": {"$ref": "#/components/schemas/CurrentUser"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "description": "Effective permissions. Empty until state is active. Never derive permissions from the role name."}, "mfa_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey", "recovery_code"]}}, "auth_method": {"type": "string", "enum": ["password", "oidc"]}, "recovery_codes_remaining": {"type": "integer", "minimum": 0}, "recovered": {"type": "boolean", "description": "True after a sign-in with a recovery code, until a replacement factor is confirmed. The session can only set up that factor."}, "idle_expires_at": {"type": "string", "format": "date-time"}, "absolute_expires_at": {"type": "string", "format": "date-time"}, "recent_auth_expires_at": {"type": "string", "format": "date-time"}}}
     SignInRequest: {"type": "object", "additionalProperties": false, "required": ["identifier", "password"], "properties": {"identifier": {"type": "string", "minLength": 1, "maxLength": 254}, "password": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 1024}}}
@@ -3963,7 +3952,7 @@ components:
     SetupTokenCheck: {"type": "object", "additionalProperties": false, "required": ["expires_at"], "properties": {"expires_at": {"type": "string", "format": "date-time"}}}
     SetupRequest: {"type": "object", "additionalProperties": false, "required": ["token", "username", "email", "password"], "properties": {"token": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 512, "description": "Single-use value from the link fragment. Send it only in a request body."}, "username": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$", "description": "3 to 64 letters, digits, dot, underscore or hyphen. Compared without case."}, "email": {"type": "string", "format": "email", "maxLength": 254}, "password": {"type": "string", "writeOnly": true, "minLength": 15, "maxLength": 1024}}}
     SetupResult: {"type": "object", "additionalProperties": false, "required": ["username", "verification_email_sent"], "properties": {"username": {"type": "string"}, "verification_email_sent": {"type": "boolean"}}}
-    Factor: {"type": "object", "additionalProperties": false, "required": ["id", "type", "label", "created_at"], "properties": {"id": {"type": "string"}, "type": {"type": "string", "enum": ["totp", "passkey"]}, "label": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "last_used_at": {"type": "string", "format": "date-time"}}}
+    Factor: {"type": "object", "additionalProperties": false, "required": ["id", "type", "label", "created_at"], "properties": {"id": {"type": "string"}, "type": {"type": "string", "enum": ["totp", "passkey"]}, "label": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "last_used_at": {"type": "string", "format": "date-time"}, "usable": {"type": "boolean", "description": "False for a passkey registered for a different address. It does not work and does not count as a factor."}}}
     FactorList: {"type": "object", "additionalProperties": false, "required": ["factors", "recovery_codes_remaining", "mfa_required"], "properties": {"factors": {"type": "array", "items": {"$ref": "#/components/schemas/Factor"}}, "recovery_codes_remaining": {"type": "integer", "minimum": 0}, "mfa_required": {"type": "boolean"}}}
     TotpEnrolment: {"type": "object", "additionalProperties": false, "required": ["enrolment_id", "secret", "otpauth_uri"], "properties": {"enrolment_id": {"type": "string"}, "secret": {"type": "string", "x-consize-one-time": true, "description": "Shown once. No other operation returns it."}, "otpauth_uri": {"type": "string", "x-consize-one-time": true, "description": "Shown once. No other operation returns it."}}}
     TotpConfirmRequest: {"type": "object", "additionalProperties": false, "required": ["enrolment_id", "code", "label"], "properties": {"enrolment_id": {"type": "string"}, "code": {"type": "string", "writeOnly": true, "minLength": 6, "maxLength": 8, "pattern": "^[0-9]+$"}, "label": {"type": "string", "minLength": 1, "maxLength": 128}}}

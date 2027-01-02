@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -249,12 +250,16 @@ func (s *Server) giveSession(w http.ResponseWriter, connection session.Connectio
 // opened with a recovery code, where the second factor is the thing that was lost.
 func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
-		Method     string         `json:"method"`
-		Password   string         `json:"password"`
-		Code       string         `json:"code"`
-		Credential map[string]any `json:"credential"`
+		Method     string          `json:"method"`
+		Password   string          `json:"password"`
+		Code       string          `json:"code"`
+		Credential json.RawMessage `json:"credential"`
 	}
 	if !decodeAccess(w, r, &in) {
+		return
+	}
+	if in.Method == "passkey" && present(in.Credential) && in.Password == "" && in.Code == "" {
+		s.reauthenticateWithPasskey(w, r, c, in.Credential)
 		return
 	}
 	ctx, user := r.Context(), c.session.User
@@ -264,7 +269,7 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 	}
 	withCode := in.Method == "totp"
 	valid := (in.Method == "password" && in.Code == "") || (withCode && mfa.ValidFormat(in.Code))
-	if !valid || in.Credential != nil || !validPasswordField(in.Password) {
+	if !valid || present(in.Credential) || !validPasswordField(in.Password) {
 		refuseInvalidRequest.write(w)
 		return
 	}
@@ -314,6 +319,16 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		}
 	}
 	try.succeeded()
+	method := "password"
+	if withCode {
+		method = "totp"
+	}
+	s.finishReauthentication(w, r, connection, held, method)
+}
+
+// finishReauthentication opens the recent window and replaces the cookie.
+func (s *Server) finishReauthentication(w http.ResponseWriter, r *http.Request, connection session.Connection, held, method string) {
+	ctx := r.Context()
 	token, err := s.sessions.Reauthenticated(ctx, held)
 	if errors.Is(err, session.ErrUnknown) || errors.Is(err, session.ErrEnded) {
 		refuseExpired.write(w)
@@ -328,12 +343,9 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		view, err = s.newSessionView(r, token)
 	}
 	if err != nil {
-		fail(err)
+		slog.Error("reauthentication unavailable", "error", err)
+		refuseUnavailable.write(w)
 		return
-	}
-	method := "password"
-	if withCode {
-		method = "totp"
 	}
 	s.logSecurity(ctx, "session.reauthenticated", audit.ResultSucceeded, method, "Identity confirmed")
 	s.giveSession(w, connection, token, view)

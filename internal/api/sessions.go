@@ -94,15 +94,16 @@ type signInStatus struct {
 	SSO                   ssoStatus `json:"sso"`
 	EmailConfigured       bool      `json:"email_configured"`
 	PasskeysAvailable     bool      `json:"passkeys_available"`
-	InstallationName      string    `json:"installation_name"`
+	// PasskeysReason says why passkeys cannot be used at this address.
+	PasskeysReason   string `json:"passkeys_unavailable_reason,omitempty"`
+	InstallationName string `json:"installation_name"`
 }
 
 type ssoStatus struct {
 	Enabled bool `json:"enabled"`
 }
 
-// handleSignInStatus tells a signed-out page what to show. Passkeys stay false
-// until the ticket that adds them sets them.
+// handleSignInStatus tells a signed-out page what to show.
 func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 	connection := s.transport.Describe(r)
 	status := signInStatus{
@@ -111,6 +112,8 @@ func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 		InstallationName:      "Consize",
 	}
 	if s.auth.Enabled() && s.identities != nil {
+		site, reason := s.passkeySite(r)
+		status.PasskeysAvailable, status.PasskeysReason = site != nil, reason
 		instance, err := s.identities.GetIdentityInstance(r.Context())
 		if err != nil {
 			slog.Error("sign-in status unavailable", "error", err)
@@ -210,11 +213,12 @@ func (s *Server) personView(r *http.Request, c session.Current) (sessionView, er
 		return sessionView{}, err
 	}
 	if c.State == session.MFARequired {
+		site, _ := s.passkeySite(r)
 		factors, err := s.identities.ListMFAFactors(r.Context(), user.ID)
 		if err != nil {
 			return sessionView{}, err
 		}
-		view.MFAMethods = mfaMethods(factors, len(codes))
+		view.MFAMethods = mfaMethods(factors, len(codes), site.Host())
 		return view, nil
 	}
 	remaining, verified := len(codes), user.EmailVerifiedAt != nil
@@ -228,10 +232,12 @@ func (s *Server) personView(r *http.Request, c session.Current) (sessionView, er
 	return view, nil
 }
 
-func mfaMethods(factors []store.MFAFactor, codes int) []string {
+// mfaMethods lists what can answer a sign-in here. A passkey for another address
+// cannot, and neither can any passkey through a port-forward.
+func mfaMethods(factors []store.MFAFactor, codes int, passkeyHost string) []string {
 	confirmed := map[string]bool{}
 	for _, factor := range factors {
-		confirmed[factor.Type] = confirmed[factor.Type] || factor.ConfirmedAt != nil
+		confirmed[factor.Type] = confirmed[factor.Type] || factor.Works(passkeyHost)
 	}
 	var out []string
 	for _, kind := range []string{store.FactorTOTP, store.FactorPasskey} {

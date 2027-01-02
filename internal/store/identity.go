@@ -146,6 +146,11 @@ type MFAFactor struct {
 	ConfirmedAt  *time.Time `json:"confirmed_at,omitempty"`
 	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
+	// The rest describes a passkey. RelyingParty is the host name it works on.
+	RelyingParty   string   `json:"relying_party,omitempty"`
+	Transports     []string `json:"transports,omitempty"`
+	BackupEligible bool     `json:"backup_eligible,omitempty"`
+	BackedUp       bool     `json:"backed_up,omitempty"`
 }
 
 // RecoveryCodeHash is one recovery code as the caller hashed it. The store
@@ -322,6 +327,18 @@ type IdentityStore interface {
 	// factor of a person who must use MFA, and ends the person's other sessions.
 	RemoveMFAFactor(ctx context.Context, userID, factorID, keepSessionID string) error
 	RenameMFAFactor(ctx context.Context, userID, factorID, label string) (MFAFactor, error)
+
+	// StartPasskeyChallenge stores a challenge in place of the session's earlier
+	// one for the same purpose, and returns its ID.
+	StartPasskeyChallenge(ctx context.Context, challenge PasskeyChallenge) (string, error)
+	// TakePasskeyChallenge uses up a session's challenge, whatever the answer.
+	TakePasskeyChallenge(ctx context.Context, sessionID, purpose, id string) (PasskeyChallenge, error)
+	// RegisterPasskey stores a verified passkey and, for a person's first factor,
+	// their recovery codes. The bool reports whether the codes were stored.
+	RegisterPasskey(ctx context.Context, passkey NewPasskey) (MFAFactor, bool, error)
+	UsePasskey(ctx context.Context, use PasskeyUse) (MFAFactor, error)
+	// PasskeysElsewhere counts passkeys that do not work on the given host name.
+	PasskeysElsewhere(ctx context.Context, host string) (PasskeysElsewhere, error)
 
 	ReplaceRecoveryCodes(ctx context.Context, userID string, codes []RecoveryCodeHash) (setID string, err error)
 	ListUnusedRecoveryCodes(ctx context.Context, userID string) ([]RecoveryCode, error)

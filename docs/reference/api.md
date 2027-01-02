@@ -49,6 +49,7 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/setup` | public | Create the first administrator |
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
+| POST | `/api/auth/reauthenticate/passkey-options` | signed in | Get the browser options to confirm your identity with a passkey |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
 | POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
@@ -57,10 +58,13 @@ checked, so enable authentication even on loopback.
 | GET | `/api/auth/mfa/factors` | signed in | List your confirmed factors and unused recovery codes; open while MFA is being set up |
 | POST | `/api/auth/mfa/totp` | signed in | Start TOTP setup and return the key once; needs a recent confirmation; open while MFA is being set up |
 | POST | `/api/auth/mfa/totp/confirm` | signed in | Activate the factor with a code; the first factor also returns the recovery codes once; open while MFA is being set up |
+| POST | `/api/auth/mfa/passkeys/options` | signed in | Get the browser options to add a passkey; needs a recent confirmation; open while MFA is being set up |
+| POST | `/api/auth/mfa/passkeys` | signed in | Add the passkey; the first factor also returns the recovery codes once; needs a recent confirmation; open while MFA is being set up |
 | PATCH | `/api/auth/mfa/factors/{factor_id}` | signed in | Rename a factor |
 | DELETE | `/api/auth/mfa/factors/{factor_id}` | signed in | Remove a factor; the last one of an administrator or approver stays; needs a recent confirmation |
 | POST | `/api/auth/mfa/recovery-codes` | signed in | Replace the recovery codes and return the new set once; needs a recent confirmation |
-| POST | `/api/auth/mfa/challenge` | signed in | Finish sign-in with a one-time code; only for a session that is waiting for it |
+| POST | `/api/auth/mfa/challenge` | signed in | Finish sign-in with a one-time code or a passkey; only for a session that is waiting for it |
+| POST | `/api/auth/mfa/challenge/passkey-options` | signed in | Get the browser options to finish sign-in with a passkey; only for a session that is waiting for it |
 | POST | `/api/auth/mfa/recovery` | signed in | Finish sign-in with a recovery code, into a limited session that can only set up a new factor |
 | POST | `/api/auth/sign-out` | any session | End the browser session |
 | GET | `/api/auth/sso/callback` | public | Finish an administrator's test sign-in |

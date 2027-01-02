@@ -237,12 +237,13 @@ func TestOneTimeCodeWorksOnceAndOnlyInsideTheWindow(t *testing.T) {
 		refused(t, name, e.challenge(cookie, code), 401, "mfa_code_invalid")
 	}
 	for name, body := range map[string]map[string]any{
-		"passkey":     {"method": "passkey", "credential": map[string]any{"id": "x"}},
-		"no code":     {"method": "totp"},
-		"short":       {"method": "totp", "code": "12345"},
-		"letters":     {"method": "totp", "code": "abcdef"},
-		"long":        {"method": "totp", "code": strings.Repeat("1", 9)},
-		"extra field": {"method": "totp", "code": "123456", "password": "x"},
+		"no passkey":       {"method": "passkey"},
+		"code and passkey": {"method": "passkey", "code": "123456", "credential": map[string]any{"id": "x"}},
+		"no code":          {"method": "totp"},
+		"short":            {"method": "totp", "code": "12345"},
+		"letters":          {"method": "totp", "code": "abcdef"},
+		"long":             {"method": "totp", "code": strings.Repeat("1", 9)},
+		"extra field":      {"method": "totp", "code": "123456", "password": "x"},
 	} {
 		refused(t, name, e.call("POST", "/api/auth/mfa/challenge", cookie, body), 400, "invalid_request")
 	}

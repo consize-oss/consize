@@ -19,6 +19,7 @@ import (
 type Postgres struct {
 	pool        *pgxpool.Pool
 	keyring     *Keyring
+	passkeyHost string
 	limitKey    atomic.Pointer[[]byte]
 	diagnostics StorageDiagnostics
 	now         func() time.Time

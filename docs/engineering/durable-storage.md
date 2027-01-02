@@ -45,7 +45,8 @@ Human accounts are stored in PostgreSQL only. Migration `011_identity.sql` adds 
 | --- | --- |
 | `users`, `user_identifiers` | Accounts and their normalized username and email, in one shared namespace |
 | `password_credentials` | A password hash in PHC form, with its parameters |
-| `mfa_factors` | Sealed TOTP secrets, and passkey public keys with their signature counters |
+| `mfa_factors` | Sealed TOTP secrets, and passkey public keys with their signature counters and host names |
+| `passkey_challenges` | Passkey challenges waiting for an answer, each for one session |
 | `recovery_codes` | Salted hashes of single-use recovery codes |
 | `auth_sessions` | Session token hashes with idle and absolute expiry |
 | `external_identities` | SSO identities, keyed by issuer and subject |

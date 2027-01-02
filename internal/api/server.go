@@ -25,6 +25,7 @@ import (
 	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/orchestrator"
+	"github.com/consize-oss/consize/internal/passkey"
 	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/preflight"
@@ -69,6 +70,9 @@ type Server struct {
 	runs              store.EvaluationRunStore
 	evaluations       *evaluation.Runner
 	sso               ssoService
+	// passkeys is nil where they cannot be used, and passkeyReason says why.
+	passkeys      *passkey.Site
+	passkeyReason string
 }
 
 var requestSequence atomic.Uint64
@@ -169,6 +173,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 	if err := s.configureSSO(st); err != nil {
 		return nil, err
 	}
+	s.configurePasskeys(st)
 	deployedEmail, err := cfg.Email.Load()
 	if err != nil {
 		return nil, err
