@@ -51,6 +51,8 @@ type FirstRunReport struct {
 	State         string            `json:"state"` // ready | waiting_for_history | nothing_discovered | blocked
 	Summary       string            `json:"summary"`
 	Next          []string          `json:"next_steps"`
+	// SetupRequired means accounts are on and there is no administrator yet.
+	SetupRequired bool `json:"setup_required,omitempty"`
 }
 
 type apiError struct {
@@ -79,6 +81,9 @@ func FirstRun(ctx context.Context, opts FirstRunOptions) (FirstRunReport, error)
 	if err := probeHealth(ctx, opts.Client, trimScheme(opts.BaseURL)); err != nil {
 		return report, fmt.Errorf("the API is not reachable at %s (%v); start it with `consize up`", opts.BaseURL, err)
 	}
+
+	// Older servers have no status endpoint, and discovery does not need it.
+	report.SetupRequired, _ = SetupRequired(ctx, opts.BaseURL, opts.Client)
 
 	var discovery struct {
 		Providers []struct {
@@ -252,7 +257,7 @@ func explainDiscoveryError(err error) error {
 	if e, ok := err.(apiError); ok {
 		switch e.status {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return fmt.Errorf("discovery was refused (%s); this API has auth enabled, so pass the admin token with -token-env", e)
+			return fmt.Errorf("discovery was refused (%s); this API has auth enabled, so pass an API token that may run discovery with -token-env", e)
 		case http.StatusConflict:
 			return fmt.Errorf("a discovery run is already in progress; wait for it and rerun")
 		case http.StatusBadGateway:

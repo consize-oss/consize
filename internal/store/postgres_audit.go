@@ -16,6 +16,10 @@ func (p *Postgres) AppendAuditEvent(ctx context.Context, event audit.Event) (aud
 	if err := event.Validate(); err != nil {
 		return audit.Event{}, err
 	}
+	event, err := attributeServiceCredential(ctx, p.pool, event)
+	if err != nil {
+		return audit.Event{}, err
+	}
 	payload, err := marshal(event)
 	if err != nil {
 		return audit.Event{}, err
@@ -49,6 +53,10 @@ ON CONFLICT(idempotency_key) DO NOTHING RETURNING payload`, event.ID, event.Idem
 
 func insertAuditEvent(ctx context.Context, tx pgx.Tx, event audit.Event) error {
 	if err := event.Validate(); err != nil {
+		return err
+	}
+	event, err := attributeServiceCredential(ctx, tx, event)
+	if err != nil {
 		return err
 	}
 	payload, err := marshal(event)

@@ -2069,9 +2069,7 @@ paths:
       tags: [Access]
       operationId: listServiceCredentials
       summary: "List service credentials"
-      description: "Planned in CON-98, not served yet. Values are never returned."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Newest first. Values are never returned. Status reports credentials that are expiring within 14 days or have expired, and unused marks a live one not used for 30 days. Only a signed-in Instance administrator may call it."
       x-consize-ticket: CON-98
       x-consize-access: access.manage
       security: [{cookieAuth: []}]
@@ -2084,9 +2082,7 @@ paths:
       tags: [Access]
       operationId: createServiceCredential
       summary: "Create a service credential"
-      description: "Planned in CON-98, not served yet. Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted. The expiry is at most 365 days away. Only a signed-in Instance administrator may call it."
       x-consize-ticket: CON-98
       x-consize-access: access.manage
       x-consize-recent-authentication: true
@@ -2107,19 +2103,20 @@ paths:
       tags: [Access]
       operationId: rotateServiceCredential
       summary: "Rotate a service credential"
-      description: "Planned in CON-98, not served yet. Returns a new value once and invalidates the old one."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Returns a new value once. The replaced value keeps working for the overlap, one hour unless stated and at most 24 hours, and never past the expiry it had. The expiry is kept unless a new one is given. Only a signed-in Instance administrator may call it."
       x-consize-ticket: CON-98
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"name": "credential_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
+      requestBody: {"required": false, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServiceCredentialRotate"}}}}
       responses:
         '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServiceCredentialIssued"}, "example": {"credential": {"id": "cred_1", "name": "ci", "permissions": ["read"], "status": "active", "created_at": "2027-01-01T09:00:00Z", "expires_at": "2027-01-01T21:00:00Z"}, "value": "example-value-shown-once"}}}}
+        '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/service-credentials/{credential_id}/revoke:
@@ -2127,9 +2124,7 @@ paths:
       tags: [Access]
       operationId: revokeServiceCredential
       summary: "Revoke a service credential"
-      description: "Planned in CON-98, not served yet. Takes effect immediately."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Takes effect on the next request, including for a value still in its rotation overlap. Revoking a revoked credential succeeds."
       x-consize-ticket: CON-98
       x-consize-access: access.manage
       x-consize-recent-authentication: true
@@ -3391,6 +3386,7 @@ components:
         failure_code: {type: string}
         plan_digest: {type: string}
         dispatch_id: {type: string}
+        recovery_requested_by: {type: string, description: "Who asked for this rollback, when someone did."}
         preflight_report: {$ref: '#/components/schemas/PreflightReport'}
         authorization: {$ref: '#/components/schemas/Authorization'}
         id: {type: integer, format: int64}
@@ -4000,9 +3996,10 @@ components:
     EmailSettings: {"type": "object", "additionalProperties": false, "required": ["configured", "managed_by", "smtp_credential_stored", "problems", "unavailable_features", "queued"], "properties": {"configured": {"type": "boolean"}, "host": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "encryption": {"type": "string", "enum": ["starttls", "tls", "none"], "description": "none is only for a test server on the same machine, set in the deployment configuration."}, "username": {"type": "string"}, "smtp_credential_stored": {"type": "boolean"}, "sender_name": {"type": "string"}, "sender_address": {"type": "string", "format": "email", "maxLength": 254}, "managed_by": {"type": "string", "enum": ["settings", "deployment"], "description": "deployment means the configuration file sets email and it cannot be changed here."}, "ca_certificate": {"type": "string"}, "timeout_seconds": {"type": "integer"}, "problems": {"type": "array", "items": {"type": "string", "enum": ["encryption_key_missing", "public_address_missing"]}}, "unavailable_features": {"type": "array", "items": {"type": "string", "enum": ["email_verification", "invitation", "password_reset", "security_notice"]}}, "queued": {"type": "integer", "minimum": 0, "description": "Messages waiting to be sent."}, "last_accepted_at": {"type": "string", "format": "date-time", "description": "When the mail server last accepted a message."}, "last_failure": {"type": "object", "additionalProperties": false, "required": ["at", "reason"], "properties": {"at": {"type": "string", "format": "date-time"}, "reason": {"type": "string", "enum": ["connection", "timeout", "certificate", "encryption", "authentication", "rejected", "temporary", "settings", "expired"]}}}}}
     EmailSettingsUpdate: {"type": "object", "additionalProperties": false, "required": ["host", "port", "encryption", "sender_address"], "properties": {"host": {"type": "string", "minLength": 1, "maxLength": 128}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "encryption": {"type": "string", "enum": ["starttls", "tls"]}, "username": {"type": "string", "maxLength": 254}, "password": {"type": "string", "writeOnly": true, "maxLength": 1024, "description": "Omit to keep the stored value. A changed host, port, username or ca_certificate requires it again."}, "sender_name": {"type": "string", "maxLength": 128}, "sender_address": {"type": "string", "format": "email", "maxLength": 254}, "ca_certificate": {"type": "string", "maxLength": 32768, "description": "PEM certificates of a private authority."}, "timeout_seconds": {"type": "integer", "minimum": 5, "maximum": 25, "default": 15}}}
     TestMessageRequest: {"type": "object", "additionalProperties": false, "properties": {"recipient": {"type": "string", "format": "email", "maxLength": 254, "description": "Optional. Only your own address is accepted."}}}
-    ServiceCredential: {"type": "object", "additionalProperties": false, "required": ["id", "name", "permissions", "status", "created_at", "expires_at"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}}, "status": {"type": "string", "enum": ["active", "expiring", "expired", "revoked"]}, "created_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "last_used_at": {"type": "string", "format": "date-time"}}}
+    ServiceCredential: {"type": "object", "additionalProperties": false, "required": ["id", "name", "permissions", "status", "created_at", "expires_at"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "purpose": {"type": "string"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}}, "status": {"type": "string", "enum": ["active", "expiring", "expired", "revoked"]}, "unused": {"type": "boolean", "description": "Live, and not used for 30 days."}, "created_by": {"type": "string", "description": "The owner's user ID."}, "rotated_by": {"type": "string"}, "rotated_at": {"type": "string", "format": "date-time"}, "revoked_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "last_used_at": {"type": "string", "format": "date-time"}}}
     ServiceCredentialList: {"type": "object", "additionalProperties": false, "required": ["credentials"], "properties": {"credentials": {"type": "array", "items": {"$ref": "#/components/schemas/ServiceCredential"}}}}
-    ServiceCredentialCreate: {"type": "object", "additionalProperties": false, "required": ["name", "permissions", "expires_at"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "minItems": 1}, "expires_at": {"type": "string", "format": "date-time"}}}
+    ServiceCredentialCreate: {"type": "object", "additionalProperties": false, "required": ["name", "permissions", "expires_at"], "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}, "purpose": {"type": "string", "maxLength": 512}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "minItems": 1}, "expires_at": {"type": "string", "format": "date-time"}}}
+    ServiceCredentialRotate: {"type": "object", "additionalProperties": false, "properties": {"expires_at": {"type": "string", "format": "date-time"}, "overlap_seconds": {"type": "integer", "minimum": 0, "maximum": 86400}}}
     ServiceCredentialIssued: {"type": "object", "additionalProperties": false, "required": ["credential", "value"], "properties": {"credential": {"$ref": "#/components/schemas/ServiceCredential"}, "value": {"type": "string", "x-consize-one-time": true, "description": "Shown once. No other operation returns it."}}}
     Person: {"type": "object", "additionalProperties": false, "required": ["id", "display_name"], "properties": {"id": {"type": "string"}, "display_name": {"type": "string"}}}
     Approval: {"type": "object", "additionalProperties": false, "required": ["id", "status", "recommendation_id", "resource", "proposed_change", "requester", "created_at", "expires_at", "change_digest", "policy", "evidence", "can_decide", "approver_available"], "properties": {"id": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "approved", "rejected", "expired", "cancelled", "stale"]}, "recommendation_id": {"type": "integer", "format": "int64"}, "resource": {"type": "object", "additionalProperties": false, "required": ["id", "name", "environment"], "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "environment": {"type": "string", "enum": ["production", "staging", "development", "unknown"]}}}, "proposed_change": {"type": "object", "additionalProperties": false, "required": ["summary", "current", "proposed"], "properties": {"summary": {"type": "string"}, "current": {"type": "object", "additionalProperties": true}, "proposed": {"type": "object", "additionalProperties": true}}}, "requester": {"$ref": "#/components/schemas/Person"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "change_digest": {"type": "string", "description": "Identifies the exact change and plan. A decision must echo it."}, "preflight_id": {"type": "string"}, "policy": {"type": "object", "additionalProperties": false, "required": ["decision"], "properties": {"decision": {"type": "string", "enum": ["allowed", "constrained", "review_required", "denied"]}, "reason": {"type": "string"}}}, "evidence": {"type": "object", "additionalProperties": false, "required": ["quality"], "properties": {"quality": {"type": "string"}, "collected_at": {"type": "string", "format": "date-time"}, "stale": {"type": "boolean"}}}, "can_decide": {"type": "boolean"}, "cannot_decide_reason": {"type": "string", "enum": ["own_request", "permission_missing", "already_decided", "expired", "stale", "cancelled", "policy_denied"]}, "approver_available": {"type": "boolean", "description": "False when nobody other than the requester can approve."}, "decision": {"type": "object", "additionalProperties": false, "required": ["by", "at", "outcome"], "properties": {"by": {"$ref": "#/components/schemas/Person"}, "at": {"type": "string", "format": "date-time"}, "outcome": {"type": "string", "enum": ["approved", "rejected"]}, "reason": {"type": "string"}}}, "execution": {"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"type": "string", "enum": ["not_started", "queued", "running", "succeeded", "failed", "blocked"]}, "job_id": {"type": "string"}, "blocked_reason": {"type": "string"}}}}}

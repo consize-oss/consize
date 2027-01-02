@@ -40,7 +40,7 @@ func runInit(args []string) error {
 	namespaces := fs.String("namespaces", "", "Comma-separated namespaces to discover (default: all)")
 	clusterID := fs.String("cluster-id", "local", "Stable identity recorded for this cluster")
 	prom := fs.String("prometheus-url", setup.DefaultPrometheusURL, "Prometheus base URL")
-	auth := fs.Bool("auth", false, "Enable bearer-token API authentication (token read from "+setup.DefaultAdminTokenEnv+")")
+	auth := fs.Bool("auth", false, "Turn on accounts and API tokens; secrets are read from the environment")
 	force := fs.Bool("force", false, "Replace a different existing configuration (a .bak copy is kept)")
 	asJSON := fs.Bool("json", false, "Machine-readable output")
 	if err := fs.Parse(args); err != nil {
@@ -59,6 +59,9 @@ func runInit(args []string) error {
 	fmt.Printf("config:     %s (%s)\n", res.ConfigPath, res.ConfigStatus)
 	fmt.Printf("data dir:   %s (%s)\n", res.DataDir, res.DataDirStatus)
 	fmt.Printf("kubernetes: %s\n", res.Kubernetes)
+	if res.Mode != "" {
+		fmt.Printf("mode:       %s\n", setup.DescribeMode(res.Mode))
+	}
 	for _, n := range res.Notes {
 		fmt.Println("note:", n)
 	}
@@ -149,6 +152,11 @@ func runUp(ctx context.Context, args []string) error {
 			}
 		}
 	}
+	accounts := false
+	if cfg, err := config.LoadBootstrap(*configPath); err == nil {
+		accounts = cfg.Auth.Enabled
+		fmt.Printf("mode:   %s\n", setup.DescribeMode(setup.Mode(accounts)))
+	}
 	if !*detach {
 		return serveHTTP(ctx, *configPath, *addr, "", "", false)
 	}
@@ -159,6 +167,13 @@ func runUp(ctx context.Context, args []string) error {
 	fmt.Printf("Consize API ready on http://%s (pid %d)\n", state.Addr, state.PID)
 	fmt.Printf("logs:   consize logs -config %s\nstatus: consize status -config %s\nstop:   consize down -config %s\n", *configPath, *configPath, *configPath)
 	fmt.Printf("frontend: CONSIZE_API_URL=http://%s npm run dev (in ui/)\n", state.Addr)
+	if accounts {
+		if required, err := setup.SetupRequired(ctx, "http://"+state.Addr, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "warning: could not check whether setup is complete; run `consize doctor`")
+		} else if required {
+			fmt.Printf("setup:  there is no administrator yet; run consize setup-token -config %s\n", *configPath)
+		}
+	}
 	return nil
 }
 
@@ -278,6 +293,9 @@ func runFirstRun(ctx context.Context, args []string) error {
 		}
 		for _, n := range report.Next {
 			fmt.Println("next:", n)
+		}
+		if report.SetupRequired {
+			fmt.Printf("next: create the first administrator with consize setup-token -config %s\n", *configPath)
 		}
 	}
 	if report.State == "blocked" || report.State == "nothing_discovered" {

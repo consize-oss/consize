@@ -170,6 +170,13 @@ func decodeStrict(body []byte, into any) bool {
 }
 
 func (s *Server) handleAccept(w http.ResponseWriter, r *http.Request) {
+	// Accepting is what lets a change run, so a service credential, which never
+	// approves one, cannot. It may still reject.
+	if identity, _ := auth.FromContext(r.Context()); identity.Kind == auth.KindService {
+		s.recordDenial(r, "/api/recommendations/{id}/accept", auth.PermissionApproveChanges)
+		writeConflict(w, http.StatusForbidden, "permission_denied", "a service credential cannot accept a recommendation; a person does that")
+		return
+	}
 	s.review(w, r, store.ReviewAccepted)
 }
 

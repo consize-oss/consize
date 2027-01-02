@@ -1901,13 +1901,13 @@ export interface paths {
         };
         /**
          * List service credentials
-         * @description Planned in CON-98, not served yet. Values are never returned.
+         * @description Newest first. Values are never returned. Status reports credentials that are expiring within 14 days or have expired, and unused marks a live one not used for 30 days. Only a signed-in Instance administrator may call it.
          */
         get: operations["listServiceCredentials"];
         put?: never;
         /**
          * Create a service credential
-         * @description Planned in CON-98, not served yet. Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted.
+         * @description Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted. The expiry is at most 365 days away. Only a signed-in Instance administrator may call it.
          */
         post: operations["createServiceCredential"];
         delete?: never;
@@ -1927,7 +1927,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate a service credential
-         * @description Planned in CON-98, not served yet. Returns a new value once and invalidates the old one.
+         * @description Returns a new value once. The replaced value keeps working for the overlap, one hour unless stated and at most 24 hours, and never past the expiry it had. The expiry is kept unless a new one is given. Only a signed-in Instance administrator may call it.
          */
         post: operations["rotateServiceCredential"];
         delete?: never;
@@ -1947,7 +1947,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a service credential
-         * @description Planned in CON-98, not served yet. Takes effect immediately.
+         * @description Takes effect on the next request, including for a value still in its rotation overlap. Revoking a revoked credential succeeds.
          */
         post: operations["revokeServiceCredential"];
         delete?: never;
@@ -3107,6 +3107,8 @@ export interface components {
             failure_code?: string;
             plan_digest?: string;
             dispatch_id?: string;
+            /** @description Who asked for this rollback, when someone did. */
+            recovery_requested_by?: string;
             preflight_report?: components["schemas"]["PreflightReport"];
             authorization?: components["schemas"]["Authorization"];
             /** Format: int64 */
@@ -4145,10 +4147,19 @@ export interface components {
         ServiceCredential: {
             id: string;
             name: string;
+            purpose?: string;
             permissions: components["schemas"]["Permission"][];
             /** @enum {string} */
             status: "active" | "expiring" | "expired" | "revoked";
+            /** @description Live, and not used for 30 days. */
+            unused?: boolean;
+            /** @description The owner's user ID. */
             created_by?: string;
+            rotated_by?: string;
+            /** Format: date-time */
+            rotated_at?: string;
+            /** Format: date-time */
+            revoked_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4161,9 +4172,15 @@ export interface components {
         };
         ServiceCredentialCreate: {
             name: string;
+            purpose?: string;
             permissions: components["schemas"]["Permission"][];
             /** Format: date-time */
             expires_at: string;
+        };
+        ServiceCredentialRotate: {
+            /** Format: date-time */
+            expires_at?: string;
+            overlap_seconds?: number;
         };
         ServiceCredentialIssued: {
             credential: components["schemas"]["ServiceCredential"];
@@ -11045,7 +11062,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ServiceCredentialRotate"];
+            };
+        };
         responses: {
             /** @description Created. */
             201: {
@@ -11072,6 +11093,16 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceCredentialIssued"];
                 };
             };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
             /** @description not_signed_in or session_expired */
             401: {
                 headers: {
@@ -11094,6 +11125,16 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

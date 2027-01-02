@@ -33,6 +33,7 @@ type Store struct {
 	// Err is returned by every session lookup when set.
 	Err      error
 	sessions map[string]store.Session
+	service  map[string]*serviceEntry
 	Touches  int
 }
 
