@@ -315,6 +315,13 @@ func (l *Limits) Email(identifier, source string) []Rule {
 // SSO limits starting and finishing a sign-in at the provider.
 func (l *Limits) SSO(source string) []Rule { return []Rule{l.source("sso", source)} }
 
+// ResetLink limits an administrator creating password-reset links. Every link
+// counts. Do not settle it.
+func (l *Limits) ResetLink(userID string) []Rule {
+	return []Rule{{Scope: "reset_link.user", Subject: userID, Owner: userID,
+		Policy: Policy{Free: 10, Base: 30 * time.Second, Max: l.max, Window: l.window()}}}
+}
+
 // ConnectionTest limits tests that make Consize contact another system. Every
 // test counts. Do not settle it.
 func (l *Limits) ConnectionTest(userID string) []Rule {

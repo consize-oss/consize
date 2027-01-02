@@ -152,6 +152,11 @@ func TestPostgresAPIGroupsGiveAndTakeAccess(t *testing.T) {
 	if h.me(nina) == nil {
 		t.Fatal("an unreliable claim ended a session")
 	}
+	person := "/api/users/" + h.me(nina)["id"].(string)
+	_, account := h.request("GET", person, h.admin, nil)
+	if status, body := h.request("PATCH", person, h.admin, map[string]any{"role": "admin", "version": account["version"]}); account["access_managed_by_groups"] != true || status != http.StatusConflict || body["code"] != "access_managed_by_groups" {
+		t.Fatal(account, status, body)
+	}
 	_, list := h.request("GET", "/api/settings/sso/group-mappings", h.admin, nil)
 	mapping := list["mappings"].([]any)[0].(map[string]any)
 	if mapping["member_count"] != float64(1) || mapping["members"].([]any)[0].(map[string]any)["username"] != "nina" {

@@ -115,6 +115,8 @@ func guarded(s *Server, rt route, reached *bool) http.HandlerFunc {
 			copied.also[i].handler = stub
 		}
 		rt.session = &copied
+	} else if rt.person != nil {
+		rt.person = func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
 	} else {
 		rt.handler = func(w http.ResponseWriter, _ *http.Request) { *reached = true; w.WriteHeader(204) }
 	}
@@ -151,6 +153,7 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 			}
 			reached = false
 			writes++
+			reached = false
 			for name, headers := range map[string][]string{
 				"no CSRF value":         {session.CSRFHeader, ""},
 				"wrong CSRF value":      {session.CSRFHeader, "guess"},
@@ -485,7 +488,7 @@ func TestCurrentSessionMatchesTheContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for schema, value := range map[string]any{"Session": sessionView{}, "CurrentUser": userView{}, "SignInStatus": signInStatus{}} {
+	for schema, value := range map[string]any{"Session": sessionView{}, "CurrentUser": userView{}, "SignInStatus": signInStatus{}, "User": directoryUserView{}} {
 		line := regexp.MustCompile(`(?m)^    ` + schema + `: .*$`).FindString(string(raw))
 		if line == "" {
 			t.Fatalf("schema %s not found", schema)

@@ -24,7 +24,7 @@ type identityQuerier interface {
 }
 
 const (
-	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at`
+	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at, mfa_enrolment_required`
 	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at, relying_party, transports, backup_eligible, backed_up`
 	sessionColumns   = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
 	singleUseColumns = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
@@ -114,7 +114,7 @@ func newUUID() (string, error) {
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.UsernameNormalized, &u.Email, &u.EmailNormalized, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.CanApprove, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.DisabledAt)
+	err := row.Scan(&u.ID, &u.Username, &u.UsernameNormalized, &u.Email, &u.EmailNormalized, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.CanApprove, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.DisabledAt, &u.MustEnrolMFA)
 	return u, err
 }
 
@@ -258,7 +258,7 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 	var out User
 	ctx = withCorrelation(ctx)
 	err := p.identityTx(ctx, "update user access", func(tx pgx.Tx) error {
-		before, err := scanUser(tx.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 FOR UPDATE`, id))
+		before, _, err := lockUser(ctx, tx, id)
 		if err != nil {
 			return err
 		}
@@ -269,34 +269,6 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 		return err
 	})
 	return out, err
-}
-
-// applyAccess gives a locked person a role and the approval permission, and
-// records what changed.
-func (p *Postgres) applyAccess(ctx context.Context, tx pgx.Tx, before User, role string, canApprove bool) (User, error) {
-	user, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_approve = $3, updated_at = $4 WHERE id = $1 RETURNING `+userColumns,
-		before.ID, role, canApprove, p.identityNow()))
-	if err != nil {
-		return User{}, err
-	}
-	if before.Role != role {
-		if err := p.recordIdentity(ctx, tx, audit.EventUserRoleChanged, "", map[string]any{"target_user_id": before.ID, "previous_role": before.Role, "role": role}); err != nil {
-			return User{}, err
-		}
-	}
-	// Only an Instance administrator creates and rotates service
-	// credentials, so losing that role takes theirs with it.
-	if role != RoleAdmin {
-		if err := p.revokeServiceCredentialsOf(ctx, tx, before.ID, "owner_lost_access"); err != nil {
-			return User{}, err
-		}
-	}
-	if before.CanApprove != canApprove {
-		if err := p.recordIdentity(ctx, tx, audit.EventUserApprovalChanged, "", map[string]any{"target_user_id": before.ID, "previous_can_approve": before.CanApprove, "can_approve": canApprove}); err != nil {
-			return User{}, err
-		}
-	}
-	return user, nil
 }
 
 func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
@@ -320,6 +292,12 @@ func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
 			return err
 		}
 		if err = p.revokeServiceCredentialsOf(ctx, tx, id, "owner_disabled"); err != nil {
+			return err
+		}
+		if err = p.withdrawIssued(ctx, tx, id); err != nil {
+			return err
+		}
+		if err = p.staleApprovals(ctx, tx, id, true); err != nil {
 			return err
 		}
 		if wasDisabled {
@@ -658,9 +636,9 @@ func (p *Postgres) CreateSession(ctx context.Context, input NewSession) (Session
 			}
 		}
 		// Only an active account can start a session.
-		session, err = scanSession(tx.QueryRow(ctx, `INSERT INTO auth_sessions (token_hash, user_id, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at)
-        SELECT $1::bytea, u.id, $3::text, $4::text, $5::timestamptz, $5::timestamptz, $6::timestamptz, $7::timestamptz, $8::timestamptz FROM users u WHERE u.id = $2 AND u.status = 'active'
-        RETURNING `+sessionColumns, input.TokenHash, input.UserID, input.AuthMethod, input.MFAState, now, idle, absolute, strong))
+		session, err = scanSession(tx.QueryRow(ctx, `INSERT INTO auth_sessions (token_hash, user_id, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, browser)
+        SELECT $1::bytea, u.id, $3::text, $4::text, $5::timestamptz, $5::timestamptz, $6::timestamptz, $7::timestamptz, $8::timestamptz, $9::text FROM users u WHERE u.id = $2 AND u.status = 'active'
+        RETURNING `+sessionColumns, input.TokenHash, input.UserID, input.AuthMethod, input.MFAState, now, idle, absolute, strong, audit.OriginFromContext(ctx).Browser))
 		return err
 	})
 	return session, err

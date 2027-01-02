@@ -1464,6 +1464,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/account/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change your display name
+         * @description Only the display name changes.
+         */
+        patch: operations["updateOwnProfile"];
+        trace?: never;
+    };
     "/api/account/sessions": {
         parameters: {
             query?: never;
@@ -1473,7 +1493,7 @@ export interface paths {
         };
         /**
          * List your sessions
-         * @description Planned in CON-85, not served yet. Active sessions, newest first.
+         * @description Your live sessions, newest first.
          */
         get: operations["listOwnSessions"];
         put?: never;
@@ -1496,7 +1516,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke one of your sessions
-         * @description Planned in CON-85, not served yet. Revoking the current session signs you out. Another person's session is reported as not_found.
+         * @description Revoking the current session signs you out. Another person's session is reported as not_found.
          */
         delete: operations["revokeOwnSession"];
         options?: never;
@@ -1515,7 +1535,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke your other sessions
-         * @description Planned in CON-85, not served yet. Keeps only the current session.
+         * @description Keeps only the current session.
          */
         post: operations["revokeOtherSessions"];
         delete?: never;
@@ -1553,7 +1573,7 @@ export interface paths {
         };
         /**
          * List users
-         * @description Planned in CON-95, not served yet. Ordered by username.
+         * @description Ordered by username.
          */
         get: operations["listUsers"];
         put?: never;
@@ -1573,7 +1593,7 @@ export interface paths {
         };
         /**
          * Get a user
-         * @description Planned in CON-95, not served yet. One user.
+         * @description One user.
          */
         get: operations["getUser"];
         put?: never;
@@ -1583,7 +1603,7 @@ export interface paths {
         head?: never;
         /**
          * Change role or approval permission
-         * @description Planned in CON-95, not served yet. Nobody can change their own role or permission. A change that adds a role or permission revokes the person's sessions, so MFA is enforced at their next sign-in. Removing access takes effect on the next request, and removing access.manage also cancels their pending invitations and revokes service credentials they created or rotated.
+         * @description Nobody can change their own role or permission. Refused with access_managed_by_groups while the sign-in provider's groups decide the person's access. Send the version you read; a change made since then is refused with version_conflict. A change that adds a role or permission revokes the person's sessions, so MFA is enforced at their next sign-in. Removing access takes effect on the next request; removing access.manage also cancels the invitations and reset links they created, and removing approval withdraws the approvals they gave.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -1599,7 +1619,7 @@ export interface paths {
         put?: never;
         /**
          * Disable a user
-         * @description Planned in CON-95, not served yet. Also revokes their sessions and reset links, cancels their pending invitations and revokes service credentials they created or rotated.
+         * @description Also revokes their sessions and reset links, cancels the invitations and reset links they created, and withdraws their open approval requests and approvals.
          */
         post: operations["disableUser"];
         delete?: never;
@@ -1619,7 +1639,7 @@ export interface paths {
         put?: never;
         /**
          * Enable a user
-         * @description Planned in CON-95, not served yet. Earlier sessions stay revoked.
+         * @description Earlier sessions stay revoked.
          */
         post: operations["enableUser"];
         delete?: never;
@@ -1639,10 +1659,94 @@ export interface paths {
         put?: never;
         /**
          * Revoke a user's sessions
-         * @description Planned in CON-95, not served yet. Signs the person out everywhere.
+         * @description Signs the person out everywhere.
          */
         post: operations["revokeUserSessions"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a user's sessions
+         * @description Live sessions, newest first.
+         */
+        get: operations["listUserSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of a user's sessions
+         * @description A session of another user is reported as not_found.
+         */
+        delete: operations["revokeUserSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/reset-mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a person's second factors
+         * @description For a person who lost their factors, after confirming who they are by another route. Never your own account. Removes every factor and recovery code, ends every session and makes the person enrol at their next sign-in, whatever their role. For 24 hours they cannot approve your change requests.
+         */
+        post: operations["resetUserMfa"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/password-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a password-reset link
+         * @description For an active account that signs in with a password, never your own. The link is returned once, works once for 30 minutes and cancels earlier unused links. It changes neither the password nor any session.
+         */
+        post: operations["createPasswordResetLink"];
+        /**
+         * Cancel unused password-reset links
+         * @description Succeeds when there are none.
+         */
+        delete: operations["cancelPasswordResetLinks"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3824,7 +3928,7 @@ export interface components {
             /** @description Message for people. It can change; do not branch on it. */
             error: string;
             /** @enum {string} */
-            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "managed_by_deployment" | "unavailable";
+            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "managed_by_deployment" | "unavailable" | "user_disabled" | "no_local_password" | "version_conflict" | "access_managed_by_groups";
             retry_after_seconds?: number;
             violations?: {
                 field: string;
@@ -4044,6 +4148,8 @@ export interface components {
             has_more: boolean;
         };
         User: {
+            /** @description The sign-in provider's groups decide role and can_approve, so they cannot be changed here. */
+            access_managed_by_groups: boolean;
             id: string;
             username: string;
             /** Format: email */
@@ -4060,6 +4166,9 @@ export interface components {
             last_sign_in_at?: string;
             /** Format: date-time */
             created_at: string;
+            active_sessions: number;
+            /** @description Send it back when changing access. */
+            version: number;
         };
         UserPage: {
             users: components["schemas"]["User"][];
@@ -4071,6 +4180,23 @@ export interface components {
             can_approve?: boolean;
             /** @description The version of the user that was read. */
             version: number;
+        };
+        ProfileUpdate: {
+            display_name: string;
+        };
+        MfaResetRequest: {
+            /** @description Why the reset is needed. It is kept in the audit history. */
+            reason: string;
+        };
+        PasswordResetLinkRequest: {
+            /** @description Why the link is needed. It is kept in the audit history. */
+            reason: string;
+        };
+        PasswordResetLink: {
+            /** @description Shown once. The token is in the fragment. It is relative if no public URL is configured. */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         Invitation: {
             id: string;
@@ -8435,6 +8561,93 @@ export interface operations {
             };
         };
     };
+    updateOwnProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
     listOwnSessions: {
         parameters: {
             query?: {
@@ -8750,6 +8963,10 @@ export interface operations {
                 role?: components["schemas"]["Role"];
                 /** @description Filter by status. */
                 status?: "active" | "disabled";
+                /** @description Filter by how the person can sign in. */
+                sign_in_method?: "password" | "oidc";
+                /** @description Filter by whether a factor is set up. */
+                mfa_enrolled?: boolean;
             };
             header?: never;
             path?: never;
@@ -8780,6 +8997,9 @@ export interface operations {
                      *             "password"
                      *           ],
                      *           "mfa_enrolled": true,
+                     *           "access_managed_by_groups": false,
+                     *           "active_sessions": 1,
+                     *           "version": 1,
                      *           "created_at": "2027-01-01T09:00:00Z"
                      *         }
                      *       ],
@@ -8863,6 +9083,9 @@ export interface operations {
                      *         "password"
                      *       ],
                      *       "mfa_enrolled": true,
+                     *       "access_managed_by_groups": false,
+                     *       "active_sessions": 1,
+                     *       "version": 1,
                      *       "created_at": "2027-01-01T09:00:00Z"
                      *     }
                      */
@@ -8950,6 +9173,9 @@ export interface operations {
                      *         "password"
                      *       ],
                      *       "mfa_enrolled": true,
+                     *       "access_managed_by_groups": false,
+                     *       "active_sessions": 1,
+                     *       "version": 1,
                      *       "created_at": "2027-01-01T09:00:00Z"
                      *     }
                      */
@@ -8996,7 +9222,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description last_administrator or own_account_change */
+            /** @description access_managed_by_groups or last_administrator or own_account_change or version_conflict */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9074,6 +9300,9 @@ export interface operations {
                      *         "password"
                      *       ],
                      *       "mfa_enrolled": true,
+                     *       "access_managed_by_groups": false,
+                     *       "active_sessions": 1,
+                     *       "version": 1,
                      *       "created_at": "2027-01-01T09:00:00Z"
                      *     }
                      */
@@ -9178,6 +9407,9 @@ export interface operations {
                      *         "password"
                      *       ],
                      *       "mfa_enrolled": true,
+                     *       "access_managed_by_groups": false,
+                     *       "active_sessions": 1,
+                     *       "version": 1,
                      *       "created_at": "2027-01-01T09:00:00Z"
                      *     }
                      */
@@ -9206,6 +9438,16 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description own_account_change */
+            409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;
@@ -9281,6 +9523,465 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    listUserSessions: {
+        parameters: {
+            query?: {
+                /** @description Maximum entries per page. */
+                limit?: components["parameters"]["PageLimit"];
+                /** @description Opaque next_cursor from the previous page. */
+                cursor?: components["parameters"]["PageCursor"];
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Succeeded. */
+            200: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPage"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description mfa_required or mfa_enrolment_required or permission_denied */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    revokeUserSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path: {
+                user_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    resetUserMfa: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description own_account_change or user_disabled */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    createPasswordResetLink: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetLink"];
+                };
+            };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description own_account_change or user_disabled or no_local_password */
+            409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    cancelPasswordResetLinks: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description own_account_change */
+            409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

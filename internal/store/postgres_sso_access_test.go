@@ -564,6 +564,59 @@ func TestPostgresSessionNeedsTheDecisionToStillHold(t *testing.T) {
 	}
 }
 
+func TestPostgresSessionsOfOnePersonCanStartTogether(t *testing.T) {
+	f := newAccessFixture(t, nil)
+	f.mapping("staff", RoleViewer, false)
+	nina := f.admit(person("nina", "staff")).User
+	for _, err := range runTogether(20, func(int) error {
+		_, hash, err := NewOneTimeSecret()
+		if err != nil {
+			return err
+		}
+		_, err = f.st.CreateSession(context.Background(), NewSession{TokenHash: hash, UserID: nina.ID, AuthMethod: AuthOIDC, MFAState: MFANotRequired,
+			IdleExpiresAt: time.Now().Add(time.Hour), AbsoluteExpiresAt: time.Now().Add(time.Hour), SSO: &SSOSessionProof{Revision: 1, UserUpdatedAt: nina.UpdatedAt}})
+		return err
+	}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPostgresDirectoryLeavesGroupManagedAccessAlone(t *testing.T) {
+	ctx := context.Background()
+	f := newAccessFixture(t, nil)
+	f.mapping("staff", RoleViewer, false)
+	nina, _ := f.enter(person("nina", "staff"))
+	sam := identityTestUser(t, f.st, "sam", RoleViewer)
+	change := func(id string) error {
+		u, err := f.st.GetDirectoryUser(ctx, id)
+		f.must(err)
+		if u.ManagedByGroups != (id == nina.ID && u.Role == RoleViewer) {
+			t.Fatalf("%s managed by groups: %t", u.Username, u.ManagedByGroups)
+		}
+		role := RoleAdmin
+		return f.st.ChangeUserAccess(ctx, id, AccessChange{Role: &role, Version: u.Version})
+	}
+	f.must(change(sam.ID))
+	if err := change(nina.ID); !errors.Is(err, ErrAccessManagedByGroups) || f.user(nina.ID).Role != RoleViewer {
+		t.Fatalf("an administrator overrode the groups: %v", err)
+	}
+	// Nor can a reset link give the account a password.
+	if _, err := f.st.CreateResetLink(ctx, ResetLink{UserID: nina.ID, CreatedBy: f.admin.ID, Reason: "asked", Hash: fixtureHash(90)}); !errors.Is(err, ErrNoLocalSignIn) {
+		t.Fatalf("reset link: %v", err)
+	}
+	// After the provider is replaced nobody else can, so an administrator does.
+	f.save(func(p *SSOProvider) { p.IssuerURL = "https://new.example.com"; p.Enabled = false })
+	u, err := f.st.GetDirectoryUser(ctx, nina.ID)
+	f.must(err)
+	role := RoleOperator
+	f.must(f.st.ChangeUserAccess(ctx, nina.ID, AccessChange{Role: &role, Version: u.Version}))
+	if u.ManagedByGroups || f.user(nina.ID).Role != RoleOperator {
+		t.Fatal("the account stayed with a provider that is gone")
+	}
+}
+
 func TestPostgresLosingAccessStopsASignInUnderWay(t *testing.T) {
 	f := newAccessFixture(t, nil)
 	f.mapping("staff", RoleViewer, false)

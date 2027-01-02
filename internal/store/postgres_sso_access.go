@@ -43,8 +43,10 @@ func checkSSOProof(ctx context.Context, tx pgx.Tx, userID string, proof SSOSessi
 		return err
 	}
 	// The row lock makes a change to the person wait until the session exists.
+	// It is exclusive because starting the session also writes this row, which
+	// two sign-ins holding a shared lock would wait on each other to do.
 	var same bool
-	err := tx.QueryRow(ctx, `SELECT updated_at = $2 FROM users WHERE id = $1 FOR SHARE`, userID, proof.UserUpdatedAt).Scan(&same)
+	err := tx.QueryRow(ctx, `SELECT updated_at = $2 FROM users WHERE id = $1 FOR UPDATE`, userID, proof.UserUpdatedAt).Scan(&same)
 	if err == nil && !same {
 		return ErrSSOChanged
 	}
@@ -56,13 +58,16 @@ func setManualAccess(ctx context.Context, tx pgx.Tx, userID string) error {
 	return err
 }
 
+// managedByGroups is whether the groups of the current provider decide the
+// access of user u.
+const managedByGroups = `(u.access_source = 'sso' AND EXISTS (SELECT 1 FROM external_identities e JOIN sso_provider s ON s.issuer_url = e.issuer WHERE e.user_id = u.id))`
+
 // takeManualAccess lets an administrator set the role of a locked person. While
 // the person is linked to the current provider its groups decide, and this is
 // refused. Otherwise, such as after the provider was replaced, nobody would.
 func takeManualAccess(ctx context.Context, tx pgx.Tx, userID string) error {
 	var managed bool
-	if err := tx.QueryRow(ctx, `SELECT access_source = 'sso' AND EXISTS (SELECT 1 FROM external_identities e JOIN sso_provider s ON s.issuer_url = e.issuer WHERE e.user_id = u.id)
-		FROM users u WHERE id = $1`, userID).Scan(&managed); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+managedByGroups+` FROM users u WHERE id = $1`, userID).Scan(&managed); err != nil {
 		return err
 	}
 	if managed {

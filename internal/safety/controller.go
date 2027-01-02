@@ -1024,7 +1024,11 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 			}
 			// A rollback someone asked for is their change. One that
 			// verification started runs whatever became of the requester.
-			if err := c.checkRequester(ctx, job.RecoveryRequestedBy); err != nil {
+			err := c.checkRequester(ctx, job.RecoveryRequestedBy)
+			if err == nil && job.RecoveryRequestedBy != "" {
+				err = c.accountsActive(ctx, job.RecoveryRequestedBy)
+			}
+			if err != nil {
 				var unauthorized *authorizationRefusal
 				if errors.As(err, &unauthorized) {
 					return c.save(ctx, job, "manual_intervention", unauthorized.Error()+"; the change is still applied")
