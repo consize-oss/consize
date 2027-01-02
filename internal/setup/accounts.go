@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/consize-oss/consize/internal/email"
+	"github.com/consize-oss/consize/internal/passkey"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/sso"
 	"github.com/consize-oss/consize/internal/store"
@@ -72,6 +73,7 @@ func (d *doctor) checkAccounts(ctx context.Context) {
 	if keysOK {
 		d.checkSealed(cctx, st)
 	}
+	d.checkPasskeys(cctx, st, origin)
 	d.checkEmail(ctx, st, deployed, emailErr != nil)
 	d.checkSSO(ctx, st, saved, origin)
 }
@@ -207,6 +209,35 @@ func (d *doctor) checkEncryptionKey(accounts bool) (configured, ring *store.Keyr
 		d.add(id, LayerAuth, Warn, "no encryption key is set, so nobody can set up two-factor codes and an administrator cannot finish signing in", "create a key with `openssl rand -base64 32`, keep a copy outside the database, and name its variable in auth.encryption_keys")
 	}
 	return nil, ring, true
+}
+
+// checkPasskeys warns before a changed address takes effect. A passkey works
+// only on the host name it was registered for.
+func (d *doctor) checkPasskeys(ctx context.Context, st *store.Postgres, origin string) {
+	const id = "auth.passkeys"
+	site, _ := passkey.NewSite(origin)
+	stale, err := st.PasskeysElsewhere(ctx, site.Host())
+	if err != nil {
+		d.add(id, LayerAuth, Warn, "passkeys could not be counted", "run `consize storage status` for details")
+		return
+	}
+	if stale.Passkeys == 0 {
+		return
+	}
+	where := "this address"
+	if site != nil {
+		where = site.Host()
+	}
+	registered := "another address"
+	if len(stale.Hosts) > 0 {
+		registered = strings.Join(stale.Hosts, ", ")
+	}
+	detail := fmt.Sprintf("passkeys registered for %s do not work at %s. Passkeys: %d. People: %d. People with no other factor: %d", registered, where, stale.Passkeys, stale.People, stale.WithoutAnother)
+	remedy := "keep the earlier host name in auth.public_url, or ask these people to add a new passkey after signing in another way"
+	if stale.WithoutAnother > 0 {
+		remedy = "before changing auth.public_url, ask the people with no other factor to add an authenticator app or check their recovery codes"
+	}
+	d.add(id, LayerAuth, Warn, detail, remedy)
 }
 
 func (d *doctor) checkSealed(ctx context.Context, st *store.Postgres) {

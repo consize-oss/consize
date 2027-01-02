@@ -170,6 +170,23 @@ Consize stores only its hash. Role changes, disabling an account and revoking a
 session apply to the next request, and sessions survive a restart. You can list
 your own sessions and end any of them.
 
+### Passkeys
+
+A passkey (a fingerprint, face, PIN or security key) can be a second factor
+instead of, or as well as, an authenticator app. It is used after the password.
+
+- Passkeys work only when `auth.public_url` is an HTTPS address with a host name,
+  and only at that address. Through a port-forward, use the authenticator app.
+- Add more than one, or keep the authenticator app, so that losing a device does
+  not lock you out. Recovery codes work in either case.
+- **Changing the host name in `auth.public_url` stops earlier passkeys working.**
+  Run `consize doctor` with the new configuration before restarting. It says how
+  many people are affected, and how many of them would have only recovery codes
+  left.
+
+Details and browser support are in
+[Multi-factor authentication](../engineering/multi-factor-authentication.md#passkeys).
+
 ### Passwords
 
 - 15 characters or more, up to 1024. Spaces and any printable characters work,
@@ -312,7 +329,7 @@ password was reset, or that their factors were reset. Notices contain no link.
 
 | Setting | Use |
 |---|---|
-| `auth.public_url` | The HTTPS address people open, such as `https://consize.example.com`. Required to make changes from a browser on that address. |
+| `auth.public_url` | The HTTPS address people open, such as `https://consize.example.com`. Required to make changes from a browser on that address, and for passkeys. |
 | `auth.trusted_proxies` | Addresses or CIDR ranges of the UI server and any proxy that connects to the API. Consize reads `X-Forwarded-*` headers only from these. Default: loopback. |
 
 ```json
@@ -450,6 +467,7 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `401` | `not_signed_in` | No credential, or one Consize does not recognize |
 | `401` | `session_expired` | The session ended or was revoked |
 | `401` | `invalid_credentials` | The username, email or password is not correct |
+| `401` | `mfa_code_invalid` | The code or passkey was not accepted |
 | `403` | `permission_denied` | The caller lacks the permission named in `error` |
 | `403` | `mfa_required`, `mfa_enrolment_required` | The session has not finished multi-factor authentication |
 | `403` | `recent_authentication_required` | Confirm your identity, then try again |
@@ -457,6 +475,7 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `403` | `insecure_transport` | Sign-in, setup or a session was used over public plain HTTP |
 | `400` | `token_invalid` | The setup token or reset link is wrong, or was cancelled or replaced |
 | `409` | `setup_complete` | The first administrator already exists |
+| `409` | `passkey_unavailable` | Passkeys cannot be used at this address, or you have none for it |
 | `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
 | `409` | `own_account_change` | You cannot make this change to your own account |
 | `409` | `last_administrator` | The change would leave no active administrator |

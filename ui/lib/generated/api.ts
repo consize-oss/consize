@@ -1131,7 +1131,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm your identity
-         * @description Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. Until CON-114 lands, method passkey returns invalid_request. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate.
+         * @description Opens the recent-authentication window (10 minutes) and replaces the session cookie. A completed sign-in opens it too. An account with a factor must use totp (password and code) or passkey (with user verification); method password is only for accounts without one, and otherwise returns mfa_required. passkey needs no password: get the options first. It answers mfa_code_invalid if the passkey is not accepted. totp needs the password and a current code, counts toward the limits on second-factor attempts and refuses a code that was already used. A session opened with a recovery code may confirm with the password alone, because the factor is what was lost; it stays limited. Accounts that use only SSO call startSso with purpose reauthenticate.
          */
         post: operations["reauthenticate"];
         delete?: never;
@@ -1151,7 +1151,7 @@ export interface paths {
         put?: never;
         /**
          * Get passkey options to confirm your identity
-         * @description Planned in CON-114, not served yet. Returns WebAuthn request options for reauthenticate.
+         * @description Returns WebAuthn request options for reauthenticate with method passkey. They ask for one of your own passkeys, with user verification. The challenge works once, in this session, for 5 minutes, and asking again replaces it. passkey_unavailable means this is not the installation's HTTPS address, or you have no passkey for it.
          */
         post: operations["getReauthenticationPasskeyOptions"];
         delete?: never;
@@ -1231,7 +1231,7 @@ export interface paths {
         put?: never;
         /**
          * Start passkey registration
-         * @description Planned in CON-114, not served yet. Returns WebAuthn creation options. Only works on the configured HTTPS address.
+         * @description Returns WebAuthn creation options. Works only at the installation's HTTPS address (auth.public_url), which also decides the relying party; passkeys you already have are excluded. Pass enrolment_id to registerPasskey within 5 minutes. Asking again replaces the challenge.
          */
         post: operations["startPasskeyEnrolment"];
         delete?: never;
@@ -1251,7 +1251,7 @@ export interface paths {
         put?: never;
         /**
          * Register a passkey
-         * @description Planned in CON-114, not served yet. Verifies the browser result and activates the passkey.
+         * @description Verifies the browser result and activates the passkey. Send the credential as PublicKeyCredential.toJSON() gives it. The challenge is used up whatever the result, so start again after a failure. The first factor also returns recovery codes, once. Attestation is not requested. The session cookie is replaced.
          */
         post: operations["registerPasskey"];
         delete?: never;
@@ -1315,7 +1315,7 @@ export interface paths {
         put?: never;
         /**
          * Get passkey challenge options
-         * @description Planned in CON-114, not served yet. Returns WebAuthn request options for the challenge.
+         * @description Returns WebAuthn request options for completeMfaChallenge with method passkey. They ask for one of your own passkeys, with user verification. The challenge works once, in this session, for 5 minutes, and asking again replaces it.
          */
         post: operations["getPasskeyChallenge"];
         delete?: never;
@@ -1335,7 +1335,7 @@ export interface paths {
         put?: never;
         /**
          * Complete the MFA challenge
-         * @description Moves the session to active and replaces the session cookie. Only method totp is answered until passkeys arrive (CON-114). A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited.
+         * @description Moves the session to active and replaces the session cookie. Method totp needs code; method passkey needs credential, the answer to getPasskeyChallenge. A passkey that is not accepted answers mfa_code_invalid and counts as an attempt; so does one whose signature counter did not increase. A code is accepted once: a code for a step that was used, or an earlier step, is refused. Each sign-in may try 5 codes before it ends, and one person 10 in 15 minutes across sign-ins; beyond that the answer is rate_limited.
          */
         post: operations["completeMfaChallenge"];
         delete?: never;
@@ -3946,7 +3946,13 @@ export interface components {
                 display_name?: string;
             };
             email_configured: boolean;
+            /** @description Whether passkeys work at the address of this request. */
             passkeys_available: boolean;
+            /**
+             * @description Set when accounts are on and passkeys_available is false.
+             * @enum {string}
+             */
+            passkeys_unavailable_reason?: "public_address_missing" | "https_required" | "ip_address" | "different_address";
             installation_name: string;
         };
         CurrentUser: {
@@ -4050,6 +4056,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             last_used_at?: string;
+            /** @description False for a passkey registered for a different address. It does not work and does not count as a factor. */
+            usable?: boolean;
         };
         FactorList: {
             factors: components["schemas"]["Factor"][];
@@ -7412,6 +7420,16 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
+            /** @description validation_failed */
+            422: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
             /** @description rate_limited */
             429: {
                 headers: {
@@ -7462,8 +7480,8 @@ export interface operations {
                      * @example {
                      *       "factor": {
                      *         "id": "mfa_1",
-                     *         "type": "totp",
-                     *         "label": "Phone",
+                     *         "type": "passkey",
+                     *         "label": "Laptop",
                      *         "created_at": "2027-01-01T09:00:00Z"
                      *       },
                      *       "session": {
