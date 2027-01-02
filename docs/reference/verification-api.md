@@ -58,7 +58,7 @@ All three need the `changes.recover` permission, which operators and administrat
 | `reconcile` | The job is unresolved. |
 | `recover` | The job is unresolved. |
 
-`reason` is `permission_denied`, `already_dispatched`, `not_unresolved`, `plugin_unavailable` or `worker_busy`.
+`reason` is `permission_denied`, `already_dispatched`, `already_cancelled`, `not_unresolved`, `plugin_unavailable` or `worker_busy`.
 
 There is no manual refresh. A run counts at most one observation per query step, so an extra read could not bring a result forward. There is also no cancel once a change is applied: stopping verification would leave an unchecked change in place.
 

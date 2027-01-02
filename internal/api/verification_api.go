@@ -310,7 +310,12 @@ func verificationCommands(job store.Job, now time.Time, may func(auth.Permission
 		return c
 	}
 	cancel, unresolved := "", ""
-	if job.State != "prepared" {
+	// Repeating a cancel is accepted, but there is nothing left to offer.
+	switch job.State {
+	case "prepared":
+	case "cancelled":
+		cancel = "already_cancelled"
+	default:
 		cancel = "already_dispatched"
 	}
 	if job.State != "manual_intervention" {
@@ -460,22 +465,37 @@ func pageQuery(r *http.Request, filters ...string) (int, string, error) {
 	return limit, cursor, nil
 }
 
+// newestFirst orders jobs for paging. Neither ID ever changes, so the order is
+// stable across pages.
+func newestFirst(a, b store.Job) int {
+	return cmp.Or(cmp.Compare(b.ActionID, a.ActionID), cmp.Compare(b.ID, a.ID))
+}
+
+// jobCursor reads the "action.job" cursor of a job list. An empty cursor is the
+// first page.
+func jobCursor(cursor string) (*store.Job, bool) {
+	if cursor == "" {
+		return nil, true
+	}
+	action, id, ok := strings.Cut(cursor, ".")
+	actionID, err1 := strconv.ParseInt(action, 10, 64)
+	jobID, err2 := strconv.ParseInt(id, 10, 64)
+	if !ok || err1 != nil || err2 != nil || actionID < 0 || jobID < 1 {
+		return nil, false
+	}
+	return &store.Job{ID: jobID, ActionID: actionID}, true
+}
+
 func (s *Server) handleVerifications(w http.ResponseWriter, r *http.Request) {
 	limit, cursor, err := pageQuery(r, "active", "resource_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	var before *store.Job
-	if cursor != "" {
-		action, id, ok := strings.Cut(cursor, ".")
-		actionID, err1 := strconv.ParseInt(action, 10, 64)
-		jobID, err2 := strconv.ParseInt(id, 10, 64)
-		if !ok || err1 != nil || err2 != nil || actionID < 0 || jobID < 1 {
-			writeError(w, http.StatusBadRequest, "invalid cursor")
-			return
-		}
-		before = &store.Job{ID: jobID, ActionID: actionID}
+	before, ok := jobCursor(cursor)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid cursor")
+		return
 	}
 	active, resourceID := r.URL.Query().Get("active"), r.URL.Query().Get("resource_id")
 	if active != "" && active != "true" && active != "false" {
@@ -486,8 +506,6 @@ func (s *Server) handleVerifications(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Neither ID ever changes, so the order is stable across pages.
-	newestFirst := func(a, b store.Job) int { return cmp.Or(cmp.Compare(b.ActionID, a.ActionID), cmp.Compare(b.ID, a.ID)) }
 	slices.SortFunc(jobs, newestFirst)
 	now := s.verificationNow().UTC()
 	out := VerificationList{Verifications: []VerificationSummary{}}

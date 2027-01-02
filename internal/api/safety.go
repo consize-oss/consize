@@ -130,6 +130,15 @@ var safetyModes = []string{policy.ModeDryRun, policy.ModeApproved}
 
 // Reason codes that make a mode unavailable, with what to do about each.
 var nextSteps = map[string]string{
+	"job_not_found":                 "List jobs and use an ID from the list.",
+	"already_dispatched":            "Follow the job; recover it if it needs an operator.",
+	"not_unresolved":                "Reload the job; it is not waiting for an operator.",
+	"worker_busy":                   "Wait for the worker, then reload the job.",
+	"job_changed":                   "Reload the job and review it before retrying.",
+	"plugin_unavailable":            "Restore the action plugin release that made the change, or recover the resource by hand.",
+	"external_drift":                "Reconcile the resource; something else changed it.",
+	"policy_blocked":                "Review the policy that applies to this resource.",
+	"inspection_failed":             "Check that the provider is reachable, then reconcile again.",
 	"recommendation_not_actionable": "Generate a new recommendation for this resource.",
 	"recommendation_expired":        "Generate a new recommendation from current evidence.",
 	"execution_in_progress":         "Follow the running job before requesting another change.",

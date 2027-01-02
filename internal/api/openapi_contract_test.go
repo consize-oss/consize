@@ -43,7 +43,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"GET /api/auth/sso/callback", "GET /api/settings/sso", "PUT /api/settings/sso", "POST /api/settings/sso/test", "POST /api/settings/sso/test-sign-in",
 		"GET /api/settings/email", "PUT /api/settings/email", "POST /api/settings/email/test",
 		"GET /api/action-records", "GET /api/actions", "GET /api/audit", "GET /api/audit/export",
-		"GET /api/audit/health", "GET /api/audit/integrity", "GET /api/dashboard", "GET /api/health", "GET /api/jobs",
+		"GET /api/audit/health", "GET /api/audit/integrity", "GET /api/dashboard", "GET /api/health", "GET /api/jobs", "GET /api/jobs/health", "GET /api/jobs/{job_id}", "GET /api/jobs/{job_id}/timeline",
 		"GET /api/verifications", "GET /api/verifications/health", "GET /api/verifications/outcomes", "GET /api/verifications/{job_id}", "GET /api/verifications/{job_id}/attempts",
 		"GET /api/discovery/runs", "POST /api/discovery/runs", "GET /api/evidence/collections", "POST /api/evidence/collections", "GET /api/evidence/quality", "GET /api/onboarding", "GET /api/plugins", "GET /api/resources", "GET /api/resources/inventory", "POST /api/discovery",
 		"POST /api/recommendations/generate", "POST /api/recommendations/{recommendation_id}/execute",

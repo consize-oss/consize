@@ -345,11 +345,67 @@ paths:
       operationId: listJobs
       x-consize-access: read
       summary: List durable jobs
-      description: Lists action jobs, including recovery and verification state.
+      description: Lists action jobs, including recovery and verification state. Without parameters it returns every job. With limit, cursor or state it returns a page, newest action first, and refuses other parameters.
+      parameters:
+        - {$ref: '#/components/parameters/PageLimit'}
+        - {$ref: '#/components/parameters/PageCursor'}
+        - {name: state, in: query, schema: {type: string, enum: [prepared, applying, waiting_rollout, verifying, rollback_pending, rolling_back, rollback_verifying, verified, rolled_back, manual_intervention, cancelled]}}
       responses:
         '200': {$ref: '#/components/responses/JobsResponse'}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/jobs/health:
+    get:
+      tags: [Product]
+      operationId: getJobHealth
+      x-consize-access: read
+      summary: Read job queue health
+      description: Durable queue state. It cannot prove that a worker in another process is alive.
+      responses:
+        '200':
+          description: Queue health.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/JobHealth'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/jobs/{job_id}:
+    get:
+      tags: [Product]
+      operationId: getJob
+      x-consize-access: read
+      summary: Read one job and its commands
+      description: A job ID is the identifier the cancel, reconcile and recover routes take. Offer only the commands marked allowed.
+      parameters: [{name: job_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}]
+      responses:
+        '200':
+          description: The job, its phase and commands.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/JobDetail'}}}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
+  /api/jobs/{job_id}/timeline:
+    get:
+      tags: [Product]
+      operationId: getJobTimeline
+      x-consize-access: read
+      summary: Read a job timeline
+      description: The job's recorded events, oldest first. The worker's routine claims and releases are left out.
+      parameters: [{name: job_id, in: path, required: true, schema: {type: integer, format: int64, minimum: 1}}, {$ref: '#/components/parameters/PageLimit'}, {$ref: '#/components/parameters/PageCursor'}]
+      responses:
+        '200':
+          description: A page of events.
+          headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/JobTimeline'}}}
+        '400': {$ref: '#/components/responses/ErrorResponse'}
+        '401': {$ref: '#/components/responses/ErrorResponse'}
+        '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/verifications:
     get:
@@ -681,7 +737,9 @@ paths:
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '404': {$ref: '#/components/responses/ErrorResponse'}
-        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: Refused. The code says why.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations/{recommendation_id}/recover:
     post:
@@ -697,6 +755,11 @@ paths:
         '400': {$ref: '#/components/responses/ErrorResponse'}
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
+        '404': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: Refused. The code says why.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
+        '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/recommendations/{recommendation_id}/reconcile:
     post:
       tags: [Product]
@@ -723,7 +786,9 @@ paths:
         '401': {$ref: '#/components/responses/ErrorResponse'}
         '403': {$ref: '#/components/responses/ErrorResponse'}
         '404': {$ref: '#/components/responses/ErrorResponse'}
-        '409': {$ref: '#/components/responses/ErrorResponse'}
+        '409':
+          description: Refused. The code says why.
+          content: {application/json: {schema: {$ref: '#/components/schemas/SafetyConflict'}}}
         '503': {$ref: '#/components/responses/ErrorResponse'}
   /api/evaluation-runs:
     get:
@@ -2346,7 +2411,7 @@ components:
     JobsResponse:
       description: Durable action jobs.
       headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
-      content: {application/json: {schema: {type: object, required: [jobs], properties: {jobs: {type: array, items: {$ref: '#/components/schemas/Job'}}, worker: {$ref: '#/components/schemas/WorkerSummary'}}}}}
+      content: {application/json: {schema: {type: object, required: [jobs], properties: {jobs: {type: array, items: {$ref: '#/components/schemas/Job'}}, worker: {$ref: '#/components/schemas/WorkerSummary'}, has_more: {type: boolean}, next_cursor: {type: string}}}}}
     JobAcceptedResponse:
       description: Durable job accepted.
       headers: {X-Request-ID: {$ref: '#/components/headers/RequestId'}}
@@ -2985,7 +3050,7 @@ components:
         error: {type: string}
         code:
           type: string
-          enum: [revision_conflict, unsupported_mode, policy_denied, policy_recommend_only, policy_not_file, policy_invalid, recommendation_not_actionable, recommendation_expired, execution_in_progress, stale_resource, action_plugin_unavailable, preflight_unsupported, rollback_unsupported, low_confidence, verification_disabled, worker_unavailable, verification_unsupported, metrics_unavailable, resource_busy, plugin_blocked, preflight_busy, preflight_not_running]
+          enum: [revision_conflict, unsupported_mode, policy_denied, policy_recommend_only, policy_not_file, policy_invalid, recommendation_not_actionable, recommendation_expired, execution_in_progress, stale_resource, action_plugin_unavailable, preflight_unsupported, rollback_unsupported, low_confidence, verification_disabled, worker_unavailable, verification_unsupported, metrics_unavailable, resource_busy, plugin_blocked, preflight_busy, preflight_not_running, job_not_found, already_dispatched, not_unresolved, worker_busy, job_changed, plugin_unavailable, external_drift, policy_blocked, inspection_failed]
         revision: {type: string}
         next_steps: {type: array, items: {type: string}}
         decision: {$ref: '#/components/schemas/PolicyDecision'}
@@ -3351,6 +3416,45 @@ components:
         completed: {type: integer}
         attempts: {type: integer}
         oldest_due_at: {type: string, format: date-time}
+    JobDetail:
+      type: object
+      required: [job, phase, active, correlation_id, commands, poll_after_seconds]
+      properties:
+        job: {$ref: '#/components/schemas/Job'}
+        phase: {type: string, description: The same phase the verification reads report.}
+        active: {type: boolean}
+        correlation_id: {type: string, description: Finds the job's audit events.}
+        commands: {type: array, items: {$ref: '#/components/schemas/VerificationCommand'}}
+        poll_after_seconds: {type: integer, minimum: 0, description: Zero once nothing will change without an operator.}
+    JobTimeline:
+      type: object
+      required: [job_id, entries, has_more, next_cursor]
+      properties:
+        job_id: {type: integer, format: int64}
+        entries:
+          type: array
+          items:
+            type: object
+            required: [id, at, state, actor, message]
+            properties:
+              id: {type: integer, format: int64}
+              at: {type: string, format: date-time}
+              state: {type: string}
+              actor: {type: string, description: Empty where an operator held the job; the audit history names them.}
+              message: {type: string}
+        has_more: {type: boolean}
+        next_cursor: {type: string}
+    JobHealth:
+      type: object
+      required: [status, problems, worker, retrying, overdue, rollback_failed]
+      properties:
+        status: {type: string, enum: [idle, healthy, degraded, unavailable]}
+        problems: {type: array, items: {type: string, enum: [overdue_work, expired_leases, manual_attention, rollback_failed]}}
+        worker: {$ref: '#/components/schemas/WorkerSummary'}
+        retrying: {type: integer, description: Unfinished jobs with a failed attempt in their current step.}
+        overdue: {type: integer, description: "Unfinished jobs past their deadline, or due and untouched."}
+        rollback_failed: {type: integer}
+        oldest_pending_at: {type: string, format: date-time}
     ExecutionEnvelope:
       type: object
       required: [dispatch_id, plan_digest, attempt_token, lease_until]
@@ -3585,7 +3689,7 @@ components:
         path: {type: string}
         body: {type: object, additionalProperties: {type: string}, description: JSON the command must be sent with.}
         allowed: {type: boolean}
-        reason: {type: string, enum: [permission_denied, already_dispatched, not_unresolved, plugin_unavailable, worker_busy]}
+        reason: {type: string, enum: [permission_denied, already_dispatched, already_cancelled, not_unresolved, plugin_unavailable, worker_busy]}
     VerificationRestoration:
       type: object
       required: [status, reasons, checked_at]
