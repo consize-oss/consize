@@ -24,12 +24,12 @@ Passwords, keys and tokens are generated for each run. The identity provider and
 | 4. Invitations | | All of it, until CON-116 |
 | 5. Single sign-on | Configure, test, enable, sign in to a linked account | Linking, role mapping and group removal, until CON-106; Keycloak |
 | 6. Provider unavailable | No session is created, and local sign-in still works | |
-| 7. Password reset | A recovery code works once and reaches only MFA setup | Reset, until CON-105 |
-| 8. Lost administrator | | All of it, until CON-115 |
+| 7. Password reset | A one-time value sets a password, works once and gives no session; MFA is still required; a recovery code works once and reaches only MFA setup | Asking for a reset by email, until CON-105 |
+| 8. Lost administrator | The recovery command with and without clearing MFA, its confirmation and refusals, the notice and the audit record | Promotion when no administrator is active, and local sign-in while it is off |
 | 9. Separate requester and approver | | All of it, until CON-97 |
 | 10. Approval no longer valid | | All of it, until CON-97 |
 | 11. Kubernetes refuses | | Tested against a real cluster by `TestClusterProviderIdentities`, which CI does not run |
-| 12. Connect and discover | | Read-only discovery is tested against a real cluster by `scripts/test/discovery.sh`, which CI does not run |
+| 12. Connect and discover | | Discovery runs against a real cluster in CI, but with the cluster's administrator. The read-only identity is tested by `TestClusterProviderIdentities`, which CI does not run |
 | 13. Service credentials | Create, use, rotate with and without overlap, revoke, restart | |
 
 Passkeys are covered after CON-114. Accessibility, both themes and browser storage need the sign-in and Settings pages.

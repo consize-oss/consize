@@ -122,7 +122,7 @@ func install(t *testing.T) *installation {
 	i.config = filepath.Join(t.TempDir(), "config.json")
 	sealing := base64.StdEncoding.EncodeToString(random(32))
 	i.private["API token"], i.private["encryption key"] = i.bearer, sealing
-	i.env = append(os.Environ(), "ACCESS_BEARER="+i.bearer, "ACCESS_SEALING="+sealing)
+	i.env = append(os.Environ(), "ACCESS_BEARER="+i.bearer, "CONSIZE_IDENTITY_SECRET_KEY="+sealing)
 	i.configure(nil)
 	t.Cleanup(i.stop)
 	t.Cleanup(func() {
@@ -177,7 +177,7 @@ func (i *installation) configure(extra map[string]any) {
 	i.t.Helper()
 	settings := map[string]any{
 		"enabled": true, "public_url": i.origin, "trusted_proxies": []string{}, "allow_loopback_issuer": true,
-		"encryption_keys": []map[string]string{{"id": "k1", "env": "ACCESS_SEALING"}},
+		"encryption_keys": []map[string]string{{"id": "k1", "env": "CONSIZE_IDENTITY_SECRET_KEY"}},
 		"tokens":          []map[string]any{{"subject": "robot", "role": "operator", "token_env": "ACCESS_BEARER"}},
 	}
 	for name, value := range extra {
