@@ -323,7 +323,7 @@ func TestOpenAPIAccessSchemasDoNotReturnSecrets(t *testing.T) {
 	slices.Sort(oneTime)
 	// Adding a value to this list is a security decision.
 	want := []string{
-		"confirmTotpEnrolment recovery_codes", "createInvitation invitation_link",
+		"confirmTotpEnrolment recovery_codes", "createInvitation invitation_link", "createPasswordResetLink url",
 		"createServiceCredential value", "regenerateRecoveryCodes recovery_codes",
 		"registerPasskey recovery_codes", "resendInvitation invitation_link",
 		"rotateServiceCredential value", "startTotpEnrolment otpauth_uri", "startTotpEnrolment secret",
@@ -362,6 +362,7 @@ var accessTable = []string{
 	"requestPasswordReset public",
 	"completePasswordReset public",
 	"changePassword signed-in!",
+	"updateOwnProfile signed-in",
 	"dismissNotice signed-in",
 	"listOwnSessions signed-in",
 	"revokeOwnSession signed-in",
@@ -373,6 +374,11 @@ var accessTable = []string{
 	"disableUser access.manage!",
 	"enableUser access.manage!",
 	"revokeUserSessions access.manage!",
+	"resetUserMfa access.manage!",
+	"listUserSessions access.manage",
+	"revokeUserSession access.manage!",
+	"createPasswordResetLink access.manage!",
+	"cancelPasswordResetLinks access.manage!",
 	"listInvitations access.manage",
 	"createInvitation access.manage!",
 	"resendInvitation access.manage!",

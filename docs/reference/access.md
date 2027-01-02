@@ -167,7 +167,8 @@ An open page that refreshes itself counts as activity.
 
 The browser keeps a random token in a cookie that page scripts cannot read.
 Consize stores only its hash. Role changes, disabling an account and revoking a
-session apply to the next request, and sessions survive a restart.
+session apply to the next request, and sessions survive a restart. You can list
+your own sessions and end any of them.
 
 ### Passkeys
 
@@ -234,6 +235,9 @@ Nobody is locked out for good.
 | Confirming your identity, in all sessions | 20 | 30 seconds |
 | Setup tokens from one address | 5 | 30 seconds |
 | Setup tokens from all addresses | 100 | 1 second, and it does not grow |
+| Wrong tries of one reset link | 20 | 30 seconds |
+| Wrong reset links from one address | 50 | 10 seconds |
+| Reset links one administrator creates | 10 | 30 seconds |
 
 The longest wait is 15 minutes. Counting starts again after an hour without
 attempts. If you signed in from an address in the last 30 days, attempts from
@@ -263,6 +267,63 @@ value outside the range.
 Set `auth.trusted_proxies` correctly. Otherwise everyone seems to come from the
 proxy and shares one limit. The reasons for these numbers are in
 [Attempt limits](../engineering/attempt-limits.md).
+
+## Managing accounts
+
+Instance administrators find accounts, change roles and approval permission,
+disable and enable accounts, and end sessions through the
+[API](api.md#session). These operations need a signed-in person, so an API
+token cannot use them, and every change needs your identity confirmed in the
+last 10 minutes.
+
+- Nobody can change their own role or approval permission, or disable
+  themselves. The last active administrator cannot be demoted or disabled.
+- A change sends the account `version` you read. If someone changed the access
+  since, it is refused with `version_conflict`.
+- A change applies to the person's next request. Someone who now needs
+  multi-factor authentication and has none is held until they set it up.
+- Disabling ends sessions, cancels the invitations and reset links they made,
+  withdraws their open approval requests and the approvals they gave, and stops
+  changes they asked for or accepted that have not been sent yet. Enabling
+  restores sign-in only.
+- Removing approval permission withdraws the approvals they gave.
+
+### Resetting a forgotten password
+
+An administrator creates a link for an active account that signs in with a
+password, never their own, and gives a reason. Consize shows the link once and
+stores only a hash. Hand it to the person over a channel you trust. It works
+once, for 30 minutes, and a new link cancels the earlier one. Creating it
+changes nothing. Using it sets the password and ends every session, but signs
+nobody in, removes no factor and does not verify the email address.
+
+For 24 hours afterwards that account cannot approve change requests made by the
+administrator who created the link.
+
+Reset links, and every change above, are in the audit history. Consize does not
+send notices yet, and the page that opens a reset link is not built yet.
+Without `public_url` the link is a path to put after your Consize address.
+
+While password sign-in is turned off, no link can be created. A link or a
+recovery value that already exists can still be spent.
+
+### Resetting lost two-factor authentication
+
+When someone has lost their authenticator and recovery codes, an administrator
+confirms who they are by another route and resets their factors, giving a
+reason. This removes every factor and recovery code and ends every session. The
+person must set up a factor at their next sign-in, even if their role does not
+require one. Nobody can reset their own, and for 24 hours the person cannot
+approve that administrator's change requests.
+
+Until they enrol, their password is the only thing protecting the account. If
+the password may also be known to someone else, reset it too.
+
+### Security notices
+
+When [email](configuration.md#email) is configured and a person's address is
+verified, Consize tells them that a reset link was created for them, that their
+password was reset, or that their factors were reset. Notices contain no link.
 
 ### Address settings
 
@@ -412,11 +473,15 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `403` | `recent_authentication_required` | Confirm your identity, then try again |
 | `403` | `csrf_failed` | The request did not come from a Consize page |
 | `403` | `insecure_transport` | Sign-in, setup or a session was used over public plain HTTP |
-| `400` | `token_invalid` | The setup token is wrong, or a newer one replaced it |
-| `410` | `token_expired` | The setup token is more than 1 hour old |
+| `400` | `token_invalid` | The setup token or reset link is wrong, or was cancelled or replaced |
 | `409` | `setup_complete` | The first administrator already exists |
 | `409` | `passkey_unavailable` | Passkeys cannot be used at this address, or you have none for it |
 | `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
+| `409` | `own_account_change` | You cannot make this change to your own account |
+| `409` | `last_administrator` | The change would leave no active administrator |
+| `409` | `version_conflict` | Reload the account and try again |
+| `409` | `user_disabled`, `no_local_password` | No reset link for this account |
+| `410` | `token_expired`, `token_used` | The setup token is more than 1 hour old, or a reset link expired or was used. Ask for a new one |
 | `422` | `validation_failed` | A field needs attention; see `violations` |
 | `429` | `rate_limited` | Too many attempts; wait for the time in `Retry-After` |
 | `503` | `unavailable` | Consize could not check the session, password or attempt limits |

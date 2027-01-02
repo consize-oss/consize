@@ -1547,15 +1547,30 @@ paths:
         '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/account/profile:
+    patch:
+      tags: [Access]
+      operationId: updateOwnProfile
+      summary: "Change your display name"
+      description: "Only the display name changes."
+      x-consize-access: signed-in
+      security: [{cookieAuth: []}]
+      parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProfileUpdate"}}}}
+      responses:
+        '204': {"description": "Done.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}}
+        '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/account/sessions:
     get:
       tags: [Access]
       operationId: listOwnSessions
       summary: "List your sessions"
-      description: "Planned in CON-85, not served yet. Active sessions, newest first."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "Your live sessions, newest first."
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/PageLimit"}, {"$ref": "#/components/parameters/PageCursor"}]
@@ -1570,10 +1585,7 @@ paths:
       tags: [Access]
       operationId: revokeOwnSession
       summary: "Revoke one of your sessions"
-      description: "Planned in CON-85, not served yet. Revoking the current session signs you out. Another person's session is reported as not_found."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "Revoking the current session signs you out. Another person's session is reported as not_found."
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
       parameters: [{"name": "session_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1589,10 +1601,7 @@ paths:
       tags: [Access]
       operationId: revokeOtherSessions
       summary: "Revoke your other sessions"
-      description: "Planned in CON-85, not served yet. Keeps only the current session."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-85
+      description: "Keeps only the current session."
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
       parameters: [{"$ref": "#/components/parameters/CsrfHeader"}]
@@ -1628,15 +1637,12 @@ paths:
       tags: [Access]
       operationId: listUsers
       summary: "List users"
-      description: "Planned in CON-95, not served yet. Ordered by username."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "Ordered by username."
       x-consize-access: access.manage
       security: [{cookieAuth: []}]
-      parameters: [{"$ref": "#/components/parameters/PageLimit"}, {"$ref": "#/components/parameters/PageCursor"}, {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 254}, "description": "Matches username, display name or email."}, {"name": "role", "in": "query", "schema": {"$ref": "#/components/schemas/Role"}, "description": "Filter by role."}, {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["active", "disabled"]}, "description": "Filter by status."}]
+      parameters: [{"$ref": "#/components/parameters/PageLimit"}, {"$ref": "#/components/parameters/PageCursor"}, {"name": "q", "in": "query", "schema": {"type": "string", "maxLength": 254}, "description": "Matches username, display name or email."}, {"name": "role", "in": "query", "schema": {"$ref": "#/components/schemas/Role"}, "description": "Filter by role."}, {"name": "status", "in": "query", "schema": {"type": "string", "enum": ["active", "disabled"]}, "description": "Filter by status."}, {"name": "sign_in_method", "in": "query", "schema": {"type": "string", "enum": ["password", "oidc"]}, "description": "Filter by how the person can sign in."}, {"name": "mfa_enrolled", "in": "query", "schema": {"type": "boolean"}, "description": "Filter by whether a factor is set up."}]
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserPage"}, "example": {"users": [{"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "created_at": "2027-01-01T09:00:00Z"}], "has_more": false}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserPage"}, "example": {"users": [{"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "active_sessions": 1, "version": 1, "created_at": "2027-01-01T09:00:00Z"}], "has_more": false}}}}
         '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "mfa_required or mfa_enrolment_required or permission_denied", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}}}}}
@@ -1646,15 +1652,12 @@ paths:
       tags: [Access]
       operationId: getUser
       summary: "Get a user"
-      description: "Planned in CON-95, not served yet. One user."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "One user."
       x-consize-access: access.manage
       security: [{cookieAuth: []}]
       parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}]
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "created_at": "2027-01-01T09:00:00Z"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "active_sessions": 1, "version": 1, "created_at": "2027-01-01T09:00:00Z"}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "mfa_required or mfa_enrolment_required or permission_denied", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
@@ -1663,22 +1666,19 @@ paths:
       tags: [Access]
       operationId: updateUser
       summary: "Change role or approval permission"
-      description: "Planned in CON-95, not served yet. Nobody can change their own role or permission. A change that adds a role or permission revokes the person's sessions, so MFA is enforced at their next sign-in. Removing access takes effect on the next request, and removing access.manage also cancels their pending invitations and revokes service credentials they created or rotated."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "Nobody can change their own role or permission. Send the version you read; a change made since then is refused with version_conflict. A change that adds a role or permission revokes the person's sessions, so MFA is enforced at their next sign-in. Removing access takes effect on the next request; removing access.manage also cancels the invitations and reset links they created, and removing approval withdraws the approvals they gave."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
       requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserUpdate"}}}}
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "created_at": "2027-01-01T09:00:00Z"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "active_sessions": 1, "version": 1, "created_at": "2027-01-01T09:00:00Z"}}}}
         '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
-        '409': {"description": "last_administrator or own_account_change", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"last_administrator": {"$ref": "#/components/examples/last_administrator"}, "own_account_change": {"$ref": "#/components/examples/own_account_change"}}}}}
+        '409': {"description": "last_administrator or own_account_change or version_conflict", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"last_administrator": {"$ref": "#/components/examples/last_administrator"}, "own_account_change": {"$ref": "#/components/examples/own_account_change"}, "version_conflict": {"$ref": "#/components/examples/version_conflict"}}}}}
         '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
@@ -1687,16 +1687,13 @@ paths:
       tags: [Access]
       operationId: disableUser
       summary: "Disable a user"
-      description: "Planned in CON-95, not served yet. Also revokes their sessions and reset links, cancels their pending invitations and revokes service credentials they created or rotated."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "Also revokes their sessions and reset links, cancels the invitations and reset links they created, and withdraws their open approval requests and approvals."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "created_at": "2027-01-01T09:00:00Z"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "active_sessions": 1, "version": 1, "created_at": "2027-01-01T09:00:00Z"}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
@@ -1708,19 +1705,17 @@ paths:
       tags: [Access]
       operationId: enableUser
       summary: "Enable a user"
-      description: "Planned in CON-95, not served yet. Earlier sessions stay revoked."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "Earlier sessions stay revoked."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
       parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
       responses:
-        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "created_at": "2027-01-01T09:00:00Z"}}}}
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/User"}, "example": {"id": "usr_1", "username": "sam", "email": "sam@example.com", "email_verified": true, "display_name": "Sam", "role": "admin", "can_approve": true, "status": "active", "sign_in_methods": ["password"], "mfa_enrolled": true, "active_sessions": 1, "version": 1, "created_at": "2027-01-01T09:00:00Z"}}}}
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '409': {"description": "own_account_change", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"own_account_change": {"$ref": "#/components/examples/own_account_change"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/users/{user_id}/revoke-sessions:
@@ -1728,10 +1723,7 @@ paths:
       tags: [Access]
       operationId: revokeUserSessions
       summary: "Revoke a user's sessions"
-      description: "Planned in CON-95, not served yet. Signs the person out everywhere."
-      x-consize-status: planned
-      x-stability-level: alpha
-      x-consize-ticket: CON-95
+      description: "Signs the person out everywhere."
       x-consize-access: access.manage
       x-consize-recent-authentication: true
       security: [{cookieAuth: []}]
@@ -1741,6 +1733,98 @@ paths:
         '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
         '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
         '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/users/{user_id}/sessions:
+    get:
+      tags: [Access]
+      operationId: listUserSessions
+      summary: "List a user's sessions"
+      description: "Live sessions, newest first."
+      x-consize-access: access.manage
+      security: [{cookieAuth: []}]
+      parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/PageLimit"}, {"$ref": "#/components/parameters/PageCursor"}]
+      responses:
+        '200': {"description": "Succeeded.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SessionPage"}}}}
+        '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "mfa_required or mfa_enrolment_required or permission_denied", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}}}}}
+        '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/users/{user_id}/sessions/{session_id}:
+    delete:
+      tags: [Access]
+      operationId: revokeUserSession
+      summary: "Revoke one of a user's sessions"
+      description: "A session of another user is reported as not_found."
+      x-consize-access: access.manage
+      x-consize-recent-authentication: true
+      security: [{cookieAuth: []}]
+      parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"name": "session_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
+      responses:
+        '204': {"description": "Done.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/users/{user_id}/reset-mfa:
+    post:
+      tags: [Access]
+      operationId: resetUserMfa
+      summary: "Reset a person's second factors"
+      description: "For a person who lost their factors, after confirming who they are by another route. Never your own account. Removes every factor and recovery code, ends every session and makes the person enrol at their next sign-in, whatever their role. For 24 hours they cannot approve your change requests."
+      x-consize-access: access.manage
+      x-consize-recent-authentication: true
+      security: [{cookieAuth: []}]
+      parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MfaResetRequest"}}}}
+      responses:
+        '204': {"description": "Done.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}}
+        '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '409': {"description": "own_account_change or user_disabled", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"own_account_change": {"$ref": "#/components/examples/own_account_change"}, "user_disabled": {"$ref": "#/components/examples/user_disabled"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+  /api/users/{user_id}/password-reset:
+    post:
+      tags: [Access]
+      operationId: createPasswordResetLink
+      summary: "Create a password-reset link"
+      description: "For an active account that signs in with a password, never your own. The link is returned once, works once for 30 minutes and cancels earlier unused links. It changes neither the password nor any session."
+      x-consize-access: access.manage
+      x-consize-recent-authentication: true
+      security: [{cookieAuth: []}]
+      parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasswordResetLinkRequest"}}}}
+      responses:
+        '201': {"description": "Created.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PasswordResetLink"}}}}
+        '400': {"description": "invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '409': {"description": "own_account_change or user_disabled or no_local_password", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"own_account_change": {"$ref": "#/components/examples/own_account_change"}, "user_disabled": {"$ref": "#/components/examples/user_disabled"}, "no_local_password": {"$ref": "#/components/examples/no_local_password"}}}}}
+        '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
+        '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
+        '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
+    delete:
+      tags: [Access]
+      operationId: cancelPasswordResetLinks
+      summary: "Cancel unused password-reset links"
+      description: "Succeeds when there are none."
+      x-consize-access: access.manage
+      x-consize-recent-authentication: true
+      security: [{cookieAuth: []}]
+      parameters: [{"name": "user_id", "in": "path", "required": true, "schema": {"type": "string", "minLength": 1}}, {"$ref": "#/components/parameters/CsrfHeader"}]
+      responses:
+        '204': {"description": "Done.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}}
+        '401': {"description": "not_signed_in or session_expired", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_signed_in": {"$ref": "#/components/examples/not_signed_in"}, "session_expired": {"$ref": "#/components/examples/session_expired"}}}}}
+        '403': {"description": "csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "mfa_required": {"$ref": "#/components/examples/mfa_required"}, "mfa_enrolment_required": {"$ref": "#/components/examples/mfa_enrolment_required"}, "permission_denied": {"$ref": "#/components/examples/permission_denied"}, "recent_authentication_required": {"$ref": "#/components/examples/recent_authentication_required"}}}}}
+        '404': {"description": "not_found", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"not_found": {"$ref": "#/components/examples/not_found"}}}}}
+        '409': {"description": "own_account_change", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"own_account_change": {"$ref": "#/components/examples/own_account_change"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
         '503': {"description": "unavailable", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"unavailable": {"$ref": "#/components/examples/unavailable"}}}}}
   /api/invitations:
@@ -4053,7 +4137,7 @@ components:
         failure: {type: string, enum: [unavailable, incompatible, invalid_response, timeout, canceled, internal, capability_unsupported, invalid_request, busy]}
     Permission: {"type": "string", "enum": ["read", "discovery.run", "recommendations.review", "changes.request", "changes.approve", "changes.recover", "policies.manage", "integrations.manage", "access.manage"]}
     Role: {"type": "string", "enum": ["viewer", "operator", "admin"]}
-    AccessError: {"type": "object", "additionalProperties": false, "required": ["error", "code"], "properties": {"error": {"type": "string", "description": "Message for people. It can change; do not branch on it."}, "code": {"type": "string", "enum": ["invalid_request", "token_invalid", "token_expired", "token_used", "token_cancelled", "not_signed_in", "session_expired", "invalid_credentials", "mfa_code_invalid", "mfa_required", "mfa_enrolment_required", "recent_authentication_required", "permission_denied", "csrf_failed", "insecure_transport", "self_approval", "not_found", "setup_complete", "feature_not_configured", "sso_required_for_sign_in", "last_sign_in_method", "identifier_taken", "last_administrator", "own_account_change", "last_factor_required", "passkey_unavailable", "sso_not_verified", "invitation_not_pending", "permission_not_grantable", "approval_already_decided", "approval_stale", "approval_expired", "approval_cancelled", "policy_denied", "validation_failed", "rate_limited", "delivery_failed", "managed_by_deployment", "unavailable"]}, "retry_after_seconds": {"type": "integer", "minimum": 0}, "violations": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "message"], "properties": {"field": {"type": "string"}, "message": {"type": "string"}}}}}}
+    AccessError: {"type": "object", "additionalProperties": false, "required": ["error", "code"], "properties": {"error": {"type": "string", "description": "Message for people. It can change; do not branch on it."}, "code": {"type": "string", "enum": ["invalid_request", "token_invalid", "token_expired", "token_used", "token_cancelled", "not_signed_in", "session_expired", "invalid_credentials", "mfa_code_invalid", "mfa_required", "mfa_enrolment_required", "recent_authentication_required", "permission_denied", "csrf_failed", "insecure_transport", "self_approval", "not_found", "setup_complete", "feature_not_configured", "sso_required_for_sign_in", "last_sign_in_method", "identifier_taken", "last_administrator", "own_account_change", "last_factor_required", "passkey_unavailable", "sso_not_verified", "invitation_not_pending", "permission_not_grantable", "approval_already_decided", "approval_stale", "approval_expired", "approval_cancelled", "policy_denied", "validation_failed", "rate_limited", "delivery_failed", "managed_by_deployment", "unavailable", "user_disabled", "no_local_password", "version_conflict"]}, "retry_after_seconds": {"type": "integer", "minimum": 0}, "violations": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "message"], "properties": {"field": {"type": "string"}, "message": {"type": "string"}}}}}}
     SignInStatus: {"type": "object", "additionalProperties": false, "required": ["authentication_enabled", "setup_required", "setup_allowed", "local_sign_in_enabled", "sso", "email_configured", "passkeys_available", "installation_name"], "properties": {"authentication_enabled": {"type": "boolean"}, "setup_required": {"type": "boolean"}, "setup_allowed": {"type": "boolean", "description": "False when setup is blocked because this connection is public plain HTTP."}, "local_sign_in_enabled": {"type": "boolean"}, "sso": {"type": "object", "additionalProperties": false, "required": ["enabled"], "properties": {"enabled": {"type": "boolean"}, "display_name": {"type": "string"}}}, "email_configured": {"type": "boolean"}, "passkeys_available": {"type": "boolean", "description": "Whether passkeys work at the address of this request."}, "passkeys_unavailable_reason": {"type": "string", "enum": ["public_address_missing", "https_required", "ip_address", "different_address"], "description": "Set when accounts are on and passkeys_available is false."}, "installation_name": {"type": "string"}}}
     CurrentUser: {"type": "object", "additionalProperties": false, "required": ["display_name"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}}}
     Session: {"type": "object", "additionalProperties": false, "required": ["state", "kind", "permissions"], "properties": {"state": {"type": "string", "enum": ["active", "mfa_required", "mfa_enrolment_required"]}, "kind": {"type": "string", "enum": ["user", "token", "local"], "description": "user is a signed-in person, token a configured or service bearer credential, local the loopback mode with authentication off."}, "user": {"$ref": "#/components/schemas/CurrentUser"}, "permissions": {"type": "array", "items": {"$ref": "#/components/schemas/Permission"}, "description": "Effective permissions. Empty until state is active. Never derive permissions from the role name."}, "mfa_methods": {"type": "array", "items": {"type": "string", "enum": ["totp", "passkey", "recovery_code"]}}, "auth_method": {"type": "string", "enum": ["password", "oidc"]}, "recovery_codes_remaining": {"type": "integer", "minimum": 0}, "recovered": {"type": "boolean", "description": "True after a sign-in with a recovery code, until a replacement factor is confirmed. The session can only set up that factor."}, "idle_expires_at": {"type": "string", "format": "date-time"}, "absolute_expires_at": {"type": "string", "format": "date-time"}, "recent_auth_expires_at": {"type": "string", "format": "date-time"}, "notices": {"type": "array", "items": {"$ref": "#/components/schemas/AdministratorNotice"}, "description": "Only for Instance administrators, in the active state: what an operator did to an account with the local recovery command, until each notice is dismissed."}}}
@@ -4084,9 +4168,13 @@ components:
     PasswordChange: {"type": "object", "additionalProperties": false, "required": ["current_password", "new_password"], "properties": {"current_password": {"type": "string", "writeOnly": true, "minLength": 1, "maxLength": 1024}, "new_password": {"type": "string", "writeOnly": true, "minLength": 15, "maxLength": 1024}}}
     SessionSummary: {"type": "object", "additionalProperties": false, "required": ["id", "current", "auth_method", "created_at", "last_seen_at"], "properties": {"id": {"type": "string", "description": "Record identifier. It cannot be used to sign in."}, "current": {"type": "boolean"}, "auth_method": {"type": "string", "enum": ["password", "oidc"]}, "device": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "last_seen_at": {"type": "string", "format": "date-time"}}}
     SessionPage: {"type": "object", "additionalProperties": false, "required": ["sessions", "has_more"], "properties": {"sessions": {"type": "array", "items": {"$ref": "#/components/schemas/SessionSummary"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
-    User: {"type": "object", "additionalProperties": false, "required": ["id", "username", "email", "email_verified", "display_name", "role", "can_approve", "status", "sign_in_methods", "mfa_enrolled", "created_at"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "status": {"type": "string", "enum": ["active", "disabled"]}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}, "mfa_enrolled": {"type": "boolean"}, "last_sign_in_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}}}
+    User: {"type": "object", "additionalProperties": false, "required": ["id", "username", "email", "email_verified", "display_name", "role", "can_approve", "status", "sign_in_methods", "mfa_enrolled", "created_at", "active_sessions", "version"], "properties": {"id": {"type": "string"}, "username": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "email_verified": {"type": "boolean"}, "display_name": {"type": "string"}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "status": {"type": "string", "enum": ["active", "disabled"]}, "sign_in_methods": {"type": "array", "items": {"type": "string", "enum": ["password", "oidc"]}}, "mfa_enrolled": {"type": "boolean"}, "last_sign_in_at": {"type": "string", "format": "date-time"}, "created_at": {"type": "string", "format": "date-time"}, "active_sessions": {"type": "integer", "minimum": 0}, "version": {"type": "integer", "minimum": 1, "description": "Send it back when changing access."}}}
     UserPage: {"type": "object", "additionalProperties": false, "required": ["users", "has_more"], "properties": {"users": {"type": "array", "items": {"$ref": "#/components/schemas/User"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
     UserUpdate: {"type": "object", "additionalProperties": false, "required": ["version"], "properties": {"role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "version": {"type": "integer", "minimum": 1, "description": "The version of the user that was read."}}, "minProperties": 2}
+    ProfileUpdate: {"type": "object", "additionalProperties": false, "required": ["display_name"], "properties": {"display_name": {"type": "string", "maxLength": 128}}}
+    MfaResetRequest: {"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Why the reset is needed. It is kept in the audit history."}}}
+    PasswordResetLinkRequest: {"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 500, "description": "Why the link is needed. It is kept in the audit history."}}}
+    PasswordResetLink: {"type": "object", "additionalProperties": false, "required": ["url", "expires_at"], "properties": {"url": {"type": "string", "x-consize-one-time": true, "description": "Shown once. The token is in the fragment. It is relative if no public URL is configured."}, "expires_at": {"type": "string", "format": "date-time"}}}
     Invitation: {"type": "object", "additionalProperties": false, "required": ["id", "email", "role", "can_approve", "status", "invited_by", "created_at", "expires_at", "delivery"], "properties": {"id": {"type": "string"}, "email": {"type": "string", "format": "email", "maxLength": 254}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}, "status": {"type": "string", "enum": ["pending", "accepted", "expired", "cancelled"]}, "invited_by": {"type": "string"}, "created_at": {"type": "string", "format": "date-time"}, "expires_at": {"type": "string", "format": "date-time"}, "delivery": {"type": "string", "enum": ["sent", "failed", "not_configured"]}}}
     InvitationPage: {"type": "object", "additionalProperties": false, "required": ["invitations", "has_more"], "properties": {"invitations": {"type": "array", "items": {"$ref": "#/components/schemas/Invitation"}}, "next_cursor": {"type": "string"}, "has_more": {"type": "boolean"}}}
     InvitationCreate: {"type": "object", "additionalProperties": false, "required": ["email", "role"], "properties": {"email": {"type": "string", "format": "email", "maxLength": 254}, "role": {"$ref": "#/components/schemas/Role"}, "can_approve": {"type": "boolean"}}}
@@ -4143,6 +4231,9 @@ components:
     identifier_taken: {value: {"error": "that username or email address is already in use", "code": "identifier_taken"}}
     last_administrator: {value: {"error": "the last active Instance administrator cannot be disabled or demoted", "code": "last_administrator"}}
     own_account_change: {value: {"error": "you cannot change your own role or status", "code": "own_account_change"}}
+    user_disabled: {value: {"error": "the account is disabled", "code": "user_disabled"}}
+    no_local_password: {value: {"error": "the account does not sign in with a password", "code": "no_local_password"}}
+    version_conflict: {value: {"error": "the account changed since you opened it, reload and try again", "code": "version_conflict"}}
     last_factor_required: {value: {"error": "the last required factor cannot be removed", "code": "last_factor_required"}}
     passkey_unavailable: {value: {"error": "passkeys are not available at this address", "code": "passkey_unavailable"}}
     sso_not_verified: {value: {"error": "an administrator must sign in with SSO before local sign-in can be disabled", "code": "sso_not_verified"}}

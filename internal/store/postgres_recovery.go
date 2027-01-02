@@ -423,8 +423,8 @@ func (p *Postgres) CompletePasswordReset(ctx context.Context, tokenHash []byte, 
 		}
 		// The account is locked before its token, the same order a recovery run
 		// takes, so the two cannot wait on each other.
-		var owner string
-		err := tx.QueryRow(ctx, `SELECT user_id::text FROM one_time_tokens WHERE token_hash = $1 AND purpose = 'password_reset'`, tokenHash).Scan(&owner)
+		var owner, createdBy string
+		err := tx.QueryRow(ctx, `SELECT user_id::text, created_by FROM one_time_tokens WHERE token_hash = $1 AND purpose = 'password_reset'`, tokenHash).Scan(&owner, &createdBy)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrSingleUseInvalid
 		}
@@ -442,6 +442,14 @@ func (p *Postgres) CompletePasswordReset(ctx context.Context, tokenHash []byte, 
 			return ErrSingleUseInvalid
 		}
 		out = user
+		// An administrator who made the link knew the way in, so for a while
+		// this account cannot approve their requests. A recovery value has no
+		// creator.
+		if createdBy != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO credential_resets (user_id, reset_by, reset_at) VALUES ($1, $2, $3)`, user.ID, createdBy, now); err != nil {
+				return err
+			}
+		}
 		ctx = actedBy(ctx, user.ID)
 		if err := setPasswordHash(ctx, tx, user.ID, passwordHash, now); err != nil {
 			return err

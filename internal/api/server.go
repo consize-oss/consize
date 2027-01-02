@@ -51,6 +51,7 @@ type Server struct {
 	transport          *session.Transport
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
 	identities store.IdentityStore
+	directory  store.UserDirectory
 	// Set with the identity store, when it also holds service credentials.
 	credentials       store.ServiceCredentialStore
 	sessions          *session.Manager
@@ -157,6 +158,7 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 		session.Store
 	}); ok {
 		s.identities, s.sessions = identities, session.NewManager(identities)
+		s.directory, _ = st.(store.UserDirectory)
 		if s.hasher, err = password.NewHasher(password.Default, password.DefaultConcurrency, password.DefaultWait); err != nil {
 			return nil, fmt.Errorf("prepare password hashing: %w", err)
 		}
@@ -278,7 +280,11 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	for _, rt := range s.routes() {
 		if rt.public {
-			mux.HandleFunc(rt.pattern, s.withCORS(rt.handler))
+			public := rt.handler
+			mux.HandleFunc(rt.pattern, s.withCORS(func(w http.ResponseWriter, r *http.Request) {
+				// A sign-in records the browser it came from.
+				public(w, r.WithContext(audit.WithOrigin(r.Context(), s.requestOrigin(r))))
+			}))
 			continue
 		}
 		mux.HandleFunc(rt.pattern, s.protect(rt))

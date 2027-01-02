@@ -32,7 +32,11 @@ type route struct {
 	signedIn bool
 	// recent lists the methods that need recent authentication.
 	recent []string
+	// person serves a signedIn route in place of handler, with who is calling.
+	person personHandler
 }
+
+type personHandler func(http.ResponseWriter, *http.Request, caller)
 
 type sessionRoute struct {
 	method  string
@@ -123,6 +127,19 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/mfa/challenge", session: &sessionRoute{method: http.MethodPost, handler: s.handleChallenge, states: challenge}},
 		{pattern: "/api/auth/mfa/recovery", session: &sessionRoute{method: http.MethodPost, handler: s.handleRecoveryCode, states: challenge}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
+		{pattern: "/api/account/profile", session: &sessionRoute{method: http.MethodPatch, handler: s.handleProfile}},
+		{pattern: "/api/account/sessions", session: &sessionRoute{method: http.MethodGet, handler: s.handleOwnSessions}},
+		{pattern: "/api/account/sessions/{session_id}", session: &sessionRoute{method: http.MethodDelete, handler: s.handleRevokeOwnSession}},
+		{pattern: "/api/account/revoke-other-sessions", session: &sessionRoute{method: http.MethodPost, handler: s.handleRevokeOtherSessions}},
+		{pattern: "/api/users", needs: get(access), person: s.handleUserList, signedIn: true},
+		{pattern: "/api/users/{user_id}", needs: needs{http.MethodGet: access, http.MethodPatch: access}, person: s.handleUser, signedIn: true, recent: []string{http.MethodPatch}},
+		{pattern: "/api/users/{user_id}/disable", needs: post(access), person: s.handleDisableUser, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/enable", needs: post(access), person: s.handleEnableUser, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/sessions", needs: get(access), person: s.handleUserSessions, signedIn: true},
+		{pattern: "/api/users/{user_id}/sessions/{session_id}", needs: needs{http.MethodDelete: access}, person: s.handleRevokeUserSession, signedIn: true, recent: []string{http.MethodDelete}},
+		{pattern: "/api/users/{user_id}/revoke-sessions", needs: post(access), person: s.handleRevokeUserSessions, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/reset-mfa", needs: post(access), person: s.handleResetMFA, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/password-reset", needs: needs{http.MethodPost: access, http.MethodDelete: access}, person: s.handleResetLink, signedIn: true, recent: []string{http.MethodPost, http.MethodDelete}},
 		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, signedIn: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
 		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
 		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
@@ -200,7 +217,7 @@ func validateRoutes(routes []route) error {
 	seen := map[string]bool{}
 	for _, rt := range routes {
 		if rt.session != nil {
-			if rt.pattern == "" || rt.public || len(rt.needs) > 0 || rt.handler != nil || seen[rt.pattern] {
+			if rt.pattern == "" || rt.public || len(rt.needs) > 0 || rt.handler != nil || rt.person != nil || seen[rt.pattern] {
 				return fmt.Errorf("route %q for a session must declare only that", rt.pattern)
 			}
 			methods := map[string]bool{}
@@ -214,11 +231,11 @@ func validateRoutes(routes []route) error {
 			continue
 		}
 		switch {
-		case rt.pattern == "" || rt.handler == nil:
+		case rt.pattern == "" || (rt.handler == nil) == (rt.person == nil):
 			return fmt.Errorf("route %q needs a pattern and a handler", rt.pattern)
 		case seen[rt.pattern]:
 			return fmt.Errorf("route %s is declared twice", rt.pattern)
-		case rt.public && len(rt.needs) > 0:
+		case rt.public && (len(rt.needs) > 0 || rt.person != nil):
 			return fmt.Errorf("route %s is public and also declares permissions", rt.pattern)
 		case !rt.public && len(rt.needs) == 0:
 			return fmt.Errorf("route %s declares no permission and is not marked public", rt.pattern)
@@ -228,6 +245,9 @@ func validateRoutes(routes []route) error {
 			if rt.needs[verb] == "" || !rt.signedIn {
 				return fmt.Errorf("route %s %s needs recent authentication and so a permission and a session", verb, rt.pattern)
 			}
+		}
+		if rt.person != nil && !rt.signedIn {
+			return fmt.Errorf("route %s passes on the caller and so must need a person", rt.pattern)
 		}
 		if rt.signedIn && rt.public {
 			return fmt.Errorf("route %s is public and also needs a session", rt.pattern)
@@ -319,6 +339,10 @@ func (s *Server) protect(rt route) http.HandlerFunc {
 		}
 		if slices.Contains(rt.recent, r.Method) && !s.sessions.Recent(*c.session) {
 			refuseNotRecent.write(w)
+			return
+		}
+		if rt.person != nil {
+			rt.person(w, r.WithContext(audit.WithActor(ctx, requestActor(ctx))), c)
 			return
 		}
 		ctx = plugin.WithInvocation(ctx, plugin.InvocationIdentity{CorrelationID: correlationFromContext(ctx), Actor: identity.Subject})
