@@ -425,7 +425,7 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 	}
 	jobs, err := c.st.ListJobs(ctx)
 	if err != nil {
-		return store.Job{}, err
+		return store.Job{}, fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
 	}
 	for _, job := range jobs {
 		if ctx.Err() != nil {
@@ -435,23 +435,23 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 			continue
 		}
 		if job.State != "manual_intervention" {
-			return store.Job{}, errors.New("only unresolved actions can be recovered")
+			return store.Job{}, fmt.Errorf("only unresolved actions can be recovered: %w", ErrNotUnresolved)
 		}
 		claimed, err := c.st.ClaimJob(ctx, job, c.workerID, c.leaseDuration)
 		if err != nil {
-			return store.Job{}, err
+			return store.Job{}, storeFailure(err)
 		}
 		job = claimed
 		defer func() {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if err := c.st.ReleaseJobLease(releaseCtx, claimed, "operator_recovery"); err != nil && resultErr == nil {
-				resultErr = err
+				resultErr = storeFailure(err)
 			}
 			if resultErr == nil {
 				jobs, err := c.st.ListJobs(releaseCtx)
 				if err != nil {
-					resultErr = err
+					resultErr = storeFailure(err)
 					return
 				}
 				for _, latest := range jobs {
@@ -463,25 +463,27 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 			}
 		}()
 		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
-			return store.Job{}, err
+			return store.Job{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		action, err := c.capturedRelease(job)
 		if err != nil {
-			return store.Job{}, err
+			return store.Job{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		if err := matchingRelease(job.Plan, action); err != nil {
-			return store.Job{}, err
+			return store.Job{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		recovery, ok := action.(plugin.RecoverableActionPlugin)
 		if !ok {
-			return store.Job{}, errors.New("recovery plugin unavailable")
+			return store.Job{}, ErrRecoveryUnavailable
 		}
-		state, err := recovery.Inspect(ctx, job.Plan)
+		inspectCtx, cancelInspect := context.WithTimeout(ctx, c.stepTimeout)
+		defer cancelInspect()
+		state, err := recovery.Inspect(inspectCtx, job.Plan)
 		if err != nil {
-			return store.Job{}, err
+			return store.Job{}, fmt.Errorf("%w: %w", ErrInspectionFailed, err)
 		}
 		if state != plugin.StateOriginal && state != plugin.StateApplied {
-			return store.Job{}, errors.New("external drift must be reconciled by the operator before retrying recovery")
+			return store.Job{}, ErrExternalDrift
 		}
 		request, err := c.recoveryRequest(ctx, job, action.Manifest(), actor)
 		if err != nil {
@@ -489,14 +491,14 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 		}
 		decision := c.policies.EvaluateRequest(ctx, request)
 		if decision.Decision == policy.DecisionBlocked || decision.Decision == policy.DecisionRecommendOnly {
-			return store.Job{}, fmt.Errorf("policy blocked recovery: %s", strings.Join(decision.Reasons, "; "))
+			return store.Job{}, fmt.Errorf("%w: %s", ErrRecoveryBlocked, strings.Join(decision.Reasons, "; "))
 		}
 		job.Policy = decision
 		job.Actor = actor
 		job.RecoveryRequestedBy = actor
 		job.Deadline = c.now().Add(10 * time.Minute)
 		if err := c.save(ctx, job, "rollback_pending", "Operator approved retry of captured-state restoration"); err != nil {
-			return store.Job{}, err
+			return store.Job{}, storeFailure(err)
 		}
 		job.State = "rollback_pending"
 		return job, nil
@@ -517,18 +519,18 @@ func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out
 	}
 	jobs, err := c.st.ListJobs(ctx)
 	if err != nil {
-		return Reconciliation{}, err
+		return Reconciliation{}, fmt.Errorf("%w: %w", ErrStoreUnavailable, err)
 	}
 	for _, candidate := range jobs {
 		if candidate.ID != id {
 			continue
 		}
 		if candidate.State != "manual_intervention" {
-			return Reconciliation{}, errors.New("only unresolved actions can be reconciled")
+			return Reconciliation{}, fmt.Errorf("only unresolved actions can be reconciled: %w", ErrNotUnresolved)
 		}
 		job, err := c.st.ClaimJob(ctx, candidate, c.workerID, c.leaseDuration)
 		if err != nil {
-			return Reconciliation{}, err
+			return Reconciliation{}, storeFailure(err)
 		}
 		inspectCtx, cancelInspect := context.WithTimeout(ctx, c.stepTimeout)
 		defer cancelInspect()
@@ -536,14 +538,14 @@ func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			if err := c.st.ReleaseJobLease(releaseCtx, job, "operator_reconcile"); err != nil && resultErr == nil {
-				resultErr = err
+				resultErr = storeFailure(err)
 			}
 			if resultErr != nil {
 				return
 			}
 			latestJobs, err := c.st.ListJobs(releaseCtx)
 			if err != nil {
-				resultErr = err
+				resultErr = storeFailure(err)
 				return
 			}
 			for _, latest := range latestJobs {
@@ -555,22 +557,22 @@ func (c *Controller) Reconcile(ctx context.Context, id int64, actor string) (out
 			resultErr = store.ErrNotFound
 		}()
 		if err := c.plugins.AllCallsBlocked(job.Plan.PluginID); err != nil {
-			return Reconciliation{}, err
+			return Reconciliation{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		action, err := c.capturedRelease(job)
 		if err != nil {
-			return Reconciliation{}, err
+			return Reconciliation{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		if err := matchingRelease(job.Plan, action); err != nil {
-			return Reconciliation{}, err
+			return Reconciliation{}, fmt.Errorf("%w: %w", ErrRecoveryUnavailable, err)
 		}
 		recovery, ok := action.(plugin.RecoverableActionPlugin)
 		if !ok {
-			return Reconciliation{}, errors.New("recovery plugin unavailable")
+			return Reconciliation{}, ErrRecoveryUnavailable
 		}
 		observed, err := recovery.Inspect(inspectCtx, job.Plan)
 		if err != nil {
-			return Reconciliation{}, err
+			return Reconciliation{}, fmt.Errorf("%w: %w", ErrInspectionFailed, err)
 		}
 		if observed != plugin.StateOriginal && observed != plugin.StateApplied && observed != plugin.StateDrifted {
 			return Reconciliation{}, errors.New("plugin returned an unknown resource state")

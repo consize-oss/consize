@@ -83,7 +83,17 @@ func apiFixture(t *testing.T) (*Server, *store.Memory, *fake.Clientset) {
 
 func apiFixtureWith(t *testing.T, metrics plugin.MetricsPlugin, recommenderConfig bootstrap.RecommenderConfig) (*Server, *store.Memory, *fake.Clientset) {
 	t.Helper()
-	st, err := store.OpenDurable(filepath.Join(t.TempDir(), "state.json"))
+	return apiFixtureOn(t, filepath.Join(t.TempDir(), "state.json"), metrics, recommenderConfig)
+}
+
+func apiFixtureAt(t *testing.T, path string) (*Server, *store.Memory, *fake.Clientset) {
+	t.Helper()
+	return apiFixtureOn(t, path, apiMetrics{}, bootstrap.RecommenderConfig{})
+}
+
+func apiFixtureOn(t *testing.T, path string, metrics plugin.MetricsPlugin, recommenderConfig bootstrap.RecommenderConfig) (*Server, *store.Memory, *fake.Clientset) {
+	t.Helper()
+	st, err := store.OpenDurable(path)
 	if err != nil {
 		t.Fatal(err)
 	}

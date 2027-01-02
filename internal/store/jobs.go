@@ -70,6 +70,7 @@ type JobStore interface {
 	SaveJob(context.Context, Job, string) error
 	ListJobs(context.Context) ([]Job, error)
 	GetJob(context.Context, int64) (Job, error)
+	ListJobTimeline(ctx context.Context, actionID, after int64, limit int) ([]ActionEvent, error)
 	VerificationAttemptStore
 }
 

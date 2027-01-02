@@ -279,3 +279,28 @@ func TestPostgresWorkerContentionSoak(t *testing.T) {
 	}
 	t.Logf("%d fenced claims completed across four independent PostgreSQL pools", completed.Load())
 }
+
+func TestPostgresJobTimelineSkipsLeaseEventsAndPages(t *testing.T) {
+	st, _, job := postgresWorkerFixture(t)
+	ctx := context.Background()
+	for _, outcome := range []string{"completed", "operator_reconcile"} {
+		claimed, err := st.ClaimJob(ctx, job, "host-1:42", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ReleaseJobLease(ctx, claimed, outcome); err != nil {
+			t.Fatal(err)
+		}
+		if job, err = st.GetJob(ctx, job.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := st.ListJobTimeline(ctx, job.ActionID, 0, 1)
+	if err != nil || len(first) != 1 || first[0].Message != "Durable action prepared before mutation" {
+		t.Fatalf("first page: %+v %v", first, err)
+	}
+	rest, err := st.ListJobTimeline(ctx, job.ActionID, first[0].ID, 10)
+	if err != nil || len(rest) != 1 || rest[0].Message != "Worker phase attempt finished: operator_reconcile" {
+		t.Fatalf("second page: %+v %v", rest, err)
+	}
+}
