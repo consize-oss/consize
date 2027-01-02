@@ -112,14 +112,14 @@ Everyone else receives the same events without those details, and without those 
 | `setup.first_administrator_created` | security | identity store |
 | `sign_in.succeeded` | security | API |
 | `sign_in.failed` | security | API |
-| `sign_in.mfa_failed` | security | CON-104 |
+| `sign_in.mfa_failed` | security | API |
 | `sign_in.rate_limited` | security | identity store |
 | `sign_in.limit_cleared` | security | identity store |
 | `session.signed_out` | security | API |
 | `session.revoked` | security | identity store |
 | `mfa.factor_added` | security | identity store |
 | `mfa.recovery_code_used` | security | identity store |
-| `mfa.factor_removed` | security | CON-104 |
+| `mfa.factor_removed` | security | identity store |
 | `mfa.recovery_codes_generated` | security | identity store |
 | `mfa.recovery_codes_replaced` | security | identity store |
 | `password.changed` | security | identity store |

@@ -53,6 +53,24 @@ func (f directoryFixture) person(name, role string) store.User {
 func (f directoryFixture) signedIn(user store.User) string {
 	f.t.Helper()
 	ctx := context.Background()
+	// The role may have changed since the account was created.
+	user, err := f.st.GetUser(ctx, user.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	factors, err := f.st.ListMFAFactors(ctx, user.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if session.NeedsMFA(user) && len(factors) == 0 {
+		factor, err := f.st.AddPasskeyFactor(ctx, user.ID, "key", []byte("key-"+user.ID), []byte("public"), 0)
+		if err == nil {
+			_, err = f.st.ConfirmMFAFactor(ctx, factor.ID)
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	token, current, err := f.s.sessions.Start(ctx, user.ID, store.AuthLocal)
 	if err == nil && current.State != session.Active {
 		token, err = f.s.sessions.CompleteMFA(ctx, token)
@@ -163,9 +181,9 @@ func TestAccessChanges(t *testing.T) {
 	}
 	refused(t, "viewer approval", f.call(held, "PATCH", path, change(before.Version, map[string]any{"can_approve": true})), 422, "validation_failed")
 
-	// Granting access ends the person's sessions, so MFA applies at sign-in.
+	// Granting approval holds an open session until MFA is set up.
 	f.status("grant", f.call(held, "PATCH", path, change(before.Version, map[string]any{"role": "operator", "can_approve": true})), 200)
-	refused(t, "session after grant", f.call(theirs, "GET", "/api/auth/session", nil), 401, "session_expired")
+	refused(t, "after grant", f.call(theirs, "GET", "/api/discovery/runs", nil), 403, "mfa_enrolment_required")
 	refused(t, "stale version", f.call(held, "PATCH", path, change(before.Version, map[string]any{"role": "viewer"})), 409, "version_conflict")
 
 	// Removing access keeps the session and applies to its next request.
@@ -347,7 +365,7 @@ func TestUserListFiltersAndPages(t *testing.T) {
 	}
 	for query, want := range map[string]string{
 		"role=admin": "alice", "q=ERIN_": "erin_x", "q=%25": "", "status=disabled": "",
-		"sign_in_method=oidc": "", "mfa_enrolled=true": "", "q=bob%40example.com": "bob",
+		"sign_in_method=oidc": "", "mfa_enrolled=true": "alice", "q=bob%40example.com": "bob",
 	} {
 		if got, _ := list(query); strings.Join(got, ",") != want {
 			t.Errorf("%s: %v, want %q", query, got, want)

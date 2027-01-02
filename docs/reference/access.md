@@ -164,8 +164,8 @@ last 10 minutes.
   themselves. The last active administrator cannot be demoted or disabled.
 - A change sends the account `version` you read. If someone changed the access
   since, it is refused with `version_conflict`.
-- Adding access signs the person out, so multi-factor authentication applies at
-  their next sign-in. Removing access applies to their next request.
+- A change applies to the person's next request. Someone who now needs
+  multi-factor authentication and has none is held until they set it up.
 - Disabling ends sessions, cancels the invitations and reset links they made,
   withdraws their open approval requests and the approvals they gave, and stops
   changes they asked for or accepted that have not been sent yet. Enabling

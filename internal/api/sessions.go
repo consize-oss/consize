@@ -135,9 +135,12 @@ type sessionView struct {
 	MFAMethods             []string          `json:"mfa_methods,omitempty"`
 	AuthMethod             string            `json:"auth_method,omitempty"`
 	RecoveryCodesRemaining *int              `json:"recovery_codes_remaining,omitempty"`
-	IdleExpiresAt          *time.Time        `json:"idle_expires_at,omitempty"`
-	AbsoluteExpiresAt      *time.Time        `json:"absolute_expires_at,omitempty"`
-	RecentAuthExpiresAt    *time.Time        `json:"recent_auth_expires_at,omitempty"`
+	// Recovered is true after a sign-in with a recovery code, until a new factor
+	// is confirmed. The session can only set up that factor.
+	Recovered           bool       `json:"recovered,omitempty"`
+	IdleExpiresAt       *time.Time `json:"idle_expires_at,omitempty"`
+	AbsoluteExpiresAt   *time.Time `json:"absolute_expires_at,omitempty"`
+	RecentAuthExpiresAt *time.Time `json:"recent_auth_expires_at,omitempty"`
 }
 
 type userView struct {
@@ -176,6 +179,14 @@ func (s *Server) personView(r *http.Request, c session.Current) (sessionView, er
 	// Someone with only the password learns no more than the name and how to
 	// finish signing in.
 	if c.State == session.MFAEnrolmentRequired {
+		if c.Recovered {
+			codes, err := s.identities.ListUnusedRecoveryCodes(r.Context(), user.ID)
+			if err != nil {
+				return sessionView{}, err
+			}
+			remaining := len(codes)
+			view.Recovered, view.RecoveryCodesRemaining = true, &remaining
+		}
 		return view, nil
 	}
 	codes, err := s.identities.ListUnusedRecoveryCodes(r.Context(), user.ID)

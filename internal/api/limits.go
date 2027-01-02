@@ -18,6 +18,8 @@ type attempt struct {
 	s       *Server
 	ctx     context.Context
 	counted []limit.Rule
+	// last is set when a rule allows no further attempt straight after this one.
+	last bool
 }
 
 // beginAttempt counts a guess before it is checked, or answers the request. If
@@ -34,7 +36,7 @@ func (s *Server) beginAttempt(w http.ResponseWriter, r *http.Request, rules []li
 		writeLimited(w, decision.Wait)
 		return nil, false
 	}
-	return &attempt{s: s, ctx: r.Context(), counted: decision.Counted}, true
+	return &attempt{s: s, ctx: r.Context(), counted: decision.Counted, last: decision.Last}, true
 }
 
 // succeeded clears the person's own count.

@@ -170,12 +170,6 @@ func (p *Postgres) applyAccess(ctx context.Context, tx pgx.Tx, before User, role
 	mayApprove := func(role string, canApprove bool) bool {
 		return role == RoleAdmin || role == RoleOperator && canApprove
 	}
-	// New access starts with a new sign-in, where MFA is enforced.
-	if roleRank[role] > roleRank[before.Role] || canApprove && !before.CanApprove {
-		if _, err := p.revokeSessions(ctx, tx, before.ID, "access_granted"); err != nil {
-			return User{}, err
-		}
-	}
 	if before.Role == RoleAdmin && role != RoleAdmin {
 		if err := p.withdrawIssued(ctx, tx, before.ID); err != nil {
 			return User{}, err

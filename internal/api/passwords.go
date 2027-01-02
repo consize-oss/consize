@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/mfa"
 	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
@@ -242,6 +243,10 @@ func (s *Server) giveSession(w http.ResponseWriter, connection session.Connectio
 	writeJSON(w, http.StatusOK, view)
 }
 
+// handleReauthenticate opens the recent-authentication window again. A person
+// with a second factor proves the password and a code together. The password
+// alone is enough only for someone with no factor, and for a session that was
+// opened with a recovery code, where the second factor is the thing that was lost.
 func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
 		Method     string         `json:"method"`
@@ -257,8 +262,9 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		slog.Error("reauthentication unavailable", "error", err)
 		refuseUnavailable.write(w)
 	}
-	// TOTP and passkey checks arrive with the factors themselves.
-	if in.Method != "password" || in.Code != "" || in.Credential != nil || !validPasswordField(in.Password) {
+	withCode := in.Method == "totp"
+	valid := (in.Method == "password" && in.Code == "") || (withCode && mfa.ValidFormat(in.Code))
+	if !valid || in.Credential != nil || !validPasswordField(in.Password) {
 		refuseInvalidRequest.write(w)
 		return
 	}
@@ -267,24 +273,13 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		fail(err)
 		return
 	}
-	if len(mfaMethods(factors, 0)) > 0 {
+	enrolled := confirmedFactors(factors)
+	switch {
+	case withCode && len(enrolled) == 0:
+		refuseInvalidRequest.write(w)
+		return
+	case !withCode && len(enrolled) > 0 && !c.session.Recovered:
 		partialRefusals[session.MFARequired].write(w)
-		return
-	}
-	try, ok := s.beginAttempt(w, r, s.limits.Confirm(user.ID, c.session.Session.ID))
-	if !ok {
-		return
-	}
-	_, correct, err := s.checkPassword(ctx, user.ID, in.Password)
-	if err != nil || correct {
-		defer try.settle(correct)
-	}
-	if err != nil {
-		fail(err)
-		return
-	}
-	if !correct {
-		s.refusePassword(w, r, "session.reauthentication_failed", "Identity not confirmed")
 		return
 	}
 	connection := s.transport.Describe(r)
@@ -293,24 +288,54 @@ func (s *Server) handleReauthenticate(w http.ResponseWriter, r *http.Request, c 
 		refuseInsecure.write(w)
 		return
 	}
+	// A password guess and, with it, a code guess are counted before either is
+	// checked. The code limits are the ones for every second-factor attempt.
+	rules := s.limits.Confirm(user.ID, c.session.Session.ID)
+	if withCode {
+		rules = append(rules, s.limits.MFA(user.ID, c.session.Session.ID)...)
+	}
+	try, ok := s.beginAttempt(w, r, rules)
+	if !ok {
+		return
+	}
+	_, correct, err := s.checkPassword(ctx, user.ID, in.Password)
+	if err != nil {
+		try.dropped()
+		fail(err)
+		return
+	}
+	if !correct {
+		s.refusePassword(w, r, "session.reauthentication_failed", "Identity not confirmed")
+		return
+	}
+	if withCode {
+		if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, c, "totp", err, try) {
+			return
+		}
+	}
+	try.succeeded()
 	token, err := s.sessions.Reauthenticated(ctx, held)
 	if errors.Is(err, session.ErrUnknown) || errors.Is(err, session.ErrEnded) {
 		refuseExpired.write(w)
 		return
 	}
-	var current session.Current
-	if err == nil {
-		current, err = s.sessions.Resolve(ctx, token)
+	if errors.Is(err, session.ErrMFAIncomplete) {
+		partialRefusals[session.MFARequired].write(w)
+		return
 	}
 	var view sessionView
 	if err == nil {
-		view, err = s.personView(r, current)
+		view, err = s.newSessionView(r, token)
 	}
 	if err != nil {
 		fail(err)
 		return
 	}
-	s.logSecurity(ctx, "session.reauthenticated", audit.ResultSucceeded, "password", "Identity confirmed")
+	method := "password"
+	if withCode {
+		method = "totp"
+	}
+	s.logSecurity(ctx, "session.reauthenticated", audit.ResultSucceeded, method, "Identity confirmed")
 	s.giveSession(w, connection, token, view)
 }
 

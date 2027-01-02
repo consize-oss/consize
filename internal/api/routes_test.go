@@ -31,7 +31,15 @@ var routePermissions = []string{
 	"POST /api/auth/sign-in public",
 	"POST /api/auth/setup public",
 	"POST /api/auth/setup/verify public",
-	"POST /api/auth/reauthenticate signed-in",
+	"POST /api/auth/reauthenticate mfa-enrolment",
+	"GET /api/auth/mfa/factors mfa-enrolment",
+	"POST /api/auth/mfa/totp mfa-enrolment recent",
+	"POST /api/auth/mfa/totp/confirm mfa-enrolment recent",
+	"PATCH /api/auth/mfa/factors/{id} signed-in",
+	"DELETE /api/auth/mfa/factors/{id} signed-in recent",
+	"POST /api/auth/mfa/recovery-codes signed-in recent",
+	"POST /api/auth/mfa/challenge mfa-challenge",
+	"POST /api/auth/mfa/recovery mfa-challenge",
 	"POST /api/account/password signed-in recent",
 	"POST /api/auth/password-reset/complete public",
 	"PATCH /api/account/profile signed-in",
@@ -53,6 +61,7 @@ var routePermissions = []string{
 	"POST /api/resources integrations.manage",
 	"GET /api/resources/inventory read",
 	"GET /api/plugins read",
+	"GET /api/onboarding integrations.manage",
 	"POST /api/discovery discovery.run",
 	"GET /api/discovery/runs discovery.run",
 	"POST /api/discovery/runs discovery.run",
@@ -115,18 +124,26 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			}
 			got = append(got, verb+" "+rt.pattern+" public")
 		}
-		if sr := rt.session; sr != nil {
-			level := "any-session"
-			if sr.method == http.MethodGet {
-				level = "session-or-bearer"
+		if rt.session != nil {
+			for _, sr := range rt.session.all() {
+				level := "any-session"
+				if sr.method == http.MethodGet {
+					level = "session-or-bearer"
+				}
+				if !sr.partial {
+					level = "signed-in"
+				}
+				switch {
+				case slices.Equal(sr.states, enrolling):
+					level = "mfa-enrolment"
+				case slices.Equal(sr.states, challenge):
+					level = "mfa-challenge"
+				}
+				if sr.recent {
+					level += " recent"
+				}
+				got = append(got, sr.method+" "+parameterName.ReplaceAllString(rt.pattern, "{id}")+" "+level)
 			}
-			if !sr.partial {
-				level = "signed-in"
-			}
-			if sr.recent {
-				level += " recent"
-			}
-			got = append(got, sr.method+" "+parameterName.ReplaceAllString(rt.pattern, "{id}")+" "+level)
 		}
 		for verb, permission := range rt.needs {
 			entry := verb + " " + parameterName.ReplaceAllString(rt.pattern, "{id}") + " " + string(permission)

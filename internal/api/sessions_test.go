@@ -106,8 +106,13 @@ func refused(t *testing.T, what string, w *httptest.ResponseRecorder, status int
 // guarded replaces a route's handler so a test sees only who gets through.
 func guarded(s *Server, rt route, reached *bool) http.HandlerFunc {
 	if rt.session != nil {
+		stub := func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
 		copied := *rt.session
-		copied.handler = func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
+		copied.handler = stub
+		copied.also = slices.Clone(rt.session.also)
+		for i := range copied.also {
+			copied.also[i].handler = stub
+		}
 		rt.session = &copied
 	} else if rt.person != nil {
 		rt.person = func(w http.ResponseWriter, _ *http.Request, _ caller) { *reached = true; w.WriteHeader(204) }
@@ -128,8 +133,15 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 		reached := false
 		handler := guarded(s, rt, &reached)
 		methods := []string{}
+		// A challenge route is only for a session that has not passed it.
+		held, another := token, other
 		if rt.session != nil {
-			methods = append(methods, rt.session.method)
+			for _, sr := range rt.session.all() {
+				methods = append(methods, sr.method)
+			}
+			if slices.Equal(rt.session.states, challenge) {
+				held, another = signIn(t, s, "admin", false), signIn(t, s, "admin", false)
+			}
 		}
 		for method := range rt.needs {
 			methods = append(methods, method)
@@ -138,12 +150,13 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 			if method == http.MethodGet {
 				continue
 			}
+			reached = false
 			writes++
 			reached = false
 			for name, headers := range map[string][]string{
 				"no CSRF value":         {session.CSRFHeader, ""},
 				"wrong CSRF value":      {session.CSRFHeader, "guess"},
-				"another session":       {session.CSRFHeader, session.CSRFToken(other)},
+				"another session":       {session.CSRFHeader, session.CSRFToken(another)},
 				"no origin":             {"Origin", ""},
 				"null origin":           {"Origin", "null"},
 				"plain HTTP origin":     {"Origin", "http://" + siteHost},
@@ -154,7 +167,7 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 				"subdomain of the site": {"Origin", "https://a." + siteHost},
 			} {
 				w := httptest.NewRecorder()
-				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), token, headers...))
+				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), held, headers...))
 				refused(t, fmt.Sprintf("%s %s with %s", method, rt.pattern, name), w, 403, "csrf_failed")
 				if reached {
 					t.Fatalf("%s %s with %s reached the handler", method, rt.pattern, name)
@@ -162,7 +175,7 @@ func TestEveryWriteNeedsACSRFTokenAndTheRightOrigin(t *testing.T) {
 			}
 			if permission := rt.needs[method]; rt.session != nil || (auth.Identity{Role: auth.RoleAdmin, Kind: auth.KindUser}).Can(permission) {
 				w := httptest.NewRecorder()
-				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), token))
+				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), held))
 				if w.Code != 204 || !reached {
 					t.Errorf("%s %s with a valid request: %d %s", method, rt.pattern, w.Code, w.Body)
 				}
@@ -179,6 +192,7 @@ func TestUnfinishedMFAReachesOnlyTheSession(t *testing.T) {
 	s, _ := withSessions(t)
 	for user, code := range map[string]string{"admin": "mfa_required", "new-admin": "mfa_enrolment_required"} {
 		token := signIn(t, s, user, false)
+		state := session.State(code)
 		for _, rt := range s.routes() {
 			if rt.public {
 				continue
@@ -189,15 +203,27 @@ func TestUnfinishedMFAReachesOnlyTheSession(t *testing.T) {
 				reached = false
 				w := httptest.NewRecorder()
 				handler(w, browser(method, strings.ReplaceAll(rt.pattern, "{id}", "1"), token))
-				if rt.session != nil && rt.session.partial {
-					if reached != (method == rt.session.method) {
-						t.Errorf("%s %s %s: %d", user, method, rt.pattern, w.Code)
-					}
-					continue
+				// What the route says about this method decides who is let in.
+				rule := rt.session.forMethod(method)
+				gate := rule
+				if gate == nil {
+					gate = rt.session
 				}
-				refused(t, user+" "+method+" "+rt.pattern, w, 403, code)
-				if reached {
-					t.Fatalf("%s reached %s %s", user, method, rt.pattern)
+				admits := gate != nil && (gate.partial || slices.Contains(gate.states, state))
+				switch {
+				case admits && rule != nil:
+					if !reached {
+						t.Errorf("%s %s %s did not reach its handler: %d %s", user, method, rt.pattern, w.Code, w.Body)
+					}
+				case admits:
+					if reached || w.Code != http.StatusMethodNotAllowed {
+						t.Errorf("%s %s %s: %d, want 405", user, method, rt.pattern, w.Code)
+					}
+				default:
+					refused(t, user+" "+method+" "+rt.pattern, w, 403, code)
+					if reached {
+						t.Fatalf("%s reached %s %s", user, method, rt.pattern)
+					}
 				}
 			}
 		}
@@ -427,7 +453,19 @@ func TestPostgresSessionSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused(t, "before MFA", do(s, browser("GET", "/api/resources", partial)), 403, "mfa_enrolment_required")
+	// A person who must use MFA needs a factor for the session to be active.
+	factor, err := st.AddPasskeyFactor(ctx, user.ID, "laptop", []byte("fixture-credential"), []byte("fixture-public-key"), 0)
+	if err == nil {
+		_, err = st.ConfirmMFAFactor(ctx, factor.ID)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial, _, err = s.sessions.Start(ctx, user.ID, store.AuthLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "before MFA", do(s, browser("GET", "/api/resources", partial)), 403, "mfa_required")
 	token, err := s.sessions.CompleteMFA(ctx, partial)
 	if err != nil {
 		t.Fatal(err)

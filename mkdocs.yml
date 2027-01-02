@@ -140,6 +140,7 @@ nav:
       - Authentication and Access Decision: engineering/adr-0005-authentication-and-access.md
       - Password Hashing: engineering/password-hashing.md
       - Attempt Limits: engineering/attempt-limits.md
+      - Multi-Factor Authentication: engineering/multi-factor-authentication.md
       - Resource Identity Decision: engineering/adr-0001-universal-resource-identity.md
       - Proposal and Attempt Decision: engineering/adr-0002-proposals-attempts-and-evidence.md
       - Supported Platforms: reference/supported-platforms.md
