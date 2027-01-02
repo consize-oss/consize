@@ -1295,7 +1295,7 @@ export interface paths {
         put?: never;
         /**
          * Verify an email address
-         * @description Planned in CON-105, not served yet. The UI reads the token from the link fragment and posts it here.
+         * @description The UI reads the token from the link fragment and posts it here. It verifies only the address the link was sent to, and never creates a session. The link works once, for 60 minutes.
          */
         post: operations["verifyEmail"];
         delete?: never;
@@ -1315,7 +1315,7 @@ export interface paths {
         put?: never;
         /**
          * Send the verification email again
-         * @description Planned in CON-105, not served yet. Sends to the signed-in person's own address.
+         * @description Queues a link to the signed-in person's own unverified address and replaces any earlier one. 409 when email is not available or there is no unverified address.
          */
         post: operations["resendEmailVerification"];
         delete?: never;
@@ -1335,7 +1335,7 @@ export interface paths {
         put?: never;
         /**
          * Request a password reset
-         * @description Planned in CON-105, not served yet. Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response after comparable work and no message. Delivery happens after the response and its failure is not reported.
+         * @description Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response and no message. The account is looked up after the response, so its failure is not reported.
          */
         post: operations["requestPasswordReset"];
         delete?: never;
@@ -1355,7 +1355,7 @@ export interface paths {
         put?: never;
         /**
          * Set a new password from a reset link
-         * @description Planned in CON-105, not served yet. Revokes every session and other reset link of the account. MFA is still required at the next sign-in.
+         * @description Sets the password, ends every session and cancels other reset links of the account, then sends a notice. It does not sign the person in, and MFA is still required. The link works once, for 30 minutes.
          */
         post: operations["completePasswordReset"];
         delete?: never;
@@ -7905,6 +7905,16 @@ export interface operations {
             };
             /** @description csrf_failed or insecure_transport */
             403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description feature_not_configured */
+            409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

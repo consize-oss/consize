@@ -1386,9 +1386,7 @@ paths:
       tags: [Access]
       operationId: verifyEmail
       summary: "Verify an email address"
-      description: "Planned in CON-105, not served yet. The UI reads the token from the link fragment and posts it here."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "The UI reads the token from the link fragment and posts it here. It verifies only the address the link was sent to, and never creates a session. The link works once, for 60 minutes."
       x-consize-ticket: CON-105
       x-consize-access: public
       security: []
@@ -1405,9 +1403,7 @@ paths:
       tags: [Access]
       operationId: resendEmailVerification
       summary: "Send the verification email again"
-      description: "Planned in CON-105, not served yet. Sends to the signed-in person's own address."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Queues a link to the signed-in person's own unverified address and replaces any earlier one. 409 when email is not available or there is no unverified address."
       x-consize-ticket: CON-105
       x-consize-access: signed-in
       security: [{cookieAuth: []}]
@@ -1425,9 +1421,7 @@ paths:
       tags: [Access]
       operationId: requestPasswordReset
       summary: "Request a password reset"
-      description: "Planned in CON-105, not served yet. Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response after comparable work and no message. Delivery happens after the response and its failure is not reported."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Sends only to the verified address of an active account that has a password. Every other case, including unknown, unverified, disabled and SSO-only accounts, gets the same response and no message. The account is looked up after the response, so its failure is not reported."
       x-consize-ticket: CON-105
       x-consize-access: public
       security: []
@@ -1444,9 +1438,7 @@ paths:
       tags: [Access]
       operationId: completePasswordReset
       summary: "Set a new password from a reset link"
-      description: "Planned in CON-105, not served yet. Revokes every session and other reset link of the account. MFA is still required at the next sign-in."
-      x-consize-status: planned
-      x-stability-level: alpha
+      description: "Sets the password, ends every session and cancels other reset links of the account, then sends a notice. It does not sign the person in, and MFA is still required. The link works once, for 30 minutes."
       x-consize-ticket: CON-105
       x-consize-access: public
       security: []
@@ -1455,6 +1447,7 @@ paths:
         '204': {"description": "Done.", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}}
         '400': {"description": "token_invalid or invalid_request", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_invalid": {"$ref": "#/components/examples/token_invalid"}, "invalid_request": {"$ref": "#/components/examples/invalid_request"}}}}}
         '403': {"description": "csrf_failed or insecure_transport", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"csrf_failed": {"$ref": "#/components/examples/csrf_failed"}, "insecure_transport": {"$ref": "#/components/examples/insecure_transport"}}}}}
+        '409': {"description": "feature_not_configured", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"feature_not_configured": {"$ref": "#/components/examples/feature_not_configured"}}}}}
         '410': {"description": "token_expired or token_used", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"token_expired": {"$ref": "#/components/examples/token_expired"}, "token_used": {"$ref": "#/components/examples/token_used"}}}}}
         '422': {"description": "validation_failed", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"validation_failed": {"$ref": "#/components/examples/validation_failed"}}}}}
         '429': {"description": "rate_limited", "headers": {"X-Request-ID": {"$ref": "#/components/headers/RequestId"}, "Retry-After": {"$ref": "#/components/headers/RetryAfter"}}, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AccessError"}, "examples": {"rate_limited": {"$ref": "#/components/examples/rate_limited"}}}}}
