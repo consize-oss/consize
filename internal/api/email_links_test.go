@@ -20,7 +20,7 @@ import (
 	"github.com/consize-oss/consize/internal/store"
 )
 
-var linkInMail = regexp.MustCompile(`https://consize\.example\.com/([a-z-]+)#token=([A-Za-z0-9_-]+)`)
+var linkInMail = regexp.MustCompile(`https://consize\.example\.com/([a-z-]+)#(?:token)=([A-Za-z0-9_-]+)`)
 
 // mailText returns the plain text of a received message.
 func mailText(t *testing.T, data string) string {
@@ -159,11 +159,11 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	if w := askReset("sam@example.com"); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	token := nextLink("reset-password")
+	link := nextLink("reset-password")
 	complete := func(token, phrase string) *httptest.ResponseRecorder {
 		return post("/api/auth/password-reset/complete", map[string]string{"token": token, "new_password": phrase})
 	}
-	if w := complete(token, "short"); w.Code != 422 {
+	if w := complete(link, "short"); w.Code != 422 {
 		t.Fatalf("weak password: %d %s", w.Code, w.Body)
 	}
 	// Of simultaneous uses, one wins.
@@ -171,7 +171,7 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	codes := make([]int, 4)
 	for i := range codes {
 		group.Add(1)
-		go func() { defer group.Done(); codes[i] = complete(token, next).Code }()
+		go func() { defer group.Done(); codes[i] = complete(link, next).Code }()
 	}
 	group.Wait()
 	wins := 0

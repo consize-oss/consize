@@ -21,8 +21,8 @@ const (
 	resetLinkLifetime        = 30 * time.Minute
 	// The pages the links open. The token travels in the fragment, which a
 	// browser does not send to a server.
-	verifyEmailPage   = "/verify-email"
-	resetPasswordPage = "/reset-password"
+	verifyPage = "/verify-email"
+	resetPage  = "/reset-password"
 )
 
 var (
@@ -59,13 +59,13 @@ func (s *Server) sendLink(ctx context.Context, purpose, userID string) error {
 	if err != nil {
 		return err
 	}
-	page, lifetime := verifyEmailPage, verificationLinkLifetime
+	page, lifetime := verifyPage, verificationLinkLifetime
 	content := email.Content{Subject: "Verify your email address",
 		Lines:       []string{"Confirm that this address belongs to your Consize account."},
 		ButtonLabel: "Verify address",
 		Unexpected:  "If you did not expect this, you can ignore it."}
 	if purpose == store.PurposeReset {
-		page, lifetime = resetPasswordPage, resetLinkLifetime
+		page, lifetime = resetPage, resetLinkLifetime
 		content = email.Content{Subject: "Reset your password",
 			Lines:       []string{"Someone asked to reset the password of your Consize account."},
 			ButtonLabel: "Choose a new password",
