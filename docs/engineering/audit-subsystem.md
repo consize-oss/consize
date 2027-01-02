@@ -126,8 +126,8 @@ Everyone else receives the same events without those details, and without those 
 | `password.reset_requested` | security | CON-105 |
 | `password.reset_completed` | security | CON-105 |
 | `email.verified` | security | identity store |
-| `email.settings_changed` | configuration | CON-88 |
-| `email.delivery_failed` | security | CON-105 |
+| `email.settings_changed` | configuration | identity store |
+| `email.delivery_failed` | security | identity store |
 | `user.role_changed` | authorization | identity store |
 | `user.approval_permission_changed` | authorization | identity store |
 | `user.disabled` | authorization | identity store |
