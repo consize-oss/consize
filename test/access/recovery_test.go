@@ -28,7 +28,7 @@ func TestLostAdministrator(t *testing.T) {
 		if err != nil || len(value) != 43 {
 			t.Fatalf("recovery printed %d characters: %v", len(value), err)
 		}
-		next := &person{id: ada.id, name: ada.name, phrase: phrase(), secret: ada.secret}
+		next := &person{id: ada.id, name: ada.name, phrase: phrase(), seed: ada.seed}
 		i.private[name], i.private[name+" password"] = value, next.phrase
 		return value, next
 	}
@@ -52,20 +52,19 @@ func TestLostAdministrator(t *testing.T) {
 	before.refused("a session from before the recovery", 401, "session_expired", "GET", "/api/resources", nil)
 	value, kept := reset("reset value")
 	b := i.browser()
-	b.refused("a replaced reset value", 400, "token_invalid", "POST", complete, map[string]string{"token": first, "password": phrase()})
-	b.want(204, "POST", complete, map[string]string{"token": value, "password": kept.phrase})
+	b.refused("a replaced reset value", 400, "token_invalid", "POST", complete, fields("token", first, "password", phrase()))
+	b.want(204, "POST", complete, fields("token", value, "password", kept.phrase))
 	if b.session() != "" {
 		t.Error("the reset signed someone in")
 	}
-	b.refused("a used reset value", 400, "token_invalid", "POST", complete, map[string]string{"token": value, "password": phrase()})
-	b.refused("the lost password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", map[string]string{"identifier": ada.name, "password": ada.phrase})
-	if a := b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": ada.name, "password": kept.phrase}); a.body["state"] != "mfa_required" {
+	b.refused("a used reset value", 400, "token_invalid", "POST", complete, fields("token", value, "password", phrase()))
+	b.refused("the lost password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", fields("identifier", ada.name, "password", ada.phrase))
+	if a := b.want(200, "POST", "/api/auth/sign-in", fields("identifier", ada.name, "password", kept.phrase)); a.body["state"] != "mfa_required" {
 		t.Errorf("after the reset the session is %v", a.body["state"])
 	}
 	b.refused("before the second factor", 403, "mfa_required", "GET", "/api/resources", nil)
 	b.refused("a recovery code from before", 401, "mfa_code_invalid", "POST", "/api/auth/mfa/recovery", map[string]string{"code": ada.codes[0]})
 	i.pass(5 * time.Minute)
-	kept.secret = ada.secret
 	in := i.browser()
 	in.signIn(kept)
 	in.want(200, "GET", "/api/resources", nil)
@@ -73,8 +72,8 @@ func TestLostAdministrator(t *testing.T) {
 	// The authenticator was lost too.
 	value, back := reset("second reset value", "-clear-mfa")
 	c := i.browser()
-	c.want(204, "POST", complete, map[string]string{"token": value, "password": back.phrase})
-	if a := c.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": ada.name, "password": back.phrase}); a.body["state"] != "mfa_enrolment_required" {
+	c.want(204, "POST", complete, fields("token", value, "password", back.phrase))
+	if a := c.want(200, "POST", "/api/auth/sign-in", fields("identifier", ada.name, "password", back.phrase)); a.body["state"] != "mfa_enrolment_required" {
 		t.Errorf("without a factor the session is %v", a.body["state"])
 	}
 	c.refused("before a new factor", 403, "mfa_enrolment_required", "GET", "/api/resources", nil)

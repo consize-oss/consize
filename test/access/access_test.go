@@ -170,7 +170,7 @@ func TestEveryOperationForEveryCaller(t *testing.T) {
 	}{{"viewer", "viewer", false}, {"operator", "operator", false}, {"approver", "operator", true}} {
 		someone := i.person(p.name, p.role, p.approve)
 		b := i.join(someone)
-		if someone.secret == nil {
+		if someone.seed == nil {
 			b.enrol(someone) // replacing recovery codes needs a factor
 		}
 		callers = append(callers, caller{name: p.name, kind: active, role: p.name, b: b})
@@ -178,11 +178,11 @@ func TestEveryOperationForEveryCaller(t *testing.T) {
 	half := i.person("halfway", "admin", false)
 	i.join(half)
 	pending := i.browser()
-	pending.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": half.name, "password": half.phrase})
+	pending.want(200, "POST", "/api/auth/sign-in", fields("identifier", half.name, "password", half.phrase))
 	callers = append(callers, caller{name: "pending MFA", kind: waiting, b: pending})
 	fresh := i.person("newcomer", "operator", true)
 	bare := i.browser()
-	bare.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": fresh.name, "password": fresh.phrase})
+	bare.want(200, "POST", "/api/auth/sign-in", fields("identifier", fresh.name, "password", fresh.phrase))
 	callers = append(callers, caller{name: "MFA not set up", kind: unenrolled, b: bare})
 	gone := i.person("leaver", "operator", false)
 	left := i.join(gone)
@@ -301,7 +301,7 @@ func TestSessionFixation(t *testing.T) {
 		seen = append(seen, b.session())
 	}
 	// The browser signs in as if nothing were planted.
-	if a := b.send("POST", "/api/auth/sign-in", map[string]string{"identifier": ada.name, "password": ada.phrase}); a.status != 200 {
+	if a := b.send("POST", "/api/auth/sign-in", fields("identifier", ada.name, "password", ada.phrase)); a.status != 200 {
 		t.Fatalf("sign in with a planted cookie: %d %s", a.status, a.text)
 	}
 	step("the password")
@@ -309,7 +309,7 @@ func TestSessionFixation(t *testing.T) {
 	b.want(200, "POST", "/api/auth/mfa/challenge", map[string]string{"method": "totp", "code": ada.code()})
 	step("the second factor")
 	i.pass(5 * time.Minute)
-	b.want(200, "POST", "/api/auth/reauthenticate", map[string]string{"method": "totp", "password": ada.phrase, "code": ada.code()})
+	b.want(200, "POST", "/api/auth/reauthenticate", fields("method", "totp", "password", ada.phrase, "code", ada.code()))
 	step("confirming identity")
 	for n, value := range seen[:len(seen)-1] {
 		old := i.browser()

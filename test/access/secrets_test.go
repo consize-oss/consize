@@ -27,8 +27,8 @@ func TestSecretsStayPrivate(t *testing.T) {
 	wrong := phrase()
 	i.private["a wrong password"] = wrong
 	visitor := i.browser()
-	visitor.refused("a wrong password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", map[string]string{"identifier": "ada", "password": wrong})
-	visitor.send("POST", "/api/auth/setup", map[string]string{"token": wrong, "username": "eve", "email": "eve@example.com", "password": wrong})
+	visitor.refused("a wrong password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", fields("identifier", "ada", "password", wrong))
+	visitor.send("POST", "/api/auth/setup", fields("token", wrong, "username", "eve", "email", "eve@example.com", "password", wrong))
 	visitor.send("GET", "/api/resources", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+wrong) })
 
 	smtp := phrase()
@@ -52,7 +52,7 @@ func TestSecretsStayPrivate(t *testing.T) {
 	robot.send("GET", "/api/resources", nil, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+i.private["service credential"]) })
 
 	lost := i.browser()
-	lost.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": "ada", "password": ada.phrase})
+	lost.want(200, "POST", "/api/auth/sign-in", fields("identifier", "ada", "password", ada.phrase))
 	lost.want(200, "POST", "/api/auth/mfa/recovery", map[string]string{"code": ada.codes[0]})
 	hold("recovered session", lost)
 	again := i.browser()

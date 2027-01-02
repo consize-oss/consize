@@ -122,7 +122,7 @@ func install(t *testing.T) *installation {
 	i.config = filepath.Join(t.TempDir(), "config.json")
 	sealing := base64.StdEncoding.EncodeToString(random(32))
 	i.private["API token"], i.private["encryption key"] = i.bearer, sealing
-	i.env = append(os.Environ(), "ACCESS_BEARER="+i.bearer, "CONSIZE_IDENTITY_SECRET_KEY="+sealing)
+	i.env = append(os.Environ(), "ACCESS_BEARER="+i.bearer, setup.IdentityKeyEnv+"="+sealing)
 	i.configure(nil)
 	t.Cleanup(i.stop)
 	t.Cleanup(func() {
@@ -177,7 +177,7 @@ func (i *installation) configure(extra map[string]any) {
 	i.t.Helper()
 	settings := map[string]any{
 		"enabled": true, "public_url": i.origin, "trusted_proxies": []string{}, "allow_loopback_issuer": true,
-		"encryption_keys": []map[string]string{{"id": "k1", "env": "CONSIZE_IDENTITY_SECRET_KEY"}},
+		"encryption_keys": []map[string]string{{"id": "k1", "env": setup.IdentityKeyEnv}},
 		"tokens":          []map[string]any{{"subject": "robot", "role": "operator", "token_env": "ACCESS_BEARER"}},
 	}
 	for name, value := range extra {
@@ -271,6 +271,15 @@ func (i *installation) pass(d time.Duration) {
 	if _, err := i.db.Exec(ctx, `UPDATE mfa_factors SET last_totp_step = last_totp_step - $1`, int64(d/mfa.Period)); err != nil {
 		i.t.Fatal(err)
 	}
+}
+
+// fields makes a request body from names and values in turn.
+func fields(pairs ...string) map[string]string {
+	body := map[string]string{}
+	for n := 0; n < len(pairs); n += 2 {
+		body[pairs[n]] = pairs[n+1]
+	}
+	return body
 }
 
 // answer is a response with its JSON body.
@@ -385,16 +394,16 @@ func (b *browser) state() string {
 type person struct {
 	name, phrase string
 	id           string
-	secret       []byte
+	seed         []byte
 	codes        []string
 }
 
-func (p *person) code() string { return mfa.Code(p.secret, mfa.Step(time.Now())) }
+func (p *person) code() string { return mfa.Code(p.seed, mfa.Step(time.Now())) }
 
 // signIn enters the password, and the code if one is asked for.
 func (b *browser) signIn(p *person) {
 	b.i.t.Helper()
-	a := b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": p.name, "password": p.phrase})
+	a := b.want(200, "POST", "/api/auth/sign-in", fields("identifier", p.name, "password", p.phrase))
 	if a.body["state"] == "mfa_required" {
 		b.i.pass(5 * mfa.Period) // so that this is a code not used before
 		b.want(200, "POST", "/api/auth/mfa/challenge", map[string]string{"method": "totp", "code": p.code()})
@@ -413,7 +422,7 @@ func (b *browser) enrol(p *person) answer {
 	if err != nil {
 		b.i.t.Fatal(err)
 	}
-	p.secret = secret
+	p.seed = secret
 	b.i.private["TOTP key of "+p.name] = shown
 	done := b.want(200, "POST", "/api/auth/mfa/totp/confirm", map[string]any{"enrolment_id": started.body["enrolment_id"], "code": p.code(), "label": "phone"})
 	given, _ := done.body["recovery_codes"].([]any)
@@ -434,8 +443,8 @@ func (i *installation) firstAdministrator() (*person, *browser) {
 	p := &person{name: "ada", phrase: phrase()}
 	i.private["password of ada"] = p.phrase
 	b := i.browser()
-	b.want(201, "POST", "/api/auth/setup", map[string]string{"token": value, "username": p.name, "email": "ada@example.com", "password": p.phrase})
-	a := b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": p.name, "password": p.phrase})
+	b.want(201, "POST", "/api/auth/setup", fields("token", value, "username", p.name, "email", "ada@example.com", "password", p.phrase))
+	a := b.want(200, "POST", "/api/auth/sign-in", fields("identifier", p.name, "password", p.phrase))
 	if a.body["state"] != "mfa_enrolment_required" {
 		i.t.Fatalf("the first administrator is %v after the password", a.body["state"])
 	}
@@ -495,7 +504,7 @@ func (i *installation) person(name, role string, approve bool) *person {
 func (i *installation) join(p *person) *browser {
 	i.t.Helper()
 	b := i.browser()
-	a := b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": p.name, "password": p.phrase})
+	a := b.want(200, "POST", "/api/auth/sign-in", fields("identifier", p.name, "password", p.phrase))
 	if a.body["state"] == "mfa_enrolment_required" {
 		b.enrol(p)
 	}

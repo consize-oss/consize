@@ -26,7 +26,7 @@ func TestCleanInstallationToApplication(t *testing.T) {
 		t.Fatalf("a new installation: %s", a.text)
 	}
 	b.refused("before setup", 401, "not_signed_in", "GET", "/api/resources", nil)
-	b.refused("a made-up setup token", 400, "token_invalid", "POST", "/api/auth/setup", map[string]string{"token": strings.Repeat("A", 43), "username": "eve", "email": "eve@example.com", "password": phrase()})
+	b.refused("a made-up setup token", 400, "token_invalid", "POST", "/api/auth/setup", fields("token", strings.Repeat("A", 43), "username", "eve", "email", "eve@example.com", "password", phrase()))
 
 	value, err := i.setupValue()
 	if err != nil {
@@ -34,11 +34,11 @@ func TestCleanInstallationToApplication(t *testing.T) {
 	}
 	p := &person{name: "ada", phrase: phrase()}
 	i.private["password"] = p.phrase
-	b.want(201, "POST", "/api/auth/setup", map[string]string{"token": value, "username": p.name, "email": "ada@example.com", "password": p.phrase})
+	b.want(201, "POST", "/api/auth/setup", fields("token", value, "username", p.name, "email", "ada@example.com", "password", p.phrase))
 	if b.session() != "" {
 		t.Error("setup signed someone in")
 	}
-	b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": "ada@example.com", "password": p.phrase})
+	b.want(200, "POST", "/api/auth/sign-in", fields("identifier", "ada@example.com", "password", p.phrase))
 	// The password alone opens nothing.
 	b.refused("before the second factor", 403, "mfa_enrolment_required", "GET", "/api/resources", nil)
 	limited := b.copy()
@@ -68,7 +68,7 @@ func TestSetupStaysClosed(t *testing.T) {
 			t.Errorf("%s: setup is offered again", when)
 		}
 		for _, value := range []string{used, strings.Repeat("A", 43)} {
-			b.refused(when, 409, "setup_complete", "POST", "/api/auth/setup", map[string]string{"token": value, "username": "eve", "email": "eve@example.com", "password": phrase()})
+			b.refused(when, 409, "setup_complete", "POST", "/api/auth/setup", fields("token", value, "username", "eve", "email", "eve@example.com", "password", phrase()))
 		}
 		if value, err := i.setupValue(); err == nil {
 			t.Errorf("%s: a new setup token was issued (%d characters)", when, len(value))
@@ -159,7 +159,7 @@ func TestSetupStaysClosedAfterAnUpgrade(t *testing.T) {
 	if _, err := i.setupValue(); err == nil {
 		t.Error("a setup token was issued after the upgrade")
 	}
-	a := b.want(200, "POST", "/api/auth/sign-in", map[string]string{"identifier": "ada", "password": admin.phrase})
+	a := b.want(200, "POST", "/api/auth/sign-in", fields("identifier", "ada", "password", admin.phrase))
 	if a.body["state"] != "mfa_enrolment_required" {
 		t.Errorf("the administrator is %v", a.body["state"])
 	}
@@ -209,10 +209,10 @@ func TestSessionsEnd(t *testing.T) {
 	here.signIn(ada)
 	there.signIn(ada)
 	i.pass(11 * time.Minute)
-	change := map[string]string{"current_password": ada.phrase, "new_password": phrase()}
+	change := fields("current_password", ada.phrase, "new_password", phrase())
 	i.private["new password"] = change["new_password"]
 	here.refused("without a recent confirmation", 403, "recent_authentication_required", "POST", "/api/account/password", change)
-	here.want(200, "POST", "/api/auth/reauthenticate", map[string]string{"method": "totp", "password": ada.phrase, "code": ada.code()})
+	here.want(200, "POST", "/api/auth/reauthenticate", fields("method", "totp", "password", ada.phrase, "code", ada.code()))
 
 	// Changing the password ends the session in the other browser.
 	if a := here.send("POST", "/api/account/password", change); a.status >= 300 {
@@ -220,7 +220,7 @@ func TestSessionsEnd(t *testing.T) {
 	}
 	there.refused("another browser after a password change", 401, "session_expired", "GET", "/api/resources", nil)
 	here.want(200, "GET", "/api/resources", nil)
-	i.browser().refused("the earlier password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", map[string]string{"identifier": "ada", "password": ada.phrase})
+	i.browser().refused("the earlier password", 401, "invalid_credentials", "POST", "/api/auth/sign-in", fields("identifier", "ada", "password", ada.phrase))
 
 	// Disabling an account, or changing its role, applies to the next request.
 	oli := i.person("oliver", "operator", false)
@@ -235,7 +235,7 @@ func TestSessionsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.refused("after being disabled", 401, "session_expired", "GET", "/api/resources", nil)
-	i.browser().refused("a disabled account", 401, "invalid_credentials", "POST", "/api/auth/sign-in", map[string]string{"identifier": "oliver", "password": oli.phrase})
+	i.browser().refused("a disabled account", 401, "invalid_credentials", "POST", "/api/auth/sign-in", fields("identifier", "oliver", "password", oli.phrase))
 	if _, err := st.DisableUser(context.Background(), ada.id); err == nil {
 		t.Error("the last administrator was disabled")
 	}
@@ -248,7 +248,7 @@ func TestRecoveryCodeWorksOnce(t *testing.T) {
 	i.start()
 	ada, _ := i.firstAdministrator()
 	lost := i.browser()
-	credentials := map[string]string{"identifier": ada.name, "password": ada.phrase}
+	credentials := fields("identifier", ada.name, "password", ada.phrase)
 	lost.want(200, "POST", "/api/auth/sign-in", credentials)
 	lost.want(200, "POST", "/api/auth/mfa/recovery", map[string]string{"code": ada.codes[0]})
 	// It replaces the lost factor and reaches nothing else.
