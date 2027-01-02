@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/mfa"
+	"github.com/consize-oss/consize/internal/passkey"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/store"
 )
@@ -37,10 +39,12 @@ type factorView struct {
 	Label      string     `json:"label"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// Usable is false for a passkey that belongs to another address.
+	Usable bool `json:"usable"`
 }
 
-func viewFactor(f store.MFAFactor) factorView {
-	return factorView{ID: f.ID, Type: f.Type, Label: f.Label, CreatedAt: f.CreatedAt, LastUsedAt: f.LastUsedAt}
+func (s *Server) viewFactor(f store.MFAFactor) factorView {
+	return factorView{ID: f.ID, Type: f.Type, Label: f.Label, CreatedAt: f.CreatedAt, LastUsedAt: f.LastUsedAt, Usable: f.Works(s.passkeys.Host())}
 }
 
 // confirmedFactors are the factors that can answer a sign-in. One that was
@@ -103,6 +107,10 @@ func (s *Server) rejectCode(w http.ResponseWriter, r *http.Request, c caller, me
 			slog.Error("sign-in not ended after its last attempt", "error", err)
 		}
 	}
+	if method == "passkey" {
+		refusePasskey.write(w)
+		return
+	}
 	refuseMFACode.write(w)
 }
 
@@ -164,7 +172,7 @@ func (s *Server) handleListFactors(w http.ResponseWriter, r *http.Request, c cal
 		MFARequired            bool         `json:"mfa_required"`
 	}{Factors: []factorView{}, RecoveryCodesRemaining: len(codes), MFARequired: session.NeedsMFA(user)}
 	for _, f := range confirmedFactors(factors) {
-		out.Factors = append(out.Factors, viewFactor(f))
+		out.Factors = append(out.Factors, s.viewFactor(f))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -255,7 +263,16 @@ func (s *Server) handleConfirmTOTP(w http.ResponseWriter, r *http.Request, c cal
 		return
 	}
 	try.succeeded()
-	token, err := s.sessions.EnrolmentConfirmed(ctx, held)
+	if !first {
+		codes = nil
+	}
+	s.finishEnrolment(w, r, connection, held, http.StatusOK, factor, codes)
+}
+
+// finishEnrolment opens the session after a factor was added. Recovery codes
+// come with the first factor only, and nothing keeps a copy.
+func (s *Server) finishEnrolment(w http.ResponseWriter, r *http.Request, connection session.Connection, held string, status int, factor store.MFAFactor, codes []string) {
+	token, err := s.sessions.EnrolmentConfirmed(r.Context(), held)
 	if rotationError(w, "session not updated after a factor was confirmed", err) {
 		return
 	}
@@ -268,16 +285,12 @@ func (s *Server) handleConfirmTOTP(w http.ResponseWriter, r *http.Request, c cal
 		Factor        factorView  `json:"factor"`
 		Session       sessionView `json:"session"`
 		RecoveryCodes []string    `json:"recovery_codes,omitempty"`
-	}{Factor: viewFactor(factor), Session: view}
-	if first {
-		// Shown once, with the first factor. Nothing keeps a copy.
-		result.RecoveryCodes = codes
-	}
+	}{Factor: s.viewFactor(factor), Session: view, RecoveryCodes: codes}
 	if err := session.SetCookies(w, connection, token); err != nil {
 		refuseInsecure.write(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	writeJSON(w, status, result)
 }
 
 // newRecoverySet makes a set of codes and the hashes that are stored for them.
@@ -313,7 +326,7 @@ func (s *Server) handleRenameFactor(w http.ResponseWriter, r *http.Request, c ca
 	case err != nil:
 		unavailable(w, "factor not renamed", err)
 	default:
-		writeJSON(w, http.StatusOK, viewFactor(factor))
+		writeJSON(w, http.StatusOK, s.viewFactor(factor))
 	}
 }
 
@@ -361,17 +374,25 @@ func (s *Server) handleNewRecoveryCodes(w http.ResponseWriter, r *http.Request, 
 
 func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request, c caller) {
 	var in struct {
-		Method     string         `json:"method"`
-		Code       string         `json:"code"`
-		Credential map[string]any `json:"credential"`
+		Method     string          `json:"method"`
+		Code       string          `json:"code"`
+		Credential json.RawMessage `json:"credential"`
 	}
 	if !decodeAccess(w, r, &in) {
 		return
 	}
-	// Passkeys are added by their own work; until then only TOTP is answered.
-	if in.Method != "totp" || in.Credential != nil || !mfa.ValidFormat(in.Code) {
+	withPasskey := in.Method == "passkey"
+	valid := in.Method == "totp" && !present(in.Credential) && mfa.ValidFormat(in.Code) || withPasskey && present(in.Credential) && in.Code == ""
+	if !valid {
 		refuseInvalidRequest.write(w)
 		return
+	}
+	var site *passkey.Site
+	if withPasskey {
+		var ok bool
+		if site, ok = s.needPasskeySite(w, r); !ok {
+			return
+		}
 	}
 	ctx, user := r.Context(), c.session.User
 	connection := s.transport.Describe(r)
@@ -384,12 +405,16 @@ func (s *Server) handleChallenge(w http.ResponseWriter, r *http.Request, c calle
 	if !ok {
 		return
 	}
-	if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, c, "totp", err, try) {
+	if withPasskey {
+		if !s.checkPasskey(w, r, c, site, store.PasskeySignIn, in.Credential, try) {
+			return
+		}
+	} else if _, err := s.identities.UseTOTP(ctx, user.ID, store.TOTPVerify{Code: in.Code}); s.codeError(w, r, c, "totp", err, try) {
 		return
 	}
 	try.succeeded()
 	// Access is given only if the sign-in is on record.
-	if err := s.recordEvent(ctx, audit.EventSignInSucceeded, requestActor(ctx), "totp", map[string]any{"method": "totp"}); err != nil {
+	if err := s.recordEvent(ctx, audit.EventSignInSucceeded, requestActor(ctx), in.Method, map[string]any{"method": in.Method}); err != nil {
 		unavailable(w, "second factor not audited", err)
 		return
 	}

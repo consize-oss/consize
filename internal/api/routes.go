@@ -10,6 +10,7 @@ import (
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/session"
+	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
 )
 
@@ -109,12 +110,16 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/password-reset/complete", public: true, handler: write(s.handleCompletePasswordReset)},
 		{pattern: "/api/auth/notices/{id}/dismiss", session: &sessionRoute{method: http.MethodPost, handler: s.handleDismissNotice}},
 		{pattern: "/api/auth/reauthenticate", session: &sessionRoute{method: http.MethodPost, handler: s.handleReauthenticate, states: enrolling}},
+		{pattern: "/api/auth/reauthenticate/passkey-options", session: &sessionRoute{method: http.MethodPost, handler: s.startPasskeyUse(store.PasskeyConfirm)}},
 		{pattern: "/api/auth/mfa/factors", session: &sessionRoute{method: http.MethodGet, handler: s.handleListFactors, states: enrolling}},
 		{pattern: "/api/auth/mfa/totp", session: &sessionRoute{method: http.MethodPost, handler: s.handleStartTOTP, states: enrolling, recent: true}},
 		{pattern: "/api/auth/mfa/totp/confirm", session: &sessionRoute{method: http.MethodPost, handler: s.handleConfirmTOTP, states: enrolling, recent: true}},
+		{pattern: "/api/auth/mfa/passkeys/options", session: &sessionRoute{method: http.MethodPost, handler: s.handleStartPasskey, states: enrolling, recent: true}},
+		{pattern: "/api/auth/mfa/passkeys", session: &sessionRoute{method: http.MethodPost, handler: s.handleRegisterPasskey, states: enrolling, recent: true}},
 		{pattern: "/api/auth/mfa/factors/{id}", session: &sessionRoute{method: http.MethodPatch, handler: s.handleRenameFactor,
 			also: []sessionRoute{{method: http.MethodDelete, handler: s.handleRemoveFactor, recent: true}}}},
 		{pattern: "/api/auth/mfa/recovery-codes", session: &sessionRoute{method: http.MethodPost, handler: s.handleNewRecoveryCodes, recent: true}},
+		{pattern: "/api/auth/mfa/challenge/passkey-options", session: &sessionRoute{method: http.MethodPost, handler: s.startPasskeyUse(store.PasskeySignIn), states: challenge}},
 		{pattern: "/api/auth/mfa/challenge", session: &sessionRoute{method: http.MethodPost, handler: s.handleChallenge, states: challenge}},
 		{pattern: "/api/auth/mfa/recovery", session: &sessionRoute{method: http.MethodPost, handler: s.handleRecoveryCode, states: challenge}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},

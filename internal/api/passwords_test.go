@@ -344,7 +344,7 @@ func TestReauthenticate(t *testing.T) {
 	operator := signIn(t, s, "operator", false)
 	for name, body := range map[string]any{
 		"totp is not served yet":    map[string]any{"method": "totp", "password": phraseA, "code": "123456"},
-		"passkey is not served yet": map[string]any{"method": "passkey", "credential": map[string]any{"id": "x"}},
+		"passkey without an answer": map[string]any{"method": "passkey"},
 		"no method":                 map[string]any{"password": phraseA},
 		"extra code":                map[string]any{"method": "password", "password": phraseA, "code": "123456"},
 	} {

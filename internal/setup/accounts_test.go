@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -430,6 +431,42 @@ func TestPostgresDoctorNoticesAChangedPublicAddress(t *testing.T) {
 	}
 	expect(t, diagnose(t, at("http://127.0.0.1:3000"), values, nil), "sso.provider", Pass)
 	expect(t, diagnose(t, at("http://127.0.0.1:3001"), values, nil), "sso.provider", Warn, "different public address")
+}
+
+func TestPostgresDoctorWarnsBeforeAHostNameChange(t *testing.T) {
+	ctx := context.Background()
+	_, _, address := accountDatabase(t)
+	st, err := store.OpenPostgres(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	user, err := st.CreateUser(ctx, store.NewUser{Username: "ada", Email: "ada@example.com", DisplayName: "Ada", Role: store.RoleAdmin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{"CONSIZE_DATABASE_URL": address}
+	at := func(url string) Report {
+		return diagnose(t, accountConfig(map[string]any{"public_url": url}), values, nil)
+	}
+	absent := func(r Report) {
+		t.Helper()
+		for _, c := range r.Checks {
+			if c.ID == "auth.passkeys" {
+				t.Errorf("unexpected: %+v", c)
+			}
+		}
+	}
+	absent(at("https://old.example.com"))
+	codes := make([]store.RecoveryCodeHash, 10)
+	for i := range codes {
+		codes[i] = store.RecoveryCodeHash{Salt: bytes.Repeat([]byte{byte(i + 1)}, 16), Hash: bytes.Repeat([]byte{byte(i + 1)}, 32)}
+	}
+	if _, _, err := st.RegisterPasskey(ctx, store.NewPasskey{UserID: user.ID, Label: "laptop", CredentialID: []byte("id"), PublicKey: []byte("key"), RelyingParty: "old.example.com", RecoveryCodes: codes}); err != nil {
+		t.Fatal(err)
+	}
+	absent(at("https://old.example.com"))
+	expect(t, at("https://new.example.com"), "auth.passkeys", Warn, "new.example.com", "old.example.com", "People: 1. People with no other factor: 1", "before changing auth.public_url")
 }
 
 func TestFirstRunSaysWhenSetupIsMissing(t *testing.T) {
