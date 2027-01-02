@@ -72,6 +72,9 @@ func (m *Manager) WithClock(now func() time.Time) *Manager {
 	return m
 }
 
+// Now is the time sessions are judged by.
+func (m *Manager) Now() time.Time { return m.now() }
+
 // Current is a live session and the person it belongs to, as stored now.
 type Current struct {
 	Session store.Session
