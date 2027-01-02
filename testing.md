@@ -118,6 +118,15 @@ go test ./pkg/plugins/prometheus -run TestName -count=1
 
 Use `-count=1` when cached results could hide timing, state, filesystem, or process behavior.
 
+Tests that need PostgreSQL are skipped on a developer's machine when `CONSIZE_TEST_DATABASE_URL` is not set, and fail in CI. To run everything as CI does, or any command with a disposable PostgreSQL:
+
+```bash
+scripts/ci/backend.sh
+scripts/test/with-postgres.sh go test ./internal/api -count=1
+```
+
+Get the address from `pgtest.URL` in a new test, so that it cannot be skipped in CI.
+
 For concurrency-sensitive work, run the affected test repeatedly in addition to the full race suite:
 
 ```bash
@@ -608,6 +617,8 @@ API tests must cover:
 - backward compatibility for supported clients.
 
 External service adapters must test rate limits, retries with bounded backoff, non-retryable errors, malformed responses, partial responses, pagination, cancellation, and credential redaction.
+
+A change to sign-in, sessions, permissions or credentials must also pass `scripts/test/access.sh`. See `docs/engineering/access-tests.md`.
 
 Do not call paid third-party services in ordinary pull-request CI. Use contract fixtures and dedicated opt-in integration environments. Tests against real services must use narrowly scoped test accounts and record the exact environment without exposing credentials.
 

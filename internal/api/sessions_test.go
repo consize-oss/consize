@@ -21,6 +21,7 @@ import (
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/auth"
 	"github.com/consize-oss/consize/internal/bootstrap"
+	"github.com/consize-oss/consize/internal/pgtest"
 	"github.com/consize-oss/consize/internal/policy"
 	"github.com/consize-oss/consize/internal/session"
 	"github.com/consize-oss/consize/internal/session/sessiontest"
@@ -396,13 +397,10 @@ func TestSessionTokenNeverLeavesTheCookie(t *testing.T) {
 }
 
 // postgresServer returns a function that starts the API on one empty database.
-// The test is skipped without CONSIZE_TEST_DATABASE_URL.
+// Without one the test is skipped, and in CI it fails.
 func postgresServer(t *testing.T) func() (*Server, *store.Postgres) {
 	t.Helper()
-	base := os.Getenv("CONSIZE_TEST_DATABASE_URL")
-	if base == "" {
-		t.Skip("CONSIZE_TEST_DATABASE_URL is not set")
-	}
+	base := pgtest.URL(t)
 	ctx := context.Background()
 	schema := fmt.Sprintf("consize_api_%d", time.Now().UnixNano())
 	admin, err := pgx.Connect(ctx, base)

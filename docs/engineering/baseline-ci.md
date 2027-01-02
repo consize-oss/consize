@@ -4,7 +4,7 @@ This replaces PR #51 from the current main branch. Risk class: F (CI and supply 
 
 ## What runs
 
-- `Backend quality`: tracked Go formatting without edits, vet, unit tests and full race tests. Race tests are separate from ordinary tests so concurrency bugs are exercised with instrumentation; no test failure is retried.
+- `Backend quality`: tracked Go formatting without edits, vet, unit tests and full race tests. Race tests are separate from ordinary tests so concurrency bugs are exercised with instrumentation; no test failure is retried. The script starts a disposable pinned PostgreSQL for both runs, and a test that needs PostgreSQL fails in CI without it.
 - `Frontend quality`: locked install, generated declarations checked before build, ESLint with no warnings, TypeScript, API-client tests using Node’s built-in runner and production build. Next 16 does not provide `next lint`.
 - `Browser smoke`: production UI → real Go API, empty temporary durable state, no demo seeds, no service workers. Verify real API health/resource reads, visible UI contract errors, navigation, theme persistence, filter reset, reload and browser errors. The UI currently calls unimplemented `/api/v1/...` routes while the API serves `/api/...`; this smoke explicitly records the gap instead of claiming an integrated dashboard happy path. Resolving it is required before release qualification. This is a read-only smoke check, not Kubernetes/Prometheus lifecycle qualification.
 - `CodeQL (go)` / `CodeQL (javascript-typescript)`: public repository analysis, redacted normalization and the existing security policy evaluator. Scanner failure fails the job; findings follow the shared `sast` policy. Reachability stays unknown, not assumed exploitable. SARIF messages/snippets are not uploaded. No security-events write permission is granted to pull requests.
@@ -20,7 +20,7 @@ setup-go caches include runner OS, architecture, Go version and go.sum digest. N
 
 ## Local reproduction
 
-Use the declared Go/Node/npm versions. From the repository root:
+Use the declared Go/Node/npm versions. `scripts/ci/backend.sh` also needs Docker, or a disposable PostgreSQL named in `CONSIZE_TEST_DATABASE_URL`. From the repository root:
 
 ```bash
 scripts/ci/backend.sh
