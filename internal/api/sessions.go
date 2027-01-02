@@ -148,10 +148,13 @@ type sessionView struct {
 	RecoveryCodesRemaining *int              `json:"recovery_codes_remaining,omitempty"`
 	// Recovered is true after a sign-in with a recovery code, until a new factor
 	// is confirmed. The session can only set up that factor.
-	Recovered           bool       `json:"recovered,omitempty"`
-	IdleExpiresAt       *time.Time `json:"idle_expires_at,omitempty"`
-	AbsoluteExpiresAt   *time.Time `json:"absolute_expires_at,omitempty"`
-	RecentAuthExpiresAt *time.Time `json:"recent_auth_expires_at,omitempty"`
+	Recovered bool `json:"recovered,omitempty"`
+	// Notices are for Instance administrators: what an operator did to an
+	// account with the local recovery command, until each one is dismissed.
+	Notices             []noticeView `json:"notices,omitempty"`
+	IdleExpiresAt       *time.Time   `json:"idle_expires_at,omitempty"`
+	AbsoluteExpiresAt   *time.Time   `json:"absolute_expires_at,omitempty"`
+	RecentAuthExpiresAt *time.Time   `json:"recent_auth_expires_at,omitempty"`
 }
 
 type userView struct {
@@ -224,6 +227,11 @@ func (s *Server) personView(r *http.Request, c session.Current) (sessionView, er
 	view.User.EmailVerified, view.User.CanApprove = &verified, &user.CanApprove
 	if until := c.RecentAuthUntil(); !until.IsZero() {
 		view.RecentAuthExpiresAt = &until
+	}
+	if user.Role == store.RoleAdmin {
+		if view.Notices, err = s.noticesFor(r, user.ID); err != nil {
+			return sessionView{}, err
+		}
 	}
 	return view, nil
 }
