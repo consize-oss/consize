@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"time"
 	"unicode/utf8"
 
@@ -71,7 +72,7 @@ func (s *Server) sendLink(ctx context.Context, purpose, userID string) error {
 			ButtonLabel: "Choose a new password",
 			Unexpected:  "If you did not ask for this, ignore it. Your password has not changed."}
 	}
-	if content.Link, err = s.mailer.Link(page, "token="+secret); err != nil {
+	if content.Link, err = s.mailer.Link(page, url.Values{"token": {secret}}.Encode()); err != nil {
 		return err
 	}
 	user, token, err := s.emailLinks.IssueEmailLink(ctx, purpose, userID, hash, lifetime)
