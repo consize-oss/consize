@@ -116,6 +116,9 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/mfa/challenge", session: &sessionRoute{method: http.MethodPost, handler: s.handleChallenge, states: challenge}},
 		{pattern: "/api/auth/mfa/recovery", session: &sessionRoute{method: http.MethodPost, handler: s.handleRecoveryCode, states: challenge}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
+		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, signedIn: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
+		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
+		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
 		// The provider redirects the browser here; the handler identifies it.
 		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
 		{pattern: "/api/settings/email", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleEmailSettings,

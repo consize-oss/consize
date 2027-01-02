@@ -195,6 +195,11 @@ func (d *doctor) checkAuth() {
 			short = append(short, t.TokenEnv)
 		}
 	}
+	// With a database, people and service credentials can replace every token.
+	if len(d.cfg.Auth.Tokens) == 0 && (d.cfg.DatabaseURL != "" || d.opts.Getenv("CONSIZE_DATABASE_URL") != "") {
+		d.add("auth.tokens", LayerAuth, Pass, "no tokens are configured; sign-in uses accounts and service credentials", "")
+		return
+	}
 	if len(d.cfg.Auth.Tokens) == 0 {
 		d.add("auth.tokens", LayerAuth, Fail, "auth is enabled but no tokens are configured", "add an entry with subject, role and token_env")
 		return

@@ -267,6 +267,13 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 				return err
 			}
 		}
+		// Only an Instance administrator creates and rotates service
+		// credentials, so losing that role takes theirs with it.
+		if role != RoleAdmin {
+			if err := p.revokeServiceCredentialsOf(ctx, tx, id, "owner_lost_access"); err != nil {
+				return err
+			}
+		}
 		if previousApprove != canApprove {
 			if err := p.recordIdentity(ctx, tx, audit.EventUserApprovalChanged, "", map[string]any{"target_user_id": id, "previous_can_approve": previousApprove, "can_approve": canApprove}); err != nil {
 				return err
@@ -296,6 +303,9 @@ func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, now); err != nil {
+			return err
+		}
+		if err = p.revokeServiceCredentialsOf(ctx, tx, id, "owner_disabled"); err != nil {
 			return err
 		}
 		if wasDisabled {

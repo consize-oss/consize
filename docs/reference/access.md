@@ -37,6 +37,83 @@ approval. Consize reads tokens at startup, so restart it after changing one.
 With authentication off, Consize listens only on loopback and the local user
 holds every permission.
 
+Configured tokens are deprecated. Consize logs a warning at startup while any
+are configured, and they will be removed in v0.5.0. Replace each one with a
+[service credential](#service-credentials). A token is never a person: it cannot
+sign in or hold a browser session.
+
+## Service credentials
+
+A service credential lets a script or integration call the API. It is its own
+kind of identity. It has a name, a purpose, an owner, an expiry and the
+permissions you choose, and no role. It needs the PostgreSQL store and
+authentication turned on.
+
+Only a signed-in Instance administrator manages them, and creating, rotating or
+revoking one needs a recent confirmation of identity. Bearer credentials,
+including configured admin tokens, cannot. The bundled UI has no page for this
+yet; call the API.
+
+| Operation | Request |
+| --- | --- |
+| List | `GET /api/service-credentials` |
+| Create | `POST /api/service-credentials` with `name`, `permissions`, `expires_at` and an optional `purpose` |
+| Rotate | `POST /api/service-credentials/{credential_id}/rotate`, optionally with `expires_at` and `overlap_seconds` |
+| Revoke | `POST /api/service-credentials/{credential_id}/revoke` |
+
+Send the value only as a header:
+
+```sh
+curl -H "Authorization: Bearer $CONSIZE_SERVICE_CREDENTIAL" https://consize.example.com/api/resources
+```
+
+It is not accepted in a cookie, a query string or the sign-in form. Each value
+is 256 random bits beginning `consize_sc_`, so secret scanners can recognize
+it. It is shown only in the response that creates or rotates it; Consize stores
+only its hash.
+
+**Permissions.** Nothing is selected for you. You can grant `read`,
+`discovery.run`, `recommendations.review`, `changes.request`, `changes.recover`,
+`policies.manage` and `integrations.manage`. `access.manage` and
+`changes.approve` are never granted, so a credential cannot manage users,
+sign-in settings or other credentials, or approve a change. For the same reason
+it cannot accept a recommendation, even with `recommendations.review`: a person
+accepts, and the credential can then run the change. Reading does not come with
+the others; grant `read` too if the script reads.
+
+**Expiry and rotation.** An expiry is required and is at most 365 days away.
+Rotating returns a new value. The old one keeps working for one hour, or the
+`overlap_seconds` you give, up to 24 hours (0 stops it at once), and never past
+the expiry it had. Only the most recently replaced value overlaps. Rotation
+keeps the expiry unless you give a new one.
+
+**Revocation and owners.** Revoking takes effect on the next request. The person
+who creates a credential owns it. Disabling the owner, or whoever last rotated
+it, or removing their Instance administrator role, revokes it in the same
+change. So does removing whoever was given a replaced value that still works.
+Restoring their access does not restore it. A change the credential queued is
+cancelled if it has not yet been sent when the credential is revoked or
+expires. Check for credentials you
+rely on before offboarding an administrator, and recreate them under someone
+else first.
+
+**Reports.** The list gives each credential a `status` of `active`, `expiring`
+(14 days or less), `expired` or `revoked`, and marks a live one `unused` after
+30 days without use. Last use is recorded at most every 5 minutes. Creation,
+rotation, revocation, expiry and first use are audited, and audit events show
+the credential's name and owner.
+
+### Replace a configured token
+
+1. Create a credential with the permissions the token's role had and the script
+   needs. An `admin` token's access and approval permissions cannot be given to
+   a credential; a person does that work.
+2. Give the script the new value and check that it works. Both work side by side.
+3. Remove the entry from `auth.tokens`, unset its variable and restart.
+
+You can remove every entry once people can sign in. No `consize` command or
+worker calls the HTTP API with a token, so none needs replacing.
+
 ## Browser sessions
 
 A person signs in with a username or email address and a password, and gets a

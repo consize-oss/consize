@@ -11,6 +11,12 @@ description = "Consize disposable secret-scanning test token"
 regex = '''CONSIZE_TEST_TOKEN_[A-Z0-9]{24}'''
 keywords = ["CONSIZE_TEST_TOKEN_"]
 
+[[rules]]
+id = "consize-service-credential"
+description = "Consize managed service credential"
+regex = '''consize_sc_[A-Za-z0-9_-]{43}'''
+keywords = ["consize_sc_"]
+
 [[allowlists]]
 description = "Documented placeholder values that cannot authenticate"
 regexTarget = "secret"

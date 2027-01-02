@@ -1,6 +1,7 @@
 package safety
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -137,5 +138,59 @@ func TestDriftAfterAuthorizationCancelsBeforeMutation(t *testing.T) {
 	h.tick(t)
 	if job := h.job(t); job.State != "cancelled" || h.action.applies != 0 {
 		t.Fatalf("drift: %s %q applies=%d", job.State, job.LastError, h.action.applies)
+	}
+}
+
+// credentialStore answers whether the requesting credential is still live.
+type credentialStore struct {
+	*store.Memory
+	active bool
+}
+
+func (s *credentialStore) ServiceCredentialActive(context.Context, string) (bool, error) {
+	return s.active, nil
+}
+
+func TestRevokedServiceCredentialStopsQueuedWork(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		h := newHarness(t)
+		if _, err := h.c.Submit(h.ctx, h.id, "svc_0123"); err != nil {
+			t.Fatal(err)
+		}
+		claim(t, h)
+		h.c.st = &credentialStore{Memory: h.st, active: active}
+		h.tick(t)
+		job := h.job(t)
+		if sent := h.action.applies == 1; sent != active || !active && job.State != "cancelled" {
+			t.Errorf("active=%t: %s %q applies=%d", active, job.State, job.LastError, h.action.applies)
+		}
+	}
+}
+
+func TestRevokedServiceCredentialStopsTheRecoveryItAskedFor(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		h := newHarness(t)
+		h.metrics.failed = true
+		h.c.cfg.RollbackOnFailure = false
+		h.submit(t)
+		h.toWindow(t)
+		h.observe(t)
+		if _, err := h.c.Recover(h.ctx, h.id, "svc_0123"); err != nil {
+			t.Fatal(err)
+		}
+		h.c.st = &credentialStore{Memory: h.st, active: active}
+		want := "manual_intervention"
+		if active {
+			want = "rolled_back"
+			h.toWindow(t)
+			h.observe(t)
+		} else {
+			for range 3 {
+				h.tick(t)
+			}
+		}
+		if job := h.job(t); job.State != want {
+			t.Errorf("active=%t: %s %q", active, job.State, job.LastError)
+		}
 	}
 }
