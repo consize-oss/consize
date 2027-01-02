@@ -379,7 +379,7 @@ var accessTable = []string{
 	"cancelInvitation access.manage!",
 	"inspectInvitation public",
 	"acceptInvitation public",
-	"startSso public",
+	"startSso public-or-session",
 	"completeSso public",
 	"getSsoSettings access.manage",
 	"updateSsoSettings access.manage!",

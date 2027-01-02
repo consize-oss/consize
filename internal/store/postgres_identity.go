@@ -64,6 +64,8 @@ func identityFailure(op string, err error) error {
 		return ErrLastAdministrator
 	case "CN002":
 		return ErrSetupCompleted
+	case "CN005":
+		return ErrAccessManagedByGroups
 	case "22P02", "23503":
 		return ErrIdentityNotFound
 	case "23505":
@@ -72,6 +74,10 @@ func identityFailure(op string, err error) error {
 			return ErrIdentifierTaken
 		case "external_identities_pkey":
 			return ErrExternalIdentityLinked
+		case "external_identities_user_issuer":
+			return ErrAccountHasLink
+		case "sso_group_mappings_group":
+			return ErrGroupMapped
 		case "mfa_factors_credential":
 			return ErrPasskeyRegistered
 		}
@@ -252,37 +258,45 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 	var out User
 	ctx = withCorrelation(ctx)
 	err := p.identityTx(ctx, "update user access", func(tx pgx.Tx) error {
-		var previousRole string
-		var previousApprove bool
-		if err := tx.QueryRow(ctx, `SELECT role, can_approve FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previousRole, &previousApprove); err != nil {
-			return err
-		}
-		user, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_approve = $3, updated_at = $4 WHERE id = $1 RETURNING `+userColumns,
-			id, role, canApprove, p.identityNow()))
+		before, err := scanUser(tx.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 FOR UPDATE`, id))
 		if err != nil {
 			return err
 		}
-		if previousRole != role {
-			if err := p.recordIdentity(ctx, tx, audit.EventUserRoleChanged, "", map[string]any{"target_user_id": id, "previous_role": previousRole, "role": role}); err != nil {
-				return err
-			}
+		if err := takeManualAccess(ctx, tx, id); err != nil {
+			return err
 		}
-		// Only an Instance administrator creates and rotates service
-		// credentials, so losing that role takes theirs with it.
-		if role != RoleAdmin {
-			if err := p.revokeServiceCredentialsOf(ctx, tx, id, "owner_lost_access"); err != nil {
-				return err
-			}
-		}
-		if previousApprove != canApprove {
-			if err := p.recordIdentity(ctx, tx, audit.EventUserApprovalChanged, "", map[string]any{"target_user_id": id, "previous_can_approve": previousApprove, "can_approve": canApprove}); err != nil {
-				return err
-			}
-		}
-		out = user
-		return nil
+		out, err = p.applyAccess(ctx, tx, before, role, canApprove)
+		return err
 	})
 	return out, err
+}
+
+// applyAccess gives a locked person a role and the approval permission, and
+// records what changed.
+func (p *Postgres) applyAccess(ctx context.Context, tx pgx.Tx, before User, role string, canApprove bool) (User, error) {
+	user, err := scanUser(tx.QueryRow(ctx, `UPDATE users SET role = $2, can_approve = $3, updated_at = $4 WHERE id = $1 RETURNING `+userColumns,
+		before.ID, role, canApprove, p.identityNow()))
+	if err != nil {
+		return User{}, err
+	}
+	if before.Role != role {
+		if err := p.recordIdentity(ctx, tx, audit.EventUserRoleChanged, "", map[string]any{"target_user_id": before.ID, "previous_role": before.Role, "role": role}); err != nil {
+			return User{}, err
+		}
+	}
+	// Only an Instance administrator creates and rotates service
+	// credentials, so losing that role takes theirs with it.
+	if role != RoleAdmin {
+		if err := p.revokeServiceCredentialsOf(ctx, tx, before.ID, "owner_lost_access"); err != nil {
+			return User{}, err
+		}
+	}
+	if before.CanApprove != canApprove {
+		if err := p.recordIdentity(ctx, tx, audit.EventUserApprovalChanged, "", map[string]any{"target_user_id": before.ID, "previous_can_approve": before.CanApprove, "can_approve": canApprove}); err != nil {
+			return User{}, err
+		}
+	}
+	return user, nil
 }
 
 func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
@@ -627,6 +641,11 @@ func (p *Postgres) CreateSession(ctx context.Context, input NewSession) (Session
 	}
 	var session Session
 	err := p.identityTx(ctx, "create session", func(tx pgx.Tx) (err error) {
+		if input.SSO != nil {
+			if err = checkSSOProof(ctx, tx, input.UserID, *input.SSO); err != nil {
+				return err
+			}
+		}
 		if input.CredentialChangedAt != nil {
 			// The lock makes a password change wait, so its revocation sees this
 			// session; if the change came first, the time no longer matches.
@@ -1071,7 +1090,7 @@ func (p *Postgres) RecordSSOVerified(ctx context.Context) (IdentityInstance, err
 		if err := tx.QueryRow(ctx, `SELECT sso_verified_at IS NOT NULL FROM identity_instance FOR UPDATE`).Scan(&verified); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET sso_verified_at = COALESCE(sso_verified_at, $1), updated_at = $1`, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET sso_verified_at = $1, updated_at = $1`, now); err != nil {
 			return err
 		}
 		var err error
@@ -1079,7 +1098,7 @@ func (p *Postgres) RecordSSOVerified(ctx context.Context) (IdentityInstance, err
 		if err != nil || verified {
 			return err
 		}
-		// Later calls change nothing, so only the first verification is recorded.
+		// Each call moves the time, but only the first is an event of its own.
 		return p.recordIdentity(ctx, tx, audit.EventSSOTested, "sso_first_verified", nil)
 	})
 	return out, err

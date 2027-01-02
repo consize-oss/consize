@@ -20,7 +20,7 @@ var promisedEvents = map[string][]string{
 	"Email":         {"email.verified", "email.settings_changed", "email.delivery_failed"},
 	"Users":         {"user.role_changed", "user.approval_permission_changed", "user.disabled", "user.enabled"},
 	"Invitations":   {"invitation.created", "invitation.resent", "invitation.cancelled", "invitation.accepted", "invitation.expired"},
-	"SSO":           {"sso.settings_changed", "sso.tested", "sso.test_failed", "sso.identity_linked", "sso.sign_in_denied", "sso.access_mapping_changed"},
+	"SSO":           {"sso.settings_changed", "sso.tested", "sso.test_failed", "sso.identity_linked", "sso.identity_unlinked", "sso.administrator_kept", "sso.sign_in_denied", "sso.access_mapping_changed"},
 	"Service creds": {"service_credential.created", "service_credential.rotated", "service_credential.revoked", "service_credential.expired", "service_credential.first_used"},
 	"Access":        {"access.denied"},
 	"Approvals":     {"approval.requested", "approval.approved", "approval.rejected", "approval.expired", "approval.invalidated"},

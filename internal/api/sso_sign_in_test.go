@@ -32,7 +32,7 @@ func enabledSSO(t *testing.T) (*ssoHarness, linkedStore) {
 	t.Helper()
 	h := newSSOHarness(t)
 	linked := linkedStore{h.users, map[string]string{}}
-	h.s.identities = linked
+	h.s.identities, h.data.people = linked, linked
 	h.put(h.settings())
 	if got := h.signInTest(); got.Get("sso_test") != "passed" {
 		t.Fatal(got)
@@ -173,7 +173,7 @@ func TestSSOSignInRefusals(t *testing.T) {
 		t.Error("disabled provider", status, code)
 	}
 	for _, payload := range []string{
-		`{"purpose":"link"}`,
+		`{"purpose":"reauthenticate"}`,
 		`{"purpose":"sign_in","return_to":"https://other.example.com/"}`,
 		`{"purpose":"sign_in","return_to":"//other.example.com"}`,
 		`{"purpose":"sign_in","return_to":"/\\other.example.com"}`,

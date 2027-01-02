@@ -20,7 +20,7 @@ var routePermissions = []string{
 	"GET /api/health public",
 	"GET /api/auth/status public",
 	"GET /api/auth/sso/callback public",
-	"POST /api/auth/sso/start public",
+	"POST /api/auth/sso/start public-or-session",
 	"GET /api/settings/email access.manage",
 	"PUT /api/settings/email access.manage recent",
 	"POST /api/settings/email/test access.manage recent",
@@ -28,6 +28,13 @@ var routePermissions = []string{
 	"PUT /api/settings/sso access.manage recent",
 	"POST /api/settings/sso/test access.manage recent",
 	"POST /api/settings/sso/test-sign-in access.manage recent",
+	"GET /api/settings/sso/group-mappings access.manage",
+	"POST /api/settings/sso/group-mappings access.manage recent",
+	"PUT /api/settings/sso/group-mappings/{id} access.manage recent",
+	"DELETE /api/settings/sso/group-mappings/{id} access.manage recent",
+	"GET /api/settings/sign-in access.manage",
+	"PUT /api/settings/sign-in access.manage recent",
+	"DELETE /api/account/sso-link signed-in recent",
 	"GET /api/auth/session session-or-bearer",
 	"POST /api/auth/sign-out any-session",
 	"POST /api/auth/sign-in public",
@@ -122,7 +129,11 @@ func TestEveryRouteDeclaresItsPinnedPermission(t *testing.T) {
 			if rt.handler(w, httptest.NewRequest(verb, rt.pattern, nil)); w.Code == http.StatusMethodNotAllowed {
 				verb = http.MethodPost
 			}
-			got = append(got, verb+" "+rt.pattern+" public")
+			level := " public"
+			if rt.orSession {
+				level += "-or-session"
+			}
+			got = append(got, verb+" "+rt.pattern+level)
 		}
 		if rt.session != nil {
 			for _, sr := range rt.session.all() {
@@ -184,6 +195,7 @@ func TestUndeclaredRoutesAreRefused(t *testing.T) {
 		"unknown permission": {pattern: "/a", needs: get("everything"), handler: ok},
 		"read-only write":    {pattern: "/a", needs: post(auth.PermissionRead), handler: ok},
 		"public and guarded": {pattern: "/a", needs: get(auth.PermissionRead), public: true, handler: ok},
+		"guarded for some":   {pattern: "/a", needs: get(auth.PermissionRead), orSession: true, handler: ok},
 		"no handler":         {pattern: "/a", needs: get(auth.PermissionRead)},
 	} {
 		if validateRoutes([]route{rt}) == nil {

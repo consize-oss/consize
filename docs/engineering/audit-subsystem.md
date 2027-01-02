@@ -142,8 +142,10 @@ Everyone else receives the same events without those details, and without those 
 | `sso.tested` | configuration | identity store |
 | `sso.test_failed` | configuration | API |
 | `sso.identity_linked` | security | identity store |
-| `sso.sign_in_denied` | security | CON-96 |
-| `sso.access_mapping_changed` | authorization | CON-106 |
+| `sso.identity_unlinked` | security | identity store |
+| `sso.administrator_kept` | authorization | identity store |
+| `sso.sign_in_denied` | security | API |
+| `sso.access_mapping_changed` | authorization | identity store |
 | `service_credential.created` | security | identity store |
 | `service_credential.rotated` | security | identity store |
 | `service_credential.revoked` | security | identity store |
@@ -164,6 +166,10 @@ Notes on individual events:
 - `sso.tested` is written for each passed connection test and test sign-in, and the first time SSO is verified.
 - `sso.test_failed` names the failed check in `details.error_code`.
 - `sso.settings_changed` lists the names of what changed in `details.changed_fields`. It never holds the settings, which can include provider details.
+- `sso.identity_linked` has the reason `account_created` when the sign-in also created the account, with the role and whether a group or the default role gave it.
+- `sso.sign_in_denied` gives the reason in `reason_code`, such as `no_access`. A failed attempt to connect an account has `operation` `link`.
+- `sso.access_mapping_changed` names the group and the roles before and after, with the number of known people affected.
+- `sso.administrator_kept` means that no group grants an administrator the role any more, and that it was kept because nobody else could sign in as one.
 - `mfa.factor_added` is written when a factor is confirmed and can be used, not when enrolment starts.
 - `mfa.recovery_codes_replaced` is written instead of `mfa.recovery_codes_generated` when a set of unused codes already existed. Only the number of codes is recorded.
 - `user.disabled` is followed by `session.revoked` when sessions were ended, with the count.

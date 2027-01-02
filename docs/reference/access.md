@@ -302,9 +302,6 @@ database and changed through the API; the configuration file holds only the
 encryption keys, the public address and the loopback setting above. There is no
 second place to define the provider, so nothing takes precedence over it.
 
-**Signing in through the provider is not available yet.** This release saves,
-tests and enables the provider.
-
 An administrator's browser session is required; tokens are refused. Saving,
 testing and enabling need authentication within the last 10 minutes.
 
@@ -345,20 +342,100 @@ address does not enable the provider: save with `enabled` true again.
 the provider address to open. The provider returns to the same callback, which
 gives the browser a Consize session and no provider token.
 
-Only a person whose provider identity (issuer and subject) is already linked to
-an active account gets in. Email address and name never identify an account.
-Consize cannot create that link yet (CON-106), so the sign-in page does not
-offer single sign-on, and nobody is added or given a role by signing in.
+The provider's issuer and subject identify a person. An email address, username
+or name never does. In order, Consize:
+
+1. refuses a disabled account;
+2. lets in the account the identity is connected to;
+3. refuses someone with an open invitation, who must use its link;
+4. creates an account if one of the person's groups has a mapping, or if
+   `uninvited_access` is `default_role`;
+5. refuses everyone else, and creates nothing.
 
 | `check` on `/sign-in?error=...` | Meaning |
 |---|---|
-| `not_linked` | The provider verified the person, but no account is linked |
-| `account` | The linked account is disabled |
+| `not_linked` | No account is connected, and no group or default role allows one |
+| `email_in_use` | An account already has this email address. Sign in to it another way, then connect it |
+| `invitation_pending` | Open the invitation link instead |
+| `email_missing` | The provider sent no usable email address, which a new account needs |
+| `no_access` | The person's groups no longer allow access |
+| `groups_invalid` | The group claim is not a list of names |
+| `groups_incomplete` | The provider left groups out because there are too many. Limit the groups it sends to this client |
+| `account` | The account is disabled |
 | `provider` | The provider reported an error, or the person cancelled |
-| `settings_changed` | The settings changed, or single sign-on was turned off |
+| `settings_changed` | The settings or the account changed, or single sign-on was turned off |
 | `client_credential`, `token_endpoint`, `id_token`, `discovery`, `keys` | An administrator should run the connection test |
 
 Signing out ends the Consize session. The session at the provider may continue.
+
+### Connecting an existing account
+
+Sign in as usual, then call `POST /api/auth/sso/start` with
+`{"purpose":"link","return_to":"/"}` within 10 minutes of signing in or
+confirming your identity. Sign in at the provider when asked. The browser
+returns to `return_to` with `sso_link=connected`, or with `error` and `check`:
+
+| `check` | Meaning |
+|---|---|
+| `session` | You are no longer signed in to the session that started this |
+| `not_fresh` | The provider did not ask you to sign in again. Sign out there, then try again |
+| `already_linked` | This identity belongs to another account |
+| `already_connected` | Your account already has an identity at this provider. Disconnect it first |
+
+Connecting changes neither your role nor your email address.
+
+`DELETE /api/account/sso-link` disconnects it and ends the sessions that used
+it. It is refused if you have no password or local sign-in is off.
+
+### Giving access by group
+
+Set `group_claim` to the name of the ID token claim that lists groups. It must be
+at the top level and hold a list of names, or one name. Then add a mapping for
+each group with `POST /api/settings/sso/group-mappings`:
+
+```json
+{"group": "platform", "role": "operator", "can_approve": true}
+```
+
+- Names must match exactly, including case. Groups without a mapping grant
+  nothing, and neither does a missing claim.
+- If several match, the highest role applies (administrator, then operator, then
+  viewer), and approval if any of them grants it.
+- Groups are read at every sign-in. Someone who is in no mapped group any more
+  becomes a viewer without approval, their sessions end, and they are refused.
+- If the list is malformed or incomplete, the sign-in is refused and nobody's
+  access changes.
+
+Mappings apply only to accounts that single sign-on created. Accounts created by
+invitation, setup or an administrator keep the role set in Consize, even when
+connected. An account is managed one way or the other: a group-managed one cannot
+have its role set by hand, and cannot have a password.
+
+Changing or removing a mapping reduces access at once, for the people Consize
+knows had the group at their last sign-in. More access waits for their next
+sign-in. The sessions of both end. `GET` on the same path names these people, so
+check it first. A change is refused if no administrator could sign in after it,
+or if it would reduce your own access.
+
+If a sign-in would remove the last administrator who can sign in, the role is
+kept and the audit history shows `sso.administrator_kept`. Give someone else
+access; the groups decide again at the next sign-in.
+
+**Consize learns about group changes only at sign-in.** Someone removed from a
+group keeps an open session for up to 12 hours. To end access now, disable the
+account.
+
+### Turning off local sign-in
+
+`PUT /api/settings/sign-in` with `{"local_sign_in_enabled": false}` leaves single
+sign-on as the only way in. It needs an administrator to have signed in through
+the provider within the last hour. `GET` on the same path counts the people who
+would have no way to sign in, in `people_without_sso`, and names up to 20. Their
+open sessions continue until they expire.
+
+Local sign-in is never turned on again by itself, even if the provider fails. An
+administrator who is still signed in can turn it on. Otherwise use
+[administrator recovery](../engineering/administrator-recovery.md).
 
 ### Addresses Consize will call
 
@@ -382,6 +459,14 @@ issuer does not inherit them. `sso_only_users` counts the people who would have
 no way to sign in without single sign-on. Turning it off or changing the issuer
 is refused while no active administrator has a password. While local sign-in is
 disabled, the provider cannot be turned off or have its connection changed.
+
+| Change | Effect on people |
+|---|---|
+| Turn the provider off | Every session from it ends |
+| New client ID | Every session from it ends |
+| New issuer | The same, and all group mappings are removed. Accounts they managed become viewers, and an administrator can then set their role |
+| New group claim | Sessions of group-managed people end |
+| New secret, scopes or certificate | Sessions continue while you test the new settings |
 
 A change of `auth.public_url`, or of a secret held in an environment variable,
 also returns the provider to draft. It stays off until a signed-in
@@ -416,7 +501,11 @@ Earlier versions ranked roles, so access changes for existing tokens:
 | `410` | `token_expired` | The setup token is more than 1 hour old |
 | `409` | `setup_complete` | The first administrator already exists |
 | `409` | `passkey_unavailable` | Passkeys cannot be used at this address, or you have none for it |
-| `409` | `feature_not_configured` | Password sign-in is off, or the account has no password |
+| `409` | `feature_not_configured` | Password sign-in is off, the account has no password, or single sign-on is not set up |
+| `409` | `last_administrator` | No administrator could sign in after this change |
+| `409` | `own_account_change` | The change would reduce your own access |
+| `409` | `last_sign_in_method` | You would have no way to sign in |
+| `409` | `sso_not_verified` | No recent administrator sign-in, or test sign-in, through the provider |
 | `422` | `validation_failed` | A field needs attention; see `violations` |
 | `429` | `rate_limited` | Too many attempts; wait for the time in `Retry-After` |
 | `503` | `unavailable` | Consize could not check the session, password or attempt limits |

@@ -1536,7 +1536,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect SSO from your account
-         * @description Planned in CON-89, not served yet. Removes the linked provider identity and revokes sessions that used it. A password does not count as another way to sign in while local sign-in is disabled.
+         * @description Removes the connected provider identity and ends the sessions that used it. Refused when nothing else would work: an account without a password, including every group-managed one, or any account while local sign-in is off.
          */
         delete: operations["unlinkSso"];
         options?: never;
@@ -1763,7 +1763,7 @@ export interface paths {
         put?: never;
         /**
          * Start an SSO flow
-         * @description Returns the provider address to navigate to, and binds the attempt (state, nonce, PKCE) to this browser with an HTTP-only cookie that lasts ten minutes. Only purpose sign_in is served: accept_invitation, reauthenticate and link are answered with invalid_request until they are built. The request must come from this site.
+         * @description Returns the provider address to navigate to, and binds the attempt (state, nonce, PKCE) to this browser with an HTTP-only cookie that lasts ten minutes. Purpose sign_in is public. Purpose link connects the identity to the signed-in person: it needs an active session, the CSRF header and a recent sign-in or confirmation, and only the same session can finish it. accept_invitation and reauthenticate are answered with invalid_request until they are built. The request must come from this site.
          */
         post: operations["startSso"];
         delete?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         };
         /**
          * Finish an SSO flow
-         * @description The provider's redirect lands here, and the answer is always a redirect to a UI path. A sign-in started by this browser gets a Consize session and goes to its return_to path, only when the verified issuer and subject are already linked to an active account; otherwise it goes to /sign-in with error and check. An administrator's test sign-in changes no session and goes to / with sso_test=passed or error. error is sso_failed, sso_cancelled or sso_provider_unavailable, and check names what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, not_linked, account, dns, tls, discovery, issuer, features or keys. Each attempt is used once. The invitation, reauthentication and link flows are not served yet.
+         * @description The provider's redirect lands here, and the answer is always a redirect to a UI path. A sign-in started by this browser gets a Consize session and goes to its return_to path, when the verified issuer and subject belong to an active account or a group mapping or the default role allows a new one; otherwise it goes to /sign-in with error and check. A person connecting their account goes back to return_to with sso_link=connected, or with error and check, and keeps the same session. An administrator's test sign-in changes no session and goes to / with sso_test=passed or error. error is sso_failed, sso_cancelled or sso_provider_unavailable, and check names what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, not_linked, no_access, account, groups_invalid, groups_incomplete, email_in_use, email_missing, invitation_pending, not_fresh, already_linked, already_connected, dns, tls, discovery, issuer, features or keys. Each attempt is used once. An email address never identifies an account: email_in_use means the person should sign in another way and connect it. The invitation and reauthentication flows are not served yet.
          */
         get: operations["completeSso"];
         put?: never;
@@ -1806,7 +1806,7 @@ export interface paths {
         get: operations["getSsoSettings"];
         /**
          * Update SSO settings
-         * @description Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must be declared for the issuer in auth.client_credentials. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password.
+         * @description Saving does not enable: enabled true is refused with sso_not_verified until a test sign-in has succeeded with these settings. Omit client_secret and client_env_variable to keep the secret; changing issuer_url requires one again. client_env_variable must be declared for the issuer in auth.client_credentials. Changing the issuer, client ID, secret, scopes or certificate authority returns the provider to draft. While local sign-in is disabled, disabling SSO or changing those values is refused. Turning SSO off or changing the issuer is refused with last_administrator when no active administrator has a password. Turning SSO off, or changing the issuer or client ID, ends every SSO session. Changing the issuer also removes the group mappings and the access they gave; changing group_claim ends the sessions of group-managed people.
          */
         put: operations["updateSsoSettings"];
         post?: never;
@@ -1865,13 +1865,13 @@ export interface paths {
         };
         /**
          * List group mappings
-         * @description Planned in CON-106, not served yet. Unmapped groups grant nothing.
+         * @description Every mapping, highest role first. When several match a person, the highest role applies (admin, then operator, then viewer), and approval if any of them grants it. Groups without a mapping grant nothing. member_count and members are the group-managed people who had the group at their last sign-in, which is who Consize knows a change would affect. members names up to 20.
          */
         get: operations["listGroupMappings"];
         put?: never;
         /**
          * Add a group mapping
-         * @description Planned in CON-106, not served yet. Maps one verified provider group. Mappings and the default role apply only to accounts provisioned at SSO sign-in without an invitation; invited and local accounts keep their assigned role, however they sign in. Mapping changes apply at the next SSO sign-in and revoke the sessions they affect.
+         * @description Maps one provider group, compared exactly. Mappings and the default role apply only to accounts created by SSO sign-in without an invitation; invited and local accounts keep their assigned role, however they sign in. A mapping takes effect at a person's next SSO sign-in. Refused with feature_not_configured until the provider is saved. Changing the provider's issuer removes every mapping.
          */
         post: operations["createGroupMapping"];
         delete?: never;
@@ -1890,13 +1890,13 @@ export interface paths {
         get?: never;
         /**
          * Change a group mapping
-         * @description Planned in CON-106, not served yet. Replaces the mapping.
+         * @description Replaces the mapping. Going by the groups of their last sign-in, people lose access at once and gain it at the next SSO sign-in; the sessions of both end. Nothing changes if no administrator could sign in afterwards, or if it would reduce your own access.
          */
         put: operations["updateGroupMapping"];
         post?: never;
         /**
          * Remove a group mapping
-         * @description Planned in CON-106, not served yet. Members lose the mapped access.
+         * @description Members lose the mapped access at once, and their sessions end. Nothing changes if no administrator could sign in afterwards, or if it would reduce your own access.
          */
         delete: operations["deleteGroupMapping"];
         options?: never;
@@ -1913,12 +1913,12 @@ export interface paths {
         };
         /**
          * Get sign-in settings
-         * @description Planned in CON-96, not served yet. Local sign-in state.
+         * @description Local sign-in state. sso_verified is true while an administrator has signed in with SSO within the last hour and the provider is enabled, which is what turning local sign-in off needs. people_without_sso counts the active people who would have no way to sign in without local sign-in, and people names up to 20 of them.
          */
         get: operations["getSignInSettings"];
         /**
          * Enable or disable local sign-in
-         * @description Planned in CON-96, not served yet. Disabling needs a successful SSO administrator sign-in first, and an active Instance administrator who can still sign in with SSO. Local operator recovery always remains.
+         * @description Turning local sign-in off needs an administrator's SSO sign-in within the last hour, and an active administrator connected to the provider. It is never turned on again automatically, even if the provider stops working: an administrator turns it on here, or an operator with administrator recovery.
          */
         put: operations["updateSignInSettings"];
         post?: never;
@@ -4203,15 +4203,22 @@ export interface components {
             /** Format: uri */
             authorization_url: string;
         };
+        AccountReference: {
+            id: string;
+            username: string;
+        };
         GroupMapping: {
             id: string;
             group: string;
             role: components["schemas"]["Role"];
             can_approve: boolean;
+            member_count: number;
+            members: components["schemas"]["AccountReference"][];
         };
         GroupMappingInput: {
             group: string;
             role: components["schemas"]["Role"];
+            /** @description Refused with the viewer role. The admin role always includes it. */
             can_approve?: boolean;
         };
         GroupMappingList: {
@@ -4220,6 +4227,8 @@ export interface components {
         SignInSettings: {
             local_sign_in_enabled: boolean;
             sso_verified: boolean;
+            people_without_sso: number;
+            people: components["schemas"]["AccountReference"][];
         };
         SignInSettingsUpdate: {
             local_sign_in_enabled: boolean;
@@ -8695,7 +8704,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description last_sign_in_method or last_administrator */
+            /** @description last_sign_in_method */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -9898,7 +9907,10 @@ export interface operations {
     startSso: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Required when the request carries a session cookie. */
+                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -9943,7 +9955,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description mfa_required or mfa_enrolment_required or recent_authentication_required or csrf_failed or insecure_transport */
+            /** @description csrf_failed or insecure_transport or mfa_required or mfa_enrolment_required or recent_authentication_required */
             403: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -10418,7 +10430,14 @@ export interface operations {
                      *           "id": "map_1",
                      *           "group": "platform",
                      *           "role": "operator",
-                     *           "can_approve": false
+                     *           "can_approve": false,
+                     *           "member_count": 1,
+                     *           "members": [
+                     *             {
+                     *               "id": "user_1",
+                     *               "username": "sam"
+                     *             }
+                     *           ]
                      *         }
                      *       ]
                      *     }
@@ -10486,7 +10505,14 @@ export interface operations {
                      *       "id": "map_1",
                      *       "group": "platform",
                      *       "role": "operator",
-                     *       "can_approve": false
+                     *       "can_approve": false,
+                     *       "member_count": 1,
+                     *       "members": [
+                     *         {
+                     *           "id": "user_1",
+                     *           "username": "sam"
+                     *         }
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["GroupMapping"];
@@ -10522,7 +10548,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description last_administrator or own_account_change */
+            /** @description feature_not_configured */
             409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
@@ -10595,7 +10621,14 @@ export interface operations {
                      *       "id": "map_1",
                      *       "group": "platform",
                      *       "role": "operator",
-                     *       "can_approve": false
+                     *       "can_approve": false,
+                     *       "member_count": 1,
+                     *       "members": [
+                     *         {
+                     *           "id": "user_1",
+                     *           "username": "sam"
+                     *         }
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["GroupMapping"];
@@ -10788,7 +10821,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "local_sign_in_enabled": true,
-                     *       "sso_verified": false
+                     *       "sso_verified": true,
+                     *       "people_without_sso": 1,
+                     *       "people": [
+                     *         {
+                     *           "id": "user_1",
+                     *           "username": "sam"
+                     *         }
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["SignInSettings"];
@@ -10852,7 +10892,14 @@ export interface operations {
                     /**
                      * @example {
                      *       "local_sign_in_enabled": true,
-                     *       "sso_verified": false
+                     *       "sso_verified": true,
+                     *       "people_without_sso": 1,
+                     *       "people": [
+                     *         {
+                     *           "id": "user_1",
+                     *           "username": "sam"
+                     *         }
+                     *       ]
                      *     }
                      */
                     "application/json": components["schemas"]["SignInSettings"];
@@ -10890,6 +10937,16 @@ export interface operations {
             };
             /** @description sso_not_verified or last_administrator */
             409: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

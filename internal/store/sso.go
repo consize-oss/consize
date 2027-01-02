@@ -56,6 +56,9 @@ type SSOSignInAttempt struct {
 	CallbackURL  string
 	ReturnTo     string
 	ExpiresAt    time.Time
+	// LinkSessionID is set when a signed-in person is connecting their account.
+	// Only that session can finish the attempt.
+	LinkSessionID string
 }
 
 // MaxSSOSignInAttempts bounds how many sign-ins can be unfinished at once.
@@ -70,6 +73,8 @@ var ErrSSORequired = errors.New("single sign-on is required while local sign-in 
 
 // SSOStore holds the provider settings. Only PostgreSQL implements it.
 type SSOStore interface {
+	SSOAccessStore
+
 	// GetSSOProvider returns ErrNotFound until one is saved.
 	GetSSOProvider(ctx context.Context) (SSOProvider, error)
 	// UpdateSSOProvider locks the row and saves what change leaves in it.
@@ -78,7 +83,9 @@ type SSOStore interface {
 	// record of a verified SSO sign-in. While local sign-in is disabled,
 	// disabling the provider or changing the revision is ErrSSORequired.
 	// Disabling it or changing the issuer is ErrLastAdministrator when no active
-	// administrator would be left with a way to sign in.
+	// administrator would be left with a way to sign in. Turning it off, or
+	// changing the issuer or client ID, ends every session it gave. Another
+	// issuer also removes the group mappings and what they granted.
 	UpdateSSOProvider(ctx context.Context, change func(current *SSOProvider) (SSOProvider, error)) (SSOProvider, error)
 	CreateSSOTestAttempt(ctx context.Context, attempt SSOTestAttempt) error
 	// TakeSSOTestAttempt removes and returns an unexpired attempt of the

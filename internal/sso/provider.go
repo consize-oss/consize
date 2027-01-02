@@ -61,6 +61,8 @@ type Settings struct {
 	Issuer, ClientID, Credential string
 	Scopes                       []string
 	CACertificate                string
+	// GroupClaim is the name of the ID token claim that lists groups.
+	GroupClaim string
 	// AllowLoopback permits a provider on this machine, over http if it has no
 	// certificate. It is for local development.
 	AllowLoopback bool
@@ -305,9 +307,6 @@ func (p *Provider) AuthorizationURL(ctx context.Context, redirect, state, nonce,
 	return p.oauth(m, redirect).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "login")), nil
 }
 
-// Identity is what a verified ID token says.
-type Identity struct{ Issuer, Subject string }
-
 // Exchange trades the code for tokens and verifies the ID token. The tokens are
 // dropped.
 func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier string) (Identity, error) {
@@ -338,7 +337,8 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 	var claims struct {
 		AuthorizedParty string `json:"azp"`
 	}
-	if err := idToken.Claims(&claims); err != nil {
+	var all map[string]json.RawMessage
+	if err := errors.Join(idToken.Claims(&claims), idToken.Claims(&all)); err != nil {
 		return Identity{}, fail(CheckIdentity, "the ID token did not verify; check the client ID and the provider's signing keys and clock")
 	}
 	if idToken.Nonce != nonce || idToken.Subject == "" ||
@@ -346,5 +346,5 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 		len(idToken.Audience) > 1 && claims.AuthorizedParty == "" {
 		return Identity{}, fail(CheckIdentity, "the ID token does not belong to this sign-in")
 	}
-	return Identity{Issuer: idToken.Issuer, Subject: idToken.Subject}, nil
+	return readIdentity(idToken.Issuer, idToken.Subject, p.settings.GroupClaim, all), nil
 }
