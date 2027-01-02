@@ -102,7 +102,8 @@ first match decides the identity and role.
 
 Startup fails if authentication is enabled and a variable is missing or short.
 Tokens are read once; restart to change or revoke one. `consize init -auth`
-writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run
+writes an encryption key entry that reads `CONSIZE_IDENTITY_SECRET_KEY` and an
+admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run
 a change, so add an `operator` entry for that. It leaves a different
 existing file untouched unless you add `-force`, so check that `auth.enabled` is
 really set.

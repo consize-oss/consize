@@ -71,8 +71,11 @@ works.
 
 Setup then closes for good, even if every administrator is later disabled. The
 new administrator signs in, and must set up multi-factor authentication before
-anything else. That step is not available yet, so keep an `admin` token
-configured for now.
+anything else. That needs an [encryption key](configuration.md#authentication).
+Starting Consize also still needs at least one API token in `auth.tokens`.
+
+`consize doctor` shows whether setup is complete and whether the public address,
+cookies and encryption key are right.
 
 ### Session rules
 

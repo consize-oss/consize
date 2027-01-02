@@ -50,7 +50,7 @@ go build -o consize ./cmd/consize
 This writes `.consize/config.json` (mode `0600`) and creates `.consize/` (mode `0700`). It:
 
 - **never uses your kubeconfig `current-context` unless you confirm it** with `-use-current-context`. Without a context, Kubernetes discovery, recommendations and verification are written as disabled and the reason is printed;
-- **never writes credentials.** If you enable API auth with `-auth`, the token is read from `CONSIZE_ADMIN_TOKEN` at runtime;
+- **never writes credentials.** With `-auth`, the file holds only the names of the environment variables that supply them;
 - **is safe to repeat.** The same options report `unchanged`; a different existing config is kept unless you pass `-force`, which saves the old file as `config.json.bak`;
 - sets conservative defaults: verification on, automatic rollback on failure and on timeout, and nothing applied without explicit approval.
 
@@ -68,7 +68,9 @@ Useful flags: `-namespaces a,b` limits discovery, `-prometheus-url`, `-kubeconfi
 |---|---|
 | `config` | Strict parse. Unknown fields are rejected by name. |
 | `secrets` | Credentials embedded in the file (reported by path only). |
-| `auth` | Token environment variables are set when auth is enabled. |
+| `auth` | API tokens are set and long enough. With accounts on: the public address, its certificate, cookie mode, the encryption key and whether it opens what the database holds, and whether there is an administrator. |
+| `email` | The mail server accepts the connection, encryption and password. No message is sent. |
+| `sso` | The identity provider answers and its settings match. |
 | `storage` | State file or `CONSIZE_DATABASE_URL`: reachable, valid, migration state. |
 | `kubernetes` | Kubeconfig readable, context exists, the target server is shown so you can confirm it, and whether the identity may list Deployments. An unreachable cluster, rejected credentials and missing permissions are reported separately. |
 | `prometheus` | Reachable and ready, authentication accepted, and `container_memory_working_set_bytes` and `kube_pod_container_status_restarts_total` have series. |
@@ -76,6 +78,8 @@ Useful flags: `-namespaces a,b` limits discovery, `-prometheus-url`, `-kubeconfi
 | `network` | The API address is free. |
 
 It ends with the workflow stages (`discovery`, `evidence`, `recommendations`, `actions`, `verification`) as `available`, `blocked` or `disabled`, with the reason.
+
+A check fails only if Consize would not start or would lock people out. A mail server or identity provider that is down is a warning, so it never stops `up`.
 
 **Exit codes** (the same across `doctor`, `status` and `first-run`): `0` success (warnings allowed), `2` bad usage, `3` a check failed or the instance is unhealthy, `4` not running. `-json` prints the `consize.diagnostics/v1` document: `schema_version`, `ok`, `checks[]` (`id`, `layer`, `status`, `message`, `remedy`) and `stages[]`.
 
@@ -98,7 +102,34 @@ Start the UI against the printed address:
 cd ui && npm ci && CONSIZE_API_URL=http://127.0.0.1:8080 npm run dev
 ```
 
-Authentication is off by default for local use, so the API accepts only loopback addresses. The bundled UI does not send tokens yet; use `init -auth` only to test the API directly.
+### Developer mode and accounts
+
+`init` writes **developer mode**: nobody signs in, and Consize listens only on this machine. `init`, `up` and `doctor` say so. Do not use it on a shared computer.
+
+To use accounts instead, you need PostgreSQL. Create two secrets, once, and keep them in your password manager:
+
+```sh
+openssl rand -base64 32     # the encryption key
+openssl rand -hex 32        # an API token, used by first-run and scripts
+```
+
+Set the same values before every start:
+
+```sh
+./consize init -auth -force -kube-context docker-desktop
+export CONSIZE_DATABASE_URL=...          # PostgreSQL
+export CONSIZE_IDENTITY_SECRET_KEY=...   # the encryption key
+export CONSIZE_ADMIN_TOKEN=...           # the API token
+./consize doctor
+./consize up -detach
+./consize setup-token -config .consize/config.json
+```
+
+Then [create the first administrator](../reference/access.md#create-the-first-administrator). `up` and `first-run` remind you while there is none.
+
+**Keep the encryption key.** If it is lost or replaced, two-factor codes stop working. `doctor` and `up` stop if the key does not match the database. The database backup does not contain it.
+
+The bundled UI has no sign-in page yet, so with accounts on, use the API.
 
 ## 4. First discovery and evidence
 
@@ -115,7 +146,7 @@ With the instance running, this runs real discovery against your cluster, then r
 | `nothing_discovered` | Discovery finished with zero resources. The output lists what to check (namespace scope, RBAC). |
 | `blocked` | Evidence collection failed. Run `consize doctor` and `consize logs`. |
 
-`-json` gives the `consize.first-run/v1` document. If auth is enabled, set the token variable named in the config. To run discovery and collection on a schedule instead, enable `discovery.enabled` and `collection.enabled` in the config (scheduled discovery requires the Kubernetes plugin).
+`-json` gives the `consize.first-run/v1` document. With accounts on, set the API token variable named in the config. To run discovery and collection on a schedule instead, enable `discovery.enabled` and `collection.enabled` in the config (scheduled discovery requires the Kubernetes plugin).
 
 ## Optional: demo workload
 

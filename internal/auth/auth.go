@@ -85,6 +85,9 @@ type Authorizer struct {
 
 type contextKey struct{}
 
+// MinTokenLength is the shortest API token accepted.
+const MinTokenLength = 24
+
 func New(cfg Config) (*Authorizer, error) {
 	a := &Authorizer{enabled: cfg.Enabled}
 	if !cfg.Enabled {
@@ -105,7 +108,7 @@ func New(cfg Config) (*Authorizer, error) {
 			return nil, fmt.Errorf("duplicate auth subject %q", token.Subject)
 		}
 		value, ok := os.LookupEnv(token.TokenEnv)
-		if !ok || len(value) < 24 {
+		if !ok || len(value) < MinTokenLength {
 			return nil, fmt.Errorf("auth token environment variable %s is missing or too short", token.TokenEnv)
 		}
 		seen[token.Subject] = true
