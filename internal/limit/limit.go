@@ -245,6 +245,13 @@ func (l *Limits) source(operation, source string) Rule {
 
 const signInPlace = "sign_in.place"
 
+// SSOStart bounds single sign-on starts from one address. A whole office can
+// share an address, so the burst is large.
+func (l *Limits) SSOStart(source string) []Rule {
+	return []Rule{{Scope: "sso.source", Subject: source, Owner: source,
+		Policy: Policy{Free: 100, Base: time.Second, Max: time.Second, Window: time.Minute}}}
+}
+
 // SignIn limits a password sign-in. The identifier is counted as typed, known
 // or not, so a limit says nothing about whether an account exists. Someone who
 // has signed in from an address before is not held up by attacks from others.
