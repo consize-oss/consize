@@ -55,10 +55,10 @@ func uuidOrNil(id string) string {
 
 func userNeedsMFA(role string, canApprove bool) bool { return role == RoleAdmin || canApprove }
 
-func cleanFactorLabel(label string) (string, error) {
+func cleanFactorLabel(label, unnamed string) (string, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
-		return defaultFactorLabel, nil
+		return unnamed, nil
 	}
 	if utf8.RuneCountInString(label) > maxFactorLabel || strings.ContainsAny(label, "\x00\r\n\t") {
 		return "", fmt.Errorf("%w: a factor name is up to %d characters on one line", ErrInvalidIdentityInput, maxFactorLabel)
@@ -107,12 +107,8 @@ func (p *Postgres) StartTOTPEnrolment(ctx context.Context, userID string, secret
 		if _, err := lockActiveUser(ctx, tx, userID); err != nil {
 			return err
 		}
-		var confirmed int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL`, userID).Scan(&confirmed); err != nil {
+		if _, err := roomForFactor(ctx, tx, userID); err != nil {
 			return err
-		}
-		if confirmed >= MaxConfirmedFactors {
-			return ErrTooManyFactors
 		}
 		// One open enrolment at a time: starting another discards the first, so
 		// an abandoned secret does not linger.
@@ -130,7 +126,7 @@ func (p *Postgres) ConfirmTOTPEnrolment(ctx context.Context, c ConfirmTOTP) (MFA
 	if p.keyring == nil {
 		return MFAFactor{}, false, ErrKeyMissing
 	}
-	label, err := cleanFactorLabel(c.Label)
+	label, err := cleanFactorLabel(c.Label, defaultFactorLabel)
 	if err != nil {
 		return MFAFactor{}, false, err
 	}
@@ -162,34 +158,15 @@ func (p *Postgres) ConfirmTOTPEnrolment(ctx context.Context, c ConfirmTOTP) (MFA
 		if !ok {
 			return ErrCodeRejected
 		}
-		var confirmed int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM mfa_factors WHERE user_id = $1 AND confirmed_at IS NOT NULL`, c.UserID).Scan(&confirmed); err != nil {
+		if first, err = roomForFactor(ctx, tx, c.UserID); err != nil {
 			return err
-		}
-		if confirmed >= MaxConfirmedFactors {
-			return ErrTooManyFactors
-		}
-		first = confirmed == 0
-		if first {
-			if err := validateRecoveryCodes(c.RecoveryCodes); err != nil {
-				return err
-			}
 		}
 		out, err = scanFactor(tx.QueryRow(ctx, `UPDATE mfa_factors SET label = $2, confirmed_at = $3, last_used_at = $3, last_totp_step = $4
             WHERE id = $1 RETURNING `+factorColumns, c.FactorID, label, now, step))
 		if err != nil {
 			return err
 		}
-		if err := p.recordIdentity(ctx, tx, audit.EventMFAFactorAdded, "", map[string]any{"target_user_id": c.UserID, "factor_type": "totp"}); err != nil {
-			return err
-		}
-		if first {
-			if _, err = p.storeRecoveryCodes(ctx, tx, c.UserID, c.RecoveryCodes); err != nil {
-				return err
-			}
-			_, err = p.revokeOtherSessions(ctx, tx, c.UserID, uuidOrNil(c.KeepSessionID), "mfa_enrolled")
-		}
-		return err
+		return p.factorActivated(ctx, tx, out, first, c.RecoveryCodes, c.KeepSessionID)
 	})
 	if err != nil {
 		return MFAFactor{}, false, err
@@ -261,11 +238,13 @@ func (p *Postgres) RemoveMFAFactor(ctx context.Context, userID, factorID, keepSe
 		if err := tx.QueryRow(ctx, `SELECT type, confirmed_at IS NOT NULL FROM mfa_factors WHERE id = $1 AND user_id = $2 FOR UPDATE`, factorID, userID).Scan(&kind, &confirmed); err != nil {
 			return err
 		}
-		var others int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM mfa_factors WHERE user_id = $1 AND id <> $2 AND confirmed_at IS NOT NULL`, userID, factorID).Scan(&others); err != nil {
+		// A passkey for another host name is still listed, but it lets nobody in.
+		var others, working int
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE type <> 'passkey' OR relying_party = $3) FROM mfa_factors
+            WHERE user_id = $1 AND id <> $2 AND confirmed_at IS NOT NULL`, userID, factorID, p.passkeyHost).Scan(&others, &working); err != nil {
 			return err
 		}
-		if confirmed && others == 0 && needs {
+		if confirmed && working == 0 && needs {
 			return ErrLastFactor
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM mfa_factors WHERE id = $1`, factorID); err != nil {
@@ -290,7 +269,7 @@ func (p *Postgres) RemoveMFAFactor(ctx context.Context, userID, factorID, keepSe
 }
 
 func (p *Postgres) RenameMFAFactor(ctx context.Context, userID, factorID, label string) (MFAFactor, error) {
-	label, err := cleanFactorLabel(label)
+	label, err := cleanFactorLabel(label, defaultFactorLabel)
 	if err != nil {
 		return MFAFactor{}, err
 	}
