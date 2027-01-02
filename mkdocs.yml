@@ -141,6 +141,7 @@ nav:
       - Password Hashing: engineering/password-hashing.md
       - Attempt Limits: engineering/attempt-limits.md
       - Multi-Factor Authentication: engineering/multi-factor-authentication.md
+      - Administrator Recovery: engineering/administrator-recovery.md
       - Email Delivery: engineering/email.md
       - Access Tests: engineering/access-tests.md
       - Resource Identity Decision: engineering/adr-0001-universal-resource-identity.md

@@ -31,10 +31,20 @@ func databaseCommand(name, operand string, args []string) (databaseURL string, r
 	if fs.NArg() != want || *limit <= 0 {
 		return "", nil, nil, 0, exitError{exitUsage, fmt.Sprintf("usage: consize %s [-config path] [-timeout duration]%s", name, operand)}
 	}
-	if *configPath != "" {
-		loaded, err := config.LoadBootstrap(*configPath)
+	databaseURL, cfg, err = databaseSettings(*configPath)
+	if err != nil {
+		return "", nil, nil, 0, err
+	}
+	return databaseURL, fs.Args(), cfg, *limit, nil
+}
+
+// databaseSettings finds the database a command works on: the configuration
+// file if one is named, else CONSIZE_DATABASE_URL.
+func databaseSettings(configPath string) (databaseURL string, cfg *bootstrap.Config, err error) {
+	if configPath != "" {
+		loaded, err := config.LoadBootstrap(configPath)
 		if err != nil {
-			return "", nil, nil, 0, err
+			return "", nil, err
 		}
 		cfg, databaseURL = &loaded, loaded.DatabaseURL
 	}
@@ -42,9 +52,9 @@ func databaseCommand(name, operand string, args []string) (databaseURL string, r
 		databaseURL = os.Getenv("CONSIZE_DATABASE_URL")
 	}
 	if databaseURL == "" {
-		return "", nil, nil, 0, exitError{exitUsage, "accounts need PostgreSQL: set CONSIZE_DATABASE_URL, or pass -config"}
+		return "", nil, exitError{exitUsage, "accounts need PostgreSQL: set CONSIZE_DATABASE_URL, or pass -config"}
 	}
-	return databaseURL, fs.Args(), cfg, *limit, nil
+	return databaseURL, cfg, nil
 }
 
 func runClearLimit(parent context.Context, args []string) error {
