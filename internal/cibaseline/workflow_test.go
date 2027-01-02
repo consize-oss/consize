@@ -98,6 +98,24 @@ func TestBaselineCannotSilentlySkipOrMutate(t *testing.T) {
 	}
 }
 
+// Tests that need PostgreSQL once passed in CI by being skipped.
+func TestBackendGateGivesTestsADatabase(t *testing.T) {
+	gate, runner := string(read(t, "scripts/ci/backend.sh")), string(read(t, "scripts/test/with-postgres.sh"))
+	if !strings.Contains(gate, "exec scripts/test/with-postgres.sh scripts/ci/backend.sh") {
+		t.Error("the backend gate runs without PostgreSQL")
+	}
+	pinned := regexp.MustCompile(`postgres:[\w.-]+@sha256:[a-f0-9]{64}`)
+	image := pinned.FindString(runner)
+	if image == "" || image != pinned.FindString(string(read(t, "internal/store/postgres_integration_test.go"))) {
+		t.Errorf("the PostgreSQL image is not pinned, or differs between the gate and the store tests: %q", image)
+	}
+	for _, start := range []string{"COMMAND", "docker run", "exit 1"} {
+		if !strings.Contains(runner, start) {
+			t.Errorf("the PostgreSQL runner no longer has %q", start)
+		}
+	}
+}
+
 func TestToolVersionsAndLockfileAgree(t *testing.T) {
 	var pkg struct {
 		Engines struct {
