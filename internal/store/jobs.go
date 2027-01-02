@@ -23,6 +23,9 @@ type Job struct {
 	FailureCode string       `json:"failure_code,omitempty"`
 	PlanDigest  string       `json:"plan_digest,omitempty"`
 	DispatchID  string       `json:"dispatch_id,omitempty"`
+	// RecoveryRequestedBy is set when someone asked for a rollback, as opposed
+	// to one that verification started.
+	RecoveryRequestedBy string `json:"recovery_requested_by,omitempty"`
 
 	Result *verification.Result `json:"verification_result,omitempty"`
 	// RollbackResult checks the restored workload. Result keeps the forward check.

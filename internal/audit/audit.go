@@ -333,7 +333,7 @@ func validKind(v Kind) bool {
 var allowed = map[string]bool{"operation": true, "status": true, "previous_status": true, "mode": true, "target": true, "reason": true, "error_code": true, "error_message": true, "duration_ms": true, "attempt": true, "count": true, "version": true, "checksum": true, "digest": true, "provider_request_id": true, "changed_fields": true, "threshold": true, "observed": true, "unit": true, "window": true, "policy_rule": true, "part": true, "parts": true, "decision": true, "permissions": true, "labels": true, "annotations": true, "url": true, "http_status": true, "requested_by": true,
 	// Identity and access events. No field holds a name typed at sign-in, a
 	// password, a code or a token. Targets are stable user IDs.
-	"role": true, "previous_role": true, "can_approve": true, "previous_can_approve": true, "method": true, "factor_type": true, "target_user_id": true, "source_address": true, "browser": true}
+	"role": true, "previous_role": true, "can_approve": true, "previous_can_approve": true, "method": true, "factor_type": true, "target_user_id": true, "expires_at": true, "source_address": true, "browser": true}
 var sensitiveKey = regexp.MustCompile(`(?i)(secret|password|passwd|token|authorization|cookie|credential|private.?key|kubeconfig|certificate|client.?key|api.?key)`)
 var tokenLike = regexp.MustCompile(`(?i)(bearer\s+[a-z0-9._~+/-]+=*|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16})`)
 

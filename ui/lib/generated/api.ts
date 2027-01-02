@@ -1941,12 +1941,12 @@ export interface paths {
         };
         /**
          * Get email settings
-         * @description Planned in CON-88, not served yet. Reports whether a password is set, never the value.
+         * @description Reports whether a password is set, never the value. problems and unavailable_features say what does not work and why. Accepted means the mail server took a message, not that it reached an inbox.
          */
         get: operations["getEmailSettings"];
         /**
          * Update email settings
-         * @description Planned in CON-88, not served yet. Encryption is required. Changing host, port or username requires the password again, so a stored password is never sent to a new server.
+         * @description Encryption is required. Changing host, port, username or ca_certificate requires the password again, so a stored password is never sent to a new server. Refused with managed_by_deployment when the deployment configuration sets email.
          */
         put: operations["updateEmailSettings"];
         post?: never;
@@ -1967,7 +1967,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test message
-         * @description Planned in CON-88, not served yet. Uses the saved settings.
+         * @description Sends one message to the signed-in administrator's own address, with the settings in use. 204 means the mail server accepted it.
          */
         post: operations["sendTestEmail"];
         delete?: never;
@@ -1985,13 +1985,13 @@ export interface paths {
         };
         /**
          * List service credentials
-         * @description Planned in CON-98, not served yet. Values are never returned.
+         * @description Newest first. Values are never returned. Status reports credentials that are expiring within 14 days or have expired, and unused marks a live one not used for 30 days. Only a signed-in Instance administrator may call it.
          */
         get: operations["listServiceCredentials"];
         put?: never;
         /**
          * Create a service credential
-         * @description Planned in CON-98, not served yet. Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted.
+         * @description Returns the value once. It is a bearer credential with no browser sign-in. changes.approve and access.manage cannot be granted. The expiry is at most 365 days away. Only a signed-in Instance administrator may call it.
          */
         post: operations["createServiceCredential"];
         delete?: never;
@@ -2011,7 +2011,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate a service credential
-         * @description Planned in CON-98, not served yet. Returns a new value once and invalidates the old one.
+         * @description Returns a new value once. The replaced value keeps working for the overlap, one hour unless stated and at most 24 hours, and never past the expiry it had. The expiry is kept unless a new one is given. Only a signed-in Instance administrator may call it.
          */
         post: operations["rotateServiceCredential"];
         delete?: never;
@@ -2031,7 +2031,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke a service credential
-         * @description Planned in CON-98, not served yet. Takes effect immediately.
+         * @description Takes effect on the next request, including for a value still in its rotation overlap. Revoking a revoked credential succeeds.
          */
         post: operations["revokeServiceCredential"];
         delete?: never;
@@ -3191,6 +3191,8 @@ export interface components {
             failure_code?: string;
             plan_digest?: string;
             dispatch_id?: string;
+            /** @description Who asked for this rollback, when someone did. */
+            recovery_requested_by?: string;
             preflight_report?: components["schemas"]["PreflightReport"];
             authorization?: components["schemas"]["Authorization"];
             /** Format: int64 */
@@ -3786,7 +3788,7 @@ export interface components {
             /** @description Message for people. It can change; do not branch on it. */
             error: string;
             /** @enum {string} */
-            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "user_disabled" | "no_local_password" | "version_conflict" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "unavailable";
+            code: "invalid_request" | "token_invalid" | "token_expired" | "token_used" | "token_cancelled" | "not_signed_in" | "session_expired" | "invalid_credentials" | "mfa_code_invalid" | "mfa_required" | "mfa_enrolment_required" | "recent_authentication_required" | "permission_denied" | "csrf_failed" | "insecure_transport" | "self_approval" | "not_found" | "setup_complete" | "feature_not_configured" | "sso_required_for_sign_in" | "last_sign_in_method" | "identifier_taken" | "last_administrator" | "own_account_change" | "last_factor_required" | "passkey_unavailable" | "sso_not_verified" | "invitation_not_pending" | "permission_not_grantable" | "approval_already_decided" | "approval_stale" | "approval_expired" | "approval_cancelled" | "policy_denied" | "validation_failed" | "rate_limited" | "delivery_failed" | "managed_by_deployment" | "unavailable" | "user_disabled" | "no_local_password" | "version_conflict";
             retry_after_seconds?: number;
             violations?: {
                 field: string;
@@ -4186,13 +4188,38 @@ export interface components {
             configured: boolean;
             host?: string;
             port?: number;
-            /** @enum {string} */
-            encryption?: "starttls" | "tls";
+            /**
+             * @description none is only for a test server on the same machine, set in the deployment configuration.
+             * @enum {string}
+             */
+            encryption?: "starttls" | "tls" | "none";
             username?: string;
             smtp_credential_stored: boolean;
             sender_name?: string;
             /** Format: email */
             sender_address?: string;
+            /**
+             * @description deployment means the configuration file sets email and it cannot be changed here.
+             * @enum {string}
+             */
+            managed_by: "settings" | "deployment";
+            ca_certificate?: string;
+            timeout_seconds?: number;
+            problems: ("encryption_key_missing" | "public_address_missing")[];
+            unavailable_features: ("email_verification" | "invitation" | "password_reset" | "security_notice")[];
+            /** @description Messages waiting to be sent. */
+            queued: number;
+            /**
+             * Format: date-time
+             * @description When the mail server last accepted a message.
+             */
+            last_accepted_at?: string;
+            last_failure?: {
+                /** Format: date-time */
+                at: string;
+                /** @enum {string} */
+                reason: "connection" | "timeout" | "certificate" | "encryption" | "authentication" | "rejected" | "temporary" | "settings" | "expired";
+            };
         };
         EmailSettingsUpdate: {
             host: string;
@@ -4200,23 +4227,39 @@ export interface components {
             /** @enum {string} */
             encryption: "starttls" | "tls";
             username?: string;
-            /** @description Omit to keep the stored value. A changed host, port or username requires it again. */
+            /** @description Omit to keep the stored value. A changed host, port, username or ca_certificate requires it again. */
             password?: string;
             sender_name?: string;
             /** Format: email */
             sender_address: string;
+            /** @description PEM certificates of a private authority. */
+            ca_certificate?: string;
+            /** @default 15 */
+            timeout_seconds: number;
         };
         TestMessageRequest: {
-            /** Format: email */
-            recipient: string;
+            /**
+             * Format: email
+             * @description Optional. Only your own address is accepted.
+             */
+            recipient?: string;
         };
         ServiceCredential: {
             id: string;
             name: string;
+            purpose?: string;
             permissions: components["schemas"]["Permission"][];
             /** @enum {string} */
             status: "active" | "expiring" | "expired" | "revoked";
+            /** @description Live, and not used for 30 days. */
+            unused?: boolean;
+            /** @description The owner's user ID. */
             created_by?: string;
+            rotated_by?: string;
+            /** Format: date-time */
+            rotated_at?: string;
+            /** Format: date-time */
+            revoked_at?: string;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4229,9 +4272,15 @@ export interface components {
         };
         ServiceCredentialCreate: {
             name: string;
+            purpose?: string;
             permissions: components["schemas"]["Permission"][];
             /** Format: date-time */
             expires_at: string;
+        };
+        ServiceCredentialRotate: {
+            /** Format: date-time */
+            expires_at?: string;
+            overlap_seconds?: number;
         };
         ServiceCredentialIssued: {
             credential: components["schemas"]["ServiceCredential"];
@@ -11109,7 +11158,18 @@ export interface operations {
                     /**
                      * @example {
                      *       "configured": false,
-                     *       "smtp_credential_stored": false
+                     *       "managed_by": "settings",
+                     *       "smtp_credential_stored": false,
+                     *       "problems": [
+                     *         "public_address_missing"
+                     *       ],
+                     *       "unavailable_features": [
+                     *         "email_verification",
+                     *         "invitation",
+                     *         "password_reset",
+                     *         "security_notice"
+                     *       ],
+                     *       "queued": 0
                      *     }
                      */
                     "application/json": components["schemas"]["EmailSettings"];
@@ -11173,7 +11233,18 @@ export interface operations {
                     /**
                      * @example {
                      *       "configured": false,
-                     *       "smtp_credential_stored": false
+                     *       "managed_by": "settings",
+                     *       "smtp_credential_stored": false,
+                     *       "problems": [
+                     *         "public_address_missing"
+                     *       ],
+                     *       "unavailable_features": [
+                     *         "email_verification",
+                     *         "invitation",
+                     *         "password_reset",
+                     *         "security_notice"
+                     *       ],
+                     *       "queued": 0
                      *     }
                      */
                     "application/json": components["schemas"]["EmailSettings"];
@@ -11201,6 +11272,16 @@ export interface operations {
             };
             /** @description csrf_failed or mfa_required or mfa_enrolment_required or permission_denied or recent_authentication_required or insecure_transport */
             403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description feature_not_configured or managed_by_deployment */
+            409: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;
@@ -11252,7 +11333,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["TestMessageRequest"];
             };
@@ -11542,7 +11623,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ServiceCredentialRotate"];
+            };
+        };
         responses: {
             /** @description Created. */
             201: {
@@ -11569,6 +11654,16 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceCredentialIssued"];
                 };
             };
+            /** @description invalid_request */
+            400: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
             /** @description not_signed_in or session_expired */
             401: {
                 headers: {
@@ -11591,6 +11686,16 @@ export interface operations {
             };
             /** @description not_found */
             404: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description validation_failed */
+            422: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

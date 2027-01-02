@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -80,6 +81,25 @@ func (c *Controller) accountsActive(ctx context.Context, subjects ...string) err
 		if user.Status == store.UserDisabled {
 			return &authorizationRefusal{errors.New("the account that requested or accepted it is disabled")}
 		}
+	}
+	return nil
+}
+
+// checkRequester stops queued work whose service credential has since been
+// revoked or has expired. A store without credentials cannot have issued one.
+func (c *Controller) checkRequester(ctx context.Context, actor string) error {
+	credentials, ok := c.st.(interface {
+		ServiceCredentialActive(context.Context, string) (bool, error)
+	})
+	if !ok || !strings.HasPrefix(actor, "svc_") {
+		return nil
+	}
+	active, err := credentials.ServiceCredentialActive(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return &authorizationRefusal{errors.New("the service credential that requested it was revoked or has expired")}
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -99,6 +100,8 @@ type DoctorOptions struct {
 	Getenv func(string) string
 	// HTTPClient overrides the client used for direct Prometheus queries (tests).
 	HTTPClient *http.Client
+	// RootCAs overrides who may sign the public address's certificate (tests).
+	RootCAs *x509.CertPool
 }
 
 type doctor struct {
@@ -127,6 +130,7 @@ func Doctor(ctx context.Context, opts DoctorOptions) Report {
 		d.checkSecrets()
 		d.checkAuth()
 		d.checkStorage(ctx)
+		d.checkAccounts(ctx)
 		d.checkKubeconfig()
 		d.checkPlugins(ctx)
 		d.checkPrometheusCoverage(ctx)
@@ -176,14 +180,25 @@ func (d *doctor) checkAuth() {
 		d.add("auth.address", LayerAuth, Fail, err.Error(), "correct auth.public_url or auth.trusted_proxies in the configuration")
 	}
 	if !d.cfg.Auth.Enabled {
-		d.add("auth.tokens", LayerAuth, Warn, "API authentication is disabled; the API may only listen on loopback", "enable auth before exposing the API: `consize init -auth -force`")
+		d.add("auth.tokens", LayerAuth, Warn, "developer mode: authentication is off, so anything that can reach Consize on this machine has full access", "turn on accounts before anyone else uses it: `consize init -auth -force`")
+		if host, _, err := net.SplitHostPort(d.opts.Addr); err == nil && !loopbackName(host) {
+			d.add("auth.exposure", LayerAuth, Fail, "authentication is off, so Consize does not listen on "+d.opts.Addr, "listen on 127.0.0.1, or turn on accounts with `consize init -auth -force`")
+		}
 		return
 	}
-	var missing []string
+	var missing, short []string
 	for _, t := range d.cfg.Auth.Tokens {
-		if d.opts.Getenv(t.TokenEnv) == "" {
+		switch value := d.opts.Getenv(t.TokenEnv); {
+		case value == "":
 			missing = append(missing, t.TokenEnv)
+		case len(value) < auth.MinTokenLength:
+			short = append(short, t.TokenEnv)
 		}
+	}
+	// With a database, people and service credentials can replace every token.
+	if len(d.cfg.Auth.Tokens) == 0 && (d.cfg.DatabaseURL != "" || d.opts.Getenv("CONSIZE_DATABASE_URL") != "") {
+		d.add("auth.tokens", LayerAuth, Pass, "no tokens are configured; sign-in uses accounts and service credentials", "")
+		return
 	}
 	if len(d.cfg.Auth.Tokens) == 0 {
 		d.add("auth.tokens", LayerAuth, Fail, "auth is enabled but no tokens are configured", "add an entry with subject, role and token_env")
@@ -191,6 +206,10 @@ func (d *doctor) checkAuth() {
 	}
 	if len(missing) > 0 {
 		d.add("auth.tokens", LayerAuth, Fail, "token environment variables are not set: "+strings.Join(missing, ", "), "export each variable before starting Consize")
+		return
+	}
+	if len(short) > 0 {
+		d.add("auth.tokens", LayerAuth, Fail, fmt.Sprintf("tokens must be at least %d characters: %s", auth.MinTokenLength, strings.Join(short, ", ")), "create a token with `openssl rand -hex 32`")
 		return
 	}
 	d.add("auth.tokens", LayerAuth, Pass, "all configured token variables are set", "")
@@ -202,11 +221,13 @@ func (d *doctor) checkAuth() {
 	}
 }
 
+func loopbackName(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || ip != nil && ip.IsLoopback()
+}
+
 func (d *doctor) checkStorage(ctx context.Context) {
-	databaseURL := d.cfg.DatabaseURL
-	if databaseURL == "" {
-		databaseURL = d.opts.Getenv("CONSIZE_DATABASE_URL")
-	}
+	databaseURL := d.databaseURL()
 	var (
 		diag store.StorageDiagnostics
 		err  error

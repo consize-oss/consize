@@ -148,15 +148,31 @@ func TestInitAuthIsOptInAndReferencesEnvironment(t *testing.T) {
 	dir := t.TempDir()
 	opts := initOpts(dir)
 	opts.EnableAuth = true
-	if _, err := Init(opts); err != nil {
+	res, err := Init(opts)
+	if err != nil {
 		t.Fatal(err)
+	}
+	steps := strings.Join(res.NextSteps, "\n")
+	for _, want := range []string{"CONSIZE_DATABASE_URL", IdentityKeyEnv, DefaultAdminTokenEnv, "consize setup-token -config "} {
+		if !strings.Contains(steps, want) {
+			t.Errorf("next steps do not mention %s:\n%s", want, steps)
+		}
+	}
+	// A key made by the same command that starts Consize would be a new one each time.
+	if res.Mode != ModeAccounts || strings.Contains(steps, "$(openssl") {
+		t.Errorf("mode %q, steps:\n%s", res.Mode, steps)
 	}
 	cfg, err := config.LoadBootstrap(opts.ConfigPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.Auth.Enabled || cfg.Auth.Tokens[0].TokenEnv != DefaultAdminTokenEnv {
+	if !cfg.Auth.Enabled || cfg.Auth.Tokens[0].TokenEnv != DefaultAdminTokenEnv || len(cfg.Auth.EncryptionKeys) != 1 || cfg.Auth.EncryptionKeys[0].Env != IdentityKeyEnv {
 		t.Fatalf("%+v", cfg.Auth)
+	}
+	// Running init again for the other mode keeps the file and reports its mode.
+	opts.EnableAuth = false
+	if res, err = Init(opts); err != nil || res.ConfigStatus != "kept_existing" || res.Mode != ModeAccounts {
+		t.Fatalf("%+v %v", res, err)
 	}
 }
 
@@ -242,10 +258,14 @@ func TestDoctorAuthTokenVariables(t *testing.T) {
 	}
 	set := Doctor(context.Background(), DoctorOptions{ConfigPath: p, Getenv: func(k string) string {
 		if k == "MY_TOKEN" {
-			return "s3cret"
+			return "s3cret-value-that-is-long-enough"
 		}
 		return ""
 	}})
+	short := Doctor(context.Background(), DoctorOptions{ConfigPath: p, Getenv: func(string) string { return "tiny-value" }})
+	if c, _ := find(short, "auth.tokens"); c.Status != Fail || !strings.Contains(c.Message, "MY_TOKEN") || strings.Contains(c.Message, "tiny-value") {
+		t.Fatalf("%+v", c)
+	}
 	c, _ := find(set, "auth.tokens")
 	if c.Status != Pass || strings.Contains(c.Message, "s3cret") {
 		t.Fatalf("%+v", c)

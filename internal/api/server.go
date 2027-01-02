@@ -21,6 +21,7 @@ import (
 	"github.com/consize-oss/consize/internal/bootstrap"
 	"github.com/consize-oss/consize/internal/collection"
 	"github.com/consize-oss/consize/internal/discovery"
+	"github.com/consize-oss/consize/internal/email"
 	"github.com/consize-oss/consize/internal/evaluation"
 	"github.com/consize-oss/consize/internal/limit"
 	"github.com/consize-oss/consize/internal/orchestrator"
@@ -48,11 +49,14 @@ type Server struct {
 	now                func() time.Time
 	transport          *session.Transport
 	// Set only with the PostgreSQL store. Without it nobody can hold a session.
-	identities        store.IdentityStore
-	directory         store.UserDirectory
+	identities store.IdentityStore
+	directory  store.UserDirectory
+	// Set with the identity store, when it also holds service credentials.
+	credentials       store.ServiceCredentialStore
 	sessions          *session.Manager
 	hasher            *password.Hasher
 	limits            *limit.Limits
+	mailer            *email.Mailer
 	audit             *audit.Writer
 	actionMu          sync.Mutex
 	preflightTTL      time.Duration
@@ -155,8 +159,26 @@ func NewServer(st store.Store, plugins *plugin.Manager, policies *policy.Engine,
 			return nil, fmt.Errorf("prepare password hashing: %w", err)
 		}
 	}
+	if identities := s.identities; identities != nil {
+		s.credentials, _ = identities.(store.ServiceCredentialStore)
+	}
+	if cfg.Auth.Enabled && len(cfg.Auth.Tokens) == 0 && s.identities == nil {
+		return nil, errors.New("authentication is enabled but no tokens are configured and the store holds no accounts")
+	}
+	if len(cfg.Auth.Tokens) > 0 && cfg.Auth.Enabled {
+		slog.Warn("auth.tokens is deprecated and will be removed in v0.5.0; replace each token with a managed service credential", "configured_tokens", len(cfg.Auth.Tokens))
+	}
 	if err := s.configureSSO(st); err != nil {
 		return nil, err
+	}
+	deployedEmail, err := cfg.Email.Load()
+	if err != nil {
+		return nil, err
+	}
+	if messages, ok := st.(email.Store); ok && authorizer.Enabled() {
+		s.mailer = email.New(messages, deployedEmail, transport.PublicOrigin())
+	} else if deployedEmail != nil {
+		return nil, errors.New("email needs authentication and PostgreSQL")
 	}
 	if _, err := rand.Read(s.inventoryKey[:]); err != nil {
 		return nil, fmt.Errorf("initialize inventory cursor key: %w", err)
@@ -229,6 +251,9 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	if s.discoveryScheduler != nil {
 		workers = append(workers, s.discoveryScheduler.Run)
+	}
+	if s.mailer != nil {
+		workers = append(workers, s.mailer.Run)
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -746,7 +771,7 @@ func requestActor(ctx context.Context) audit.Actor {
 	if identity, ok := auth.FromContext(ctx); ok {
 		// A configured API token is a service credential, not a person. A
 		// person is recorded by stable user ID.
-		if identity.Kind == auth.KindToken {
+		if identity.Kind == auth.KindToken || identity.Kind == auth.KindService {
 			return audit.Actor{Type: audit.ActorServiceCredential, ID: identity.Subject}
 		}
 		return audit.Actor{Type: audit.ActorPerson, ID: identity.Subject}

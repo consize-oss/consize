@@ -56,7 +56,7 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 	}
 	sessionOnly := map[string]bool{}
 	for _, rt := range server.routes() {
-		sessionOnly[rt.pattern] = rt.signedIn
+		sessionOnly[parameterless(rt.pattern)] = rt.signedIn
 	}
 	// status returns the code and the body of one request.
 	status := func(method, route, role string) (int, string) {
@@ -118,7 +118,7 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			}
 			for _, role := range roles {
 				// Some routes take no token, whatever its role.
-				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required)) && !sessionOnly[documented]
+				allowed := auth.Identity{Role: role, Kind: auth.KindToken}.Can(auth.Permission(required)) && !sessionOnly[parameterless(documented)]
 				got, _ := status(method, route, role)
 				refused := got == http.StatusUnauthorized || got == http.StatusForbidden
 				if allowed == refused {
@@ -135,4 +135,9 @@ func TestAPIReferenceMatchesServerAuthorization(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parameterless ignores what a path parameter is called.
+func parameterless(path string) string {
+	return regexp.MustCompile(`\{[^}]+\}`).ReplaceAllString(path, "{}")
 }

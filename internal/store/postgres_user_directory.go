@@ -170,6 +170,13 @@ func (p *Postgres) applyAccess(ctx context.Context, tx pgx.Tx, before User, role
 	mayApprove := func(role string, canApprove bool) bool {
 		return role == RoleAdmin || role == RoleOperator && canApprove
 	}
+	// Only an Instance administrator creates and rotates service credentials,
+	// so losing that role takes theirs with it.
+	if role != RoleAdmin {
+		if err := p.revokeServiceCredentialsOf(ctx, tx, before.ID, "owner_lost_access"); err != nil {
+			return User{}, err
+		}
+	}
 	if before.Role == RoleAdmin && role != RoleAdmin {
 		if err := p.withdrawIssued(ctx, tx, before.ID); err != nil {
 			return User{}, err

@@ -86,6 +86,7 @@ func (s *Server) configureSSO(st store.Store) error {
 	for _, entry := range s.cfg.Auth.Tokens {
 		reserved[entry.TokenEnv] = true
 	}
+	reserved[s.cfg.Email.PasswordEnv] = true
 	s.sso.environment = map[string]string{}
 	for _, entry := range s.cfg.Auth.ClientCredentials {
 		if entry.Env == "" || reserved[entry.Env] || s.sso.environment[entry.Env] != "" || sso.ValidateIssuer(entry.Issuer, s.sso.allowLoopback) != nil {
@@ -301,7 +302,7 @@ func (s *Server) validateSSOUpdate(u ssoSettingsUpdate) []violation {
 	return out
 }
 
-func clientSecretContext(issuer string) []byte { return []byte("sso-client\x00" + issuer) }
+func clientSecretContext(issuer string) []byte { return sso.CredentialContext(issuer) }
 
 var (
 	errSSONotTested = errors.New("not tested")

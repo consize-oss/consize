@@ -26,6 +26,7 @@ import (
 	"github.com/consize-oss/consize/internal/recommendation"
 	"github.com/consize-oss/consize/internal/recommender"
 	"github.com/consize-oss/consize/internal/safety"
+	"github.com/consize-oss/consize/internal/setup"
 	"github.com/consize-oss/consize/internal/store"
 	"github.com/consize-oss/consize/pkg/plugin"
 	"github.com/consize-oss/consize/pkg/resource"
@@ -336,13 +337,13 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 		if openErr != nil {
 			return nil, nil, nil, bootstrap.Config{}, openErr
 		}
-		ring, keyErr := identityKeyring(os.Getenv)
+		ring, keyErr := setup.IdentityKeyring(os.Getenv)
 		if keyErr != nil {
 			_ = pg.Close()
 			return nil, nil, nil, bootstrap.Config{}, keyErr
 		}
-		if ring == nil && cfg.Auth.Enabled {
-			slog.Warn("no identity secret key is set, so nobody can set up TOTP and an administrator cannot finish signing in with a password", "set", identityKeyEnv)
+		if ring == nil && cfg.Auth.Enabled && len(cfg.Auth.EncryptionKeys) == 0 {
+			slog.Warn("no identity secret key is set, so nobody can set up TOTP and an administrator cannot finish signing in with a password", "set", setup.IdentityKeyEnv)
 		}
 		pg.SetIdentityKeyring(ring)
 		st = pg

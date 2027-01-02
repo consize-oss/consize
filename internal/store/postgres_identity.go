@@ -282,6 +282,9 @@ func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
 		if _, err = tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, id, now); err != nil {
 			return err
 		}
+		if err = p.revokeServiceCredentialsOf(ctx, tx, id, "owner_disabled"); err != nil {
+			return err
+		}
 		if err = p.withdrawIssued(ctx, tx, id); err != nil {
 			return err
 		}
@@ -491,7 +494,9 @@ func (p *Postgres) RotateSecretKey(ctx context.Context) (int, error) {
 			}
 			rotated++
 		}
-		return nil
+		emails, err := p.rotateEmailKeys(ctx, tx)
+		rotated += emails
+		return err
 	})
 	if err != nil {
 		return 0, err

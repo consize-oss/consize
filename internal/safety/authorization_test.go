@@ -171,3 +171,86 @@ func TestDisabledAccountDoesNotDispatch(t *testing.T) {
 		}
 	}
 }
+
+// credentialStore answers whether the requesting credential is still live.
+type credentialStore struct {
+	*store.Memory
+	active bool
+}
+
+func (s *credentialStore) ServiceCredentialActive(context.Context, string) (bool, error) {
+	return s.active, nil
+}
+
+func TestRevokedServiceCredentialStopsQueuedWork(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		h := newHarness(t)
+		if _, err := h.c.Submit(h.ctx, h.id, "svc_0123"); err != nil {
+			t.Fatal(err)
+		}
+		claim(t, h)
+		h.c.st = &credentialStore{Memory: h.st, active: active}
+		h.tick(t)
+		job := h.job(t)
+		if sent := h.action.applies == 1; sent != active || !active && job.State != "cancelled" {
+			t.Errorf("active=%t: %s %q applies=%d", active, job.State, job.LastError, h.action.applies)
+		}
+	}
+}
+
+func TestRevokedServiceCredentialStopsTheRecoveryItAskedFor(t *testing.T) {
+	for _, active := range []bool{true, false} {
+		h := newHarness(t)
+		h.metrics.failed = true
+		h.c.cfg.RollbackOnFailure = false
+		h.submit(t)
+		h.toWindow(t)
+		h.observe(t)
+		if _, err := h.c.Recover(h.ctx, h.id, "svc_0123"); err != nil {
+			t.Fatal(err)
+		}
+		h.c.st = &credentialStore{Memory: h.st, active: active}
+		want := "manual_intervention"
+		if active {
+			want = "rolled_back"
+			h.toWindow(t)
+			h.observe(t)
+		} else {
+			for range 3 {
+				h.tick(t)
+			}
+		}
+		if job := h.job(t); job.State != want {
+			t.Errorf("active=%t: %s %q", active, job.State, job.LastError)
+		}
+	}
+}
+
+// A rollback someone asked for is not sent once their account is disabled.
+func TestDisabledAccountStopsTheRecoveryItAskedFor(t *testing.T) {
+	for _, disabled := range []string{"", "operator"} {
+		h := newHarness(t)
+		h.metrics.failed = true
+		h.c.cfg.RollbackOnFailure = false
+		h.submit(t)
+		h.toWindow(t)
+		h.observe(t)
+		if _, err := h.c.Recover(h.ctx, h.id, "operator"); err != nil {
+			t.Fatal(err)
+		}
+		h.c.st = accountsStore{h.st, disabled}
+		want := "rolled_back"
+		if disabled != "" {
+			want = "manual_intervention"
+			for range 3 {
+				h.tick(t)
+			}
+		} else {
+			h.toWindow(t)
+			h.observe(t)
+		}
+		if job := h.job(t); job.State != want {
+			t.Errorf("disabled=%q: %s %q", disabled, job.State, job.LastError)
+		}
+	}
+}

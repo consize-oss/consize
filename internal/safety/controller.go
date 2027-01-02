@@ -493,6 +493,7 @@ func (c *Controller) Recover(ctx context.Context, id int64, actor string) (out s
 		}
 		job.Policy = decision
 		job.Actor = actor
+		job.RecoveryRequestedBy = actor
 		job.Deadline = c.now().Add(10 * time.Minute)
 		if err := c.save(ctx, job, "rollback_pending", "Operator approved retry of captured-state restoration"); err != nil {
 			return store.Job{}, err
@@ -1018,6 +1019,19 @@ func (c *Controller) step(ctx context.Context, job store.Job) error {
 					return c.retry(ctx, job, ctx.Err())
 				}
 				return err
+			}
+			// A rollback someone asked for is their change. One that
+			// verification started runs whatever became of the requester.
+			err := c.checkRequester(ctx, job.RecoveryRequestedBy)
+			if err == nil && job.RecoveryRequestedBy != "" {
+				err = c.accountsActive(ctx, job.RecoveryRequestedBy)
+			}
+			if err != nil {
+				var unauthorized *authorizationRefusal
+				if errors.As(err, &unauthorized) {
+					return c.save(ctx, job, "manual_intervention", unauthorized.Error()+"; the change is still applied")
+				}
+				return c.retry(ctx, job, err)
 			}
 			c.extendEnvelope(&job)
 			result, err := recovery.Rollback(ctx, job.Plan)

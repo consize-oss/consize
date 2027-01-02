@@ -40,7 +40,7 @@ lose the one attempt, so someone signing in does not hide an attack on them.
 | Reset and verification requests | Identifier | 3 | 1 min to 1 h | The tickets that send them |
 | | Address | 50 | 10 s to 15 min | The same |
 | SSO start and callback | Address | 50 | 10 s to 15 min | The SSO ticket |
-| Connection tests | User | 10 | 10 s to 5 min | The SMTP and SSO settings tickets |
+| Connection tests | User | 10 | 10 s to 5 min | Email now; the SSO settings ticket |
 
 Counting starts again after an hour without attempts. It is a day for MFA and
 messages, and 15 minutes for connection tests.

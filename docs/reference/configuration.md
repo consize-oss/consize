@@ -100,9 +100,14 @@ cannot be recovered: enter the client secret again.
 Give every entry a different token. Duplicate values are not rejected, and the
 first match decides the identity and role.
 
+`auth.tokens` is deprecated and will be removed in v0.5.0. Use
+[service credentials](access.md#service-credentials) for scripts. With the
+PostgreSQL store the list may be empty.
+
 Startup fails if authentication is enabled and a variable is missing or short.
 Tokens are read once; restart to change or revoke one. `consize init -auth`
-writes an admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run
+writes an encryption key entry that reads `CONSIZE_IDENTITY_SECRET_KEY` and an
+admin entry that reads `CONSIZE_ADMIN_TOKEN`. An `admin` token cannot run
 a change, so add an `operator` entry for that. It leaves a different
 existing file untouched unless you add `-force`, so check that `auth.enabled` is
 really set.
@@ -115,6 +120,54 @@ can both request and approve a change. See
 
 `allowed_origins` lists the browser origins the API accepts, replacing the
 default local UI ports.
+
+## Email
+
+Email is optional. Without it everything works except messages: address
+verification, emailed invitations, password resets by email and security notices.
+It needs authentication, the PostgreSQL store and your own SMTP server.
+
+An administrator can save the settings through the
+[API](api.md#email-settings), or the configuration file can set them:
+
+```json
+{
+  "email": {
+    "host": "smtp.example.com",
+    "port": 587,
+    "username": "consize",
+    "password_env": "CONSIZE_SMTP_PASSWORD",
+    "sender_name": "Consize",
+    "sender_address": "consize@example.com"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `host`, `port` | The mail server. Usually port 587 for `starttls`, 465 for `tls` |
+| `encryption` | `starttls` (default) or `tls`. The certificate is always checked |
+| `username`, `password_env` | Optional, set together. `password_env` names the environment variable holding the password |
+| `sender_name`, `sender_address` | Who messages come from. The address is required |
+| `ca_file` | Optional PEM file, if a private authority signed the server's certificate |
+| `timeout` | 5 to 25 seconds, `15s` by default |
+| `allow_unencrypted` | Allows `"encryption": "none"`, only for a test server on the same machine |
+
+If the file has an `email` section, it wins. Settings saved through the API are
+kept but not used, and cannot be changed until the section is removed.
+
+Two more things are needed before messages can be sent:
+
+- **An encryption key.** List one in `auth.encryption_keys`; see
+  [Authentication](#authentication). It encrypts a saved password and every waiting
+  message. If it is lost, enter the password again. To replace it, see
+  [Secret key](../engineering/durable-storage.md#secret-key).
+- **A public address.** Links use `auth.public_url`, which must be `https`. Without
+  it only messages without a link can be sent.
+
+`GET /api/settings/email` lists what is missing. A test message needs neither. It
+goes to your own address, and success means that the mail server accepted it. If it
+does not arrive, check the mail server's log and your spam folder.
 
 ## v0.3 Prometheus client
 

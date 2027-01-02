@@ -75,7 +75,7 @@ These events let an administrator reconstruct who gained access, how, and what t
 | `operator_command` | The local recovery command | The operating-system or pod identity as supplied. It is not verified proof of a person |
 | `service` | Consize itself, such as expiring a session | `consize` |
 
-`actor.display` is a separate label, so renaming a person does not break their history. For a signed-in person it is their display name, or their username if they have none. It is recorded when the event is written and is not updated later. Service credentials, the recovery command and Consize have no label. Events that concern another person name them in `details.target_user_id`.
+`actor.display` is a separate label, so renaming a person does not break their history. For a signed-in person it is their display name, or their username if they have none. It is recorded when the event is written and is not updated later. A managed service credential's label is its name and owner. Configured tokens, the recovery command and Consize have no label. Events that concern another person name them in `details.target_user_id`.
 
 ### Rules
 
@@ -127,8 +127,8 @@ Everyone else receives the same events without those details, and without those 
 | `password.reset_completed` | security | identity store |
 | `password.reset_cancelled` | security | identity store |
 | `email.verified` | security | identity store |
-| `email.settings_changed` | configuration | CON-88 |
-| `email.delivery_failed` | security | CON-105 |
+| `email.settings_changed` | configuration | identity store |
+| `email.delivery_failed` | security | identity store |
 | `user.role_changed` | authorization | identity store |
 | `user.approval_permission_changed` | authorization | identity store |
 | `user.disabled` | authorization | identity store |
@@ -144,11 +144,11 @@ Everyone else receives the same events without those details, and without those 
 | `sso.identity_linked` | security | identity store |
 | `sso.sign_in_denied` | security | CON-96 |
 | `sso.access_mapping_changed` | authorization | CON-106 |
-| `service_credential.created` | security | CON-98 |
-| `service_credential.rotated` | security | CON-98 |
-| `service_credential.revoked` | security | CON-98 |
-| `service_credential.expired` | security | CON-98 |
-| `service_credential.first_used` | security | CON-98 |
+| `service_credential.created` | security | identity store |
+| `service_credential.rotated` | security | identity store |
+| `service_credential.revoked` | security | identity store |
+| `service_credential.expired` | security | identity store |
+| `service_credential.first_used` | security | identity store |
 | `access.denied` | authorization | API |
 | `approval.requested` | authorization | CON-97 |
 | `approval.approved` | authorization | CON-97 |

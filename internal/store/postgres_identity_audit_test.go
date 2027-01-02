@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/consize-oss/consize/internal/audit"
+	"github.com/consize-oss/consize/internal/email"
 	"github.com/consize-oss/consize/internal/limit"
 )
 
@@ -342,6 +343,30 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	if onlyEvent(t, st, audit.EventSignInLimitCleared).Details["target_user_id"] != admin.ID {
 		t.Fatal("the cleared limit names the wrong person")
 	}
+
+	// Email settings, and a message that could not be sent.
+	smtp := email.Settings{Host: "smtp.example.com", Port: 587, Encryption: email.StartTLS, SenderAddress: "consize@example.com", Timeout: email.DefaultTimeout}
+	for i := 0; i < 2; i++ {
+		if err := st.SaveEmailSettings(ctx, smtp, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onlyEvent(t, st, audit.EventEmailSettingsChanged)
+	if err := st.EnqueueEmail(ctx, email.PurposeNotice, email.Message{ID: "notice-1"}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := st.ClaimEmail(ctx)
+	if err != nil || queued == nil {
+		t.Fatalf("claim: %v %v", queued, err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := st.FinishEmail(ctx, *queued, &email.SendError{Reason: email.ReasonRejected, Permanent: true}, time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	onlyEvent(t, st, audit.EventEmailDeliveryFailed)
+
+	exerciseServiceCredentialEvents(t, st)
 
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {

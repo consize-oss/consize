@@ -56,6 +56,9 @@ func (s *Server) identify(r *http.Request) (caller, *refusal) {
 	}
 	identity, err := s.auth.Authenticate(r)
 	if err != nil {
+		if presented, ok := s.serviceCredential(r); ok {
+			return s.identifyService(r, presented)
+		}
 		return caller{}, &refusal{http.StatusUnauthorized, "not_signed_in", err.Error()}
 	}
 	return caller{identity: identity}, nil
@@ -98,8 +101,8 @@ type ssoStatus struct {
 	Enabled bool `json:"enabled"`
 }
 
-// handleSignInStatus tells a signed-out page what to show. Email and passkeys
-// stay false until the tickets that add them set them.
+// handleSignInStatus tells a signed-out page what to show. Passkeys stay false
+// until the ticket that adds them sets them.
 func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 	connection := s.transport.Describe(r)
 	status := signInStatus{
@@ -123,6 +126,14 @@ func (s *Server) handleSignInStatus(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status.SSO.Enabled = enabled
+		// A page that is signed out only needs email for links.
+		if s.mailer != nil && s.mailer.CanLink() {
+			if status.EmailConfigured, err = s.mailer.CanQueue(r.Context()); err != nil {
+				slog.Error("sign-in status unavailable", "error", err)
+				refuseUnavailable.write(w)
+				return
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, status)
 }
@@ -155,8 +166,13 @@ type userView struct {
 
 func (s *Server) handleCurrentSession(w http.ResponseWriter, r *http.Request, c caller) {
 	if c.session == nil {
-		writeJSON(w, http.StatusOK, sessionView{State: session.Active, Kind: c.identity.Kind, Permissions: c.identity.Permissions(),
-			User: userView{DisplayName: c.identity.Subject, Role: c.identity.Role}})
+		kind, name := c.identity.Kind, c.identity.Subject
+		if kind == auth.KindService {
+			// The contract calls every bearer credential a token.
+			kind, name = auth.KindToken, c.identity.Name
+		}
+		writeJSON(w, http.StatusOK, sessionView{State: session.Active, Kind: kind, Permissions: c.identity.Permissions(),
+			User: userView{DisplayName: name, Role: c.identity.Role}})
 		return
 	}
 	view, err := s.personView(r, *c.session)
