@@ -80,6 +80,12 @@ var (
 	ErrSessionInactive        = &identityFault{"session is revoked or expired"}
 	ErrSignInGuard            = &identityFault{"local sign-in can be disabled only after a successful SSO administrator sign-in"}
 	ErrInvitationUnavailable  = &identityFault{"invitation is not pending"}
+	ErrInvitationPending      = &identityFault{"that address already has a pending invitation"}
+	ErrInvitationExpired      = &identityFault{"invitation has expired"}
+	ErrInvitationUsed         = &identityFault{"invitation was already accepted"}
+	ErrInvitationCancelled    = &identityFault{"invitation was cancelled or replaced"}
+	ErrInvitationIdentity     = &identityFault{"the identity does not match the invited address"}
+	ErrInviterNotAuthorized   = &identityFault{"the inviter may not grant this access"}
 	ErrPasskeyRegistered      = &identityFault{"passkey credential is already registered"}
 	ErrPasskeyCounter         = &identityFault{"passkey signature counter did not increase; the authenticator may be cloned"}
 	ErrKeyMissing             = &identityFault{"the identity secret key is not configured"}
@@ -225,6 +231,14 @@ type NewOneTimeToken struct {
 	ExpiresAt time.Time
 }
 
+// How the current link of an invitation reached the person. Only a link that
+// Consize queued by email can mark the address verified.
+const (
+	DeliveryNotConfigured = "not_configured"
+	DeliveryEmail         = "email"
+	DeliveryFailed        = "failed"
+)
+
 type Invitation struct {
 	ID             string     `json:"id"`
 	Email          string     `json:"email"`
@@ -234,9 +248,20 @@ type Invitation struct {
 	Status         string     `json:"status"`
 	TokenID        string     `json:"token_id,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+	ResentAt       *time.Time `json:"resent_at,omitempty"`
 	AcceptedAt     *time.Time `json:"accepted_at,omitempty"`
 	AcceptedUserID string     `json:"accepted_user_id,omitempty"`
 	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	// Delivery is one of the Delivery constants. MessageFailed is true when the
+	// queued message ended without being accepted by the mail server.
+	Delivery      string `json:"delivery"`
+	MessageFailed bool   `json:"message_failed,omitempty"`
+}
+
+// Live reports whether the link can still be used at the given time.
+func (i Invitation) Live(now time.Time) bool {
+	return i.Status == InvitationPending && i.ExpiresAt.After(now)
 }
 
 type NewInvitation struct {
@@ -246,12 +271,42 @@ type NewInvitation struct {
 	InvitedBy  string
 	TokenHash  []byte
 	ExpiresAt  time.Time
+	Delivery   string
+}
+
+// ResendInvitation gives a pending invitation a new link. The old one stops
+// working and the lifetime starts again.
+type ResendInvitation struct {
+	ID        string
+	TokenHash []byte
+	ExpiresAt time.Time
+	Delivery  string
+}
+
+// InvitationQuery pages through invitations, newest first. Status is empty for
+// all of them, or pending, accepted, expired or cancelled.
+type InvitationQuery struct {
+	Status string
+	Limit  int
+	After  *InvitationCursor
+}
+
+type InvitationCursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+type InvitationPage struct {
+	Invitations []Invitation
+	HasMore     bool
 }
 
 // AcceptInvitationInput creates the invited account. PasswordHash is empty for
 // an account that will sign in through SSO; External then links that identity
-// in the same transaction. The address stays unverified, because a link
-// delivered by hand does not prove control of the mailbox.
+// in the same transaction. With a password, the address is marked verified only
+// if Consize queued the link by email, because a link delivered by hand does not
+// prove control of the mailbox. With SSO the provider must return the invited
+// address as verified, which also verifies it here.
 type AcceptInvitationInput struct {
 	TokenHash    []byte
 	Username     string
@@ -260,9 +315,12 @@ type AcceptInvitationInput struct {
 	External     *ExternalIdentityInput
 }
 
+// ExternalIdentityInput is what a provider's verified ID token says.
 type ExternalIdentityInput struct {
-	Issuer  string
-	Subject string
+	Issuer        string
+	Subject       string
+	Email         string
+	EmailVerified bool
 }
 
 type FirstAdministrator struct {
@@ -363,9 +421,26 @@ type IdentityStore interface {
 	// calls with the same token, exactly one succeeds.
 	ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error)
 
+	// CreateInvitation refuses an address that has an account
+	// (ErrIdentifierTaken) or a live invitation (ErrInvitationPending), and an
+	// inviter who is not an active administrator (ErrInviterNotAuthorized).
 	CreateInvitation(ctx context.Context, invitation NewInvitation) (Invitation, error)
 	GetInvitation(ctx context.Context, id string) (Invitation, error)
+	ListInvitations(ctx context.Context, query InvitationQuery) (InvitationPage, error)
+	// RevokeInvitation and ResendInvitation return ErrInvitationUnavailable for
+	// an invitation that is no longer pending.
 	RevokeInvitation(ctx context.Context, id string) (Invitation, error)
+	ResendInvitation(ctx context.Context, input ResendInvitation) (Invitation, error)
+	// MarkInvitationDeliveryFailed records that the message for the invitation's
+	// current link could not be queued.
+	MarkInvitationDeliveryFailed(ctx context.Context, id, tokenID string) error
+	// InspectInvitation reads the invitation a link belongs to without using it.
+	// It returns ErrSingleUseInvalid for an unknown link, and
+	// ErrInvitationExpired, ErrInvitationUsed or ErrInvitationCancelled.
+	InspectInvitation(ctx context.Context, tokenHash []byte) (Invitation, error)
+	// AcceptInvitation checks the inviter again, creates the account, links the
+	// identity and consumes the link in one transaction. Whatever fails leaves
+	// no account and the invitation usable.
 	AcceptInvitation(ctx context.Context, input AcceptInvitationInput) (User, error)
 
 	GetIdentityInstance(ctx context.Context) (IdentityInstance, error)

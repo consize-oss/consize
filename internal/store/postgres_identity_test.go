@@ -671,7 +671,7 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 		return err
 	})
 	ok, failures := countErrors(results)
-	if ok != 1 || failures[ErrSingleUseInvalid] != 7 {
+	if ok != 1 || failures[ErrInvitationUsed] != 7 {
 		t.Fatalf("accepting gave %d successes and %v", ok, failures)
 	}
 	user, err := st.FindUser(ctx, "new.person@example.com")
@@ -688,21 +688,24 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if _, err := st.GetPasswordCredential(ctx, user.ID); err != nil {
 		t.Fatalf("the invited account has no password: %v", err)
 	}
-	// Inviting the same address again replaces the earlier pending invitation and its link.
+	// A second invitation for a live one is refused; sending it again replaces the link.
 	_, h1, _ := NewOneTimeSecret()
 	_, h2, _ := NewOneTimeSecret()
-	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "later@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: h1, ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := st.CreateInvitation(ctx, NewInvitation{Email: "LATER@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: h2, ExpiresAt: time.Now().Add(time.Hour)})
+	first, err := st.CreateInvitation(ctx, NewInvitation{Email: "later@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: h1, ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h1, Username: "later1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrSingleUseInvalid) {
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "LATER@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(8), ExpiresAt: time.Now().Add(time.Hour)}); !errors.Is(err, ErrInvitationPending) {
+		t.Fatalf("a second live invitation for one address: %v", err)
+	}
+	if _, err := st.ResendInvitation(ctx, ResendInvitation{ID: first.ID, TokenHash: h2, ExpiresAt: time.Now().Add(time.Hour), Delivery: DeliveryNotConfigured}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h1, Username: "later1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrInvitationCancelled) {
 		t.Fatalf("a superseded invitation link still works: %v", err)
 	}
 	// An SSO invitation links the external identity in the same step.
-	sso, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h2, Username: "later2", External: &ExternalIdentityInput{Issuer: "https://idp.example.com", Subject: "sub-77"}})
+	sso, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h2, Username: "later2", External: &ExternalIdentityInput{Issuer: "https://idp.example.com", Subject: "sub-77", Email: "later@example.com", EmailVerified: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -724,10 +727,10 @@ func TestPostgresIdentityInvitationsKeepTheAddressUnverified(t *testing.T) {
 	if _, err := st.RevokeInvitation(ctx, pending.ID); err != nil {
 		t.Fatalf("the link was burned by the failed accept, so revoking found nothing: %v", err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "third1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrSingleUseInvalid) {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: h3, Username: "third1", PasswordHash: fixturePasswordHash}); !errors.Is(err, ErrInvitationCancelled) {
 		t.Fatalf("a revoked invitation was accepted: %v", err)
 	}
-	if _, err := st.RevokeInvitation(ctx, current.ID); !errors.Is(err, ErrInvitationUnavailable) {
+	if _, err := st.RevokeInvitation(ctx, first.ID); !errors.Is(err, ErrInvitationUnavailable) {
 		t.Fatalf("an accepted invitation was revoked: %v", err)
 	}
 }

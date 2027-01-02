@@ -28,7 +28,11 @@ const (
 	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at, relying_party, transports, backup_eligible, backed_up`
 	sessionColumns   = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
 	singleUseColumns = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
-	inviteColumns    = `id::text, email, role, can_approve, invited_by::text, status, COALESCE(token_id::text, ''), created_at, accepted_at, COALESCE(accepted_user_id::text, ''), revoked_at`
+	// inviteColumns reads an invitation aliased as i. The last value is whether
+	// the message queued for its current link ended without being accepted.
+	inviteColumns = `i.id::text, i.email, i.role, i.can_approve, i.invited_by::text, i.status, COALESCE(i.token_id::text, ''), i.created_at, i.expires_at, i.resent_at,
+		i.accepted_at, COALESCE(i.accepted_user_id::text, ''), i.revoked_at, i.delivery,
+		COALESCE((SELECT m.state = 'failed' FROM email_messages m WHERE m.id = 'invitation-' || i.token_id::text), false)`
 )
 
 // SetIdentityKeyring sets the keys that seal TOTP secrets. Call it once at
@@ -72,6 +76,8 @@ func identityFailure(op string, err error) error {
 			return ErrIdentifierTaken
 		case "external_identities_pkey":
 			return ErrExternalIdentityLinked
+		case "invitations_one_pending":
+			return ErrInvitationPending
 		case "mfa_factors_credential":
 			return ErrPasskeyRegistered
 		}
@@ -134,7 +140,8 @@ func scanToken(row pgx.Row) (OneTimeToken, error) {
 
 func scanInvitation(row pgx.Row) (Invitation, error) {
 	var i Invitation
-	err := row.Scan(&i.ID, &i.Email, &i.Role, &i.CanApprove, &i.InvitedBy, &i.Status, &i.TokenID, &i.CreatedAt, &i.AcceptedAt, &i.AcceptedUserID, &i.RevokedAt)
+	err := row.Scan(&i.ID, &i.Email, &i.Role, &i.CanApprove, &i.InvitedBy, &i.Status, &i.TokenID, &i.CreatedAt, &i.ExpiresAt, &i.ResentAt,
+		&i.AcceptedAt, &i.AcceptedUserID, &i.RevokedAt, &i.Delivery, &i.MessageFailed)
 	return i, err
 }
 
@@ -285,7 +292,7 @@ func (p *Postgres) DisableUser(ctx context.Context, id string) (User, error) {
 		if err = p.revokeServiceCredentialsOf(ctx, tx, id, "owner_disabled"); err != nil {
 			return err
 		}
-		if err = p.withdrawIssued(ctx, tx, id); err != nil {
+		if err = p.withdrawIssued(ctx, tx, id, "inviter_disabled"); err != nil {
 			return err
 		}
 		if err = p.staleApprovals(ctx, tx, id, true); err != nil {
@@ -800,152 +807,6 @@ func (p *Postgres) GetOneTimeToken(ctx context.Context, purpose string, hash []b
 func (p *Postgres) ConsumeOneTimeToken(ctx context.Context, purpose string, hash []byte) (OneTimeToken, error) {
 	token, err := consumeToken(ctx, p.pool, purpose, hash, p.identityNow())
 	return token, identityFailure("consume token", err)
-}
-
-// ---- invitations ----
-
-func (p *Postgres) CreateInvitation(ctx context.Context, input NewInvitation) (Invitation, error) {
-	if err := validateRole(input.Role); err != nil {
-		return Invitation{}, err
-	}
-	email, normalized, err := NormalizeEmail(input.Email)
-	if err != nil {
-		return Invitation{}, err
-	}
-	var out Invitation
-	ctx = withCorrelation(ctx)
-	err = p.identityTx(ctx, "create invitation", func(tx pgx.Tx) error {
-		now := p.identityNow()
-		var taken bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identifiers WHERE normalized = $1)`, normalized).Scan(&taken); err != nil {
-			return err
-		}
-		if taken {
-			return ErrIdentifierTaken
-		}
-		// Inviting the same address again replaces the earlier pending invitation.
-		if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE used_at IS NULL AND revoked_at IS NULL
-            AND id IN (SELECT token_id FROM invitations WHERE email_normalized = $1 AND status = 'pending')`, normalized, now); err != nil {
-			return err
-		}
-		replaced, err := tx.Query(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE email_normalized = $1 AND status = 'pending' RETURNING id::text`, normalized, now)
-		if err != nil {
-			return err
-		}
-		var earlier []string
-		for replaced.Next() {
-			var earlierID string
-			if err := replaced.Scan(&earlierID); err != nil {
-				replaced.Close()
-				return err
-			}
-			earlier = append(earlier, earlierID)
-		}
-		replaced.Close()
-		if err := replaced.Err(); err != nil {
-			return err
-		}
-		for _, earlierID := range earlier {
-			if err := p.recordIdentity(ctx, tx, audit.EventInvitationCancelled, "invitation_replaced", map[string]any{"target": earlierID}); err != nil {
-				return err
-			}
-		}
-		token, err := insertToken(ctx, tx, NewOneTimeToken{Purpose: PurposeInvitation, Hash: input.TokenHash, ExpiresAt: input.ExpiresAt}, now)
-		if err != nil {
-			return err
-		}
-		out, err = scanInvitation(tx.QueryRow(ctx, `INSERT INTO invitations (email, email_normalized, role, can_approve, invited_by, token_id, created_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+inviteColumns, email, normalized, input.Role, input.CanApprove, input.InvitedBy, token.ID, now))
-		if err != nil {
-			return err
-		}
-		// The invited address is personal data and is not copied into the audit history.
-		return p.recordIdentity(ctx, tx, audit.EventInvitationCreated, "", map[string]any{"target": out.ID, "role": input.Role, "can_approve": input.CanApprove})
-	})
-	return out, err
-}
-
-func (p *Postgres) GetInvitation(ctx context.Context, id string) (Invitation, error) {
-	invitation, err := scanInvitation(p.pool.QueryRow(ctx, `SELECT `+inviteColumns+` FROM invitations WHERE id = $1`, id))
-	return invitation, identityFailure("get invitation", err)
-}
-
-func (p *Postgres) RevokeInvitation(ctx context.Context, id string) (Invitation, error) {
-	var out Invitation
-	err := p.identityTx(ctx, "revoke invitation", func(tx pgx.Tx) error {
-		now := p.identityNow()
-		invitation, err := scanInvitation(tx.QueryRow(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE id = $1 AND status = 'pending' RETURNING `+inviteColumns, id, now))
-		if errors.Is(err, pgx.ErrNoRows) {
-			var exists bool
-			if tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM invitations WHERE id = $1)`, id).Scan(&exists) == nil && exists {
-				return ErrInvitationUnavailable
-			}
-			return ErrIdentityNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if invitation.TokenID != "" {
-			if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL`, invitation.TokenID, now); err != nil {
-				return err
-			}
-		}
-		out = invitation
-		return p.recordIdentity(ctx, tx, audit.EventInvitationCancelled, "", map[string]any{"target": invitation.ID})
-	})
-	return out, err
-}
-
-func (p *Postgres) AcceptInvitation(ctx context.Context, input AcceptInvitationInput) (User, error) {
-	if (input.PasswordHash != "") == (input.External != nil) {
-		return User{}, fmt.Errorf("%w: give either a password hash or an external identity", ErrInvalidIdentityInput)
-	}
-	if input.PasswordHash != "" {
-		if err := validatePasswordHash(input.PasswordHash); err != nil {
-			return User{}, err
-		}
-	}
-	var out User
-	ctx = withCorrelation(ctx)
-	err := p.identityTx(ctx, "accept invitation", func(tx pgx.Tx) error {
-		now := p.identityNow()
-		token, err := consumeToken(ctx, tx, PurposeInvitation, input.TokenHash, now)
-		if err != nil {
-			return err
-		}
-		invitation, err := scanInvitation(tx.QueryRow(ctx, `SELECT `+inviteColumns+` FROM invitations WHERE token_id = $1 AND status = 'pending' FOR UPDATE`, token.ID))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvitationUnavailable
-		}
-		if err != nil {
-			return err
-		}
-		out, err = insertUser(ctx, tx, NewUser{Username: input.Username, Email: invitation.Email, DisplayName: input.DisplayName, Role: invitation.Role, CanApprove: invitation.CanApprove}, now)
-		if err != nil {
-			return err
-		}
-		if input.PasswordHash != "" {
-			if err := setPasswordHash(ctx, tx, out.ID, input.PasswordHash, now); err != nil {
-				return err
-			}
-		} else if _, err := linkExternalIdentity(ctx, tx, input.External.Issuer, input.External.Subject, out.ID, now); err != nil {
-			return err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE invitations SET status = 'accepted', accepted_at = $2, accepted_user_id = $3 WHERE id = $1`, invitation.ID, now, out.ID); err != nil {
-			return err
-		}
-		// Nobody is signed in yet, so the new person is the actor.
-		actx := actedBy(ctx, out.ID)
-		method := "local"
-		if input.External != nil {
-			method = "sso"
-			if err = p.recordIdentity(actx, tx, audit.EventSSOIdentityLinked, "", map[string]any{"target_user_id": out.ID, "method": method}); err != nil {
-				return err
-			}
-		}
-		return p.recordIdentity(actx, tx, audit.EventInvitationAccepted, "", map[string]any{"target": invitation.ID, "target_user_id": out.ID, "role": out.Role, "can_approve": out.CanApprove, "method": method})
-	})
-	return out, err
 }
 
 // ---- instance state and first administrator ----

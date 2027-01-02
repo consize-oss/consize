@@ -56,6 +56,9 @@ type SSOSignInAttempt struct {
 	CallbackURL  string
 	ReturnTo     string
 	ExpiresAt    time.Time
+	// InvitationTokenHash is set when the person is joining through an
+	// invitation. It is the hash of the link's token, and nothing else of it.
+	InvitationTokenHash []byte
 }
 
 // MaxSSOSignInAttempts bounds how many sign-ins can be unfinished at once.

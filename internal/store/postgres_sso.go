@@ -180,9 +180,13 @@ func (p *Postgres) CreateSSOSignInAttempt(ctx context.Context, a SSOSignInAttemp
 	if _, err := p.pool.Exec(ctx, `DELETE FROM sso_sign_in_attempts WHERE expires_at <= $1`, p.identityNow()); err != nil {
 		return err
 	}
-	tag, err := p.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts (state_hash, binding_hash, nonce, code_verifier, revision, callback_url, return_to, expires_at)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT count(*) FROM sso_sign_in_attempts) < $9`,
-		a.StateHash, a.BindingHash, a.Nonce, a.CodeVerifier, a.Revision, a.CallbackURL, a.ReturnTo, a.ExpiresAt, MaxSSOSignInAttempts)
+	var invitation any
+	if len(a.InvitationTokenHash) > 0 {
+		invitation = a.InvitationTokenHash
+	}
+	tag, err := p.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts (state_hash, binding_hash, nonce, code_verifier, revision, callback_url, return_to, expires_at, invitation_token_hash)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,$10 WHERE (SELECT count(*) FROM sso_sign_in_attempts) < $9`,
+		a.StateHash, a.BindingHash, a.Nonce, a.CodeVerifier, a.Revision, a.CallbackURL, a.ReturnTo, a.ExpiresAt, MaxSSOSignInAttempts, invitation)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrSSOAttemptLimit
 	}
@@ -191,8 +195,8 @@ func (p *Postgres) CreateSSOSignInAttempt(ctx context.Context, a SSOSignInAttemp
 
 func (p *Postgres) TakeSSOSignInAttempt(ctx context.Context, stateHash, bindingHash []byte) (SSOSignInAttempt, error) {
 	a := SSOSignInAttempt{StateHash: stateHash, BindingHash: bindingHash}
-	err := p.pool.QueryRow(ctx, `DELETE FROM sso_sign_in_attempts WHERE state_hash=$1 AND binding_hash=$2 AND expires_at > $3 RETURNING nonce, code_verifier, revision, callback_url, return_to, expires_at`,
-		stateHash, bindingHash, p.identityNow()).Scan(&a.Nonce, &a.CodeVerifier, &a.Revision, &a.CallbackURL, &a.ReturnTo, &a.ExpiresAt)
+	err := p.pool.QueryRow(ctx, `DELETE FROM sso_sign_in_attempts WHERE state_hash=$1 AND binding_hash=$2 AND expires_at > $3 RETURNING nonce, code_verifier, revision, callback_url, return_to, expires_at, invitation_token_hash`,
+		stateHash, bindingHash, p.identityNow()).Scan(&a.Nonce, &a.CodeVerifier, &a.Revision, &a.CallbackURL, &a.ReturnTo, &a.ExpiresAt, &a.InvitationTokenHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SSOSignInAttempt{}, ErrNotFound
 	}

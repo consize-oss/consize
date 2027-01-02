@@ -26,7 +26,8 @@ Some existing reference pages and `SECURITY.md` describe password accounts, setu
 | TOTP and recovery codes | Implemented | CON-104 |
 | Passkeys | Implemented | CON-114 |
 | OIDC sign-in, account linking and group mapping | Proposed | CON-89, CON-96, CON-106 |
-| Invitations and the user directory | Proposed | CON-116, CON-95 |
+| Invitations (create, resend, cancel, accept with a password or through SSO) | Implemented | CON-116 |
+| The user directory and access management | Proposed | CON-95 |
 | Named, deny-by-default permissions on every request | Proposed | CON-86 |
 | Different requester and approver for governed changes | Proposed | CON-28, CON-97 |
 | Audited local recovery command | Implemented | CON-115 |

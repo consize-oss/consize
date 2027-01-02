@@ -42,6 +42,8 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"GET /api/users", "GET /api/users/{user_id}", "PATCH /api/users/{user_id}", "POST /api/users/{user_id}/disable",
 		"POST /api/users/{user_id}/enable", "GET /api/users/{user_id}/sessions", "DELETE /api/users/{user_id}/sessions/{session_id}",
 		"POST /api/users/{user_id}/revoke-sessions", "POST /api/users/{user_id}/password-reset", "POST /api/users/{user_id}/reset-mfa", "DELETE /api/users/{user_id}/password-reset", "POST /api/auth/notices/{notice_id}/dismiss",
+		"POST /api/auth/invitations/inspect", "POST /api/auth/invitations/accept",
+		"GET /api/invitations", "POST /api/invitations", "POST /api/invitations/{invitation_id}/resend", "POST /api/invitations/{invitation_id}/cancel",
 		"GET /api/service-credentials", "POST /api/service-credentials", "POST /api/service-credentials/{credential_id}/rotate", "POST /api/service-credentials/{credential_id}/revoke",
 		"GET /api/auth/mfa/factors", "POST /api/auth/mfa/totp", "POST /api/auth/mfa/totp/confirm", "PATCH /api/auth/mfa/factors/{factor_id}",
 		"DELETE /api/auth/mfa/factors/{factor_id}", "POST /api/auth/mfa/recovery-codes", "POST /api/auth/mfa/challenge", "POST /api/auth/mfa/challenge/passkey-options", "POST /api/auth/mfa/passkeys", "POST /api/auth/mfa/passkeys/options", "POST /api/auth/reauthenticate/passkey-options", "POST /api/auth/mfa/recovery",

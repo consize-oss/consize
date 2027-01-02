@@ -136,10 +136,11 @@ Everyone else receives the same events without those details, and without those 
 | `user.disabled` | authorization | identity store |
 | `user.enabled` | authorization | identity store |
 | `invitation.created` | authorization | identity store |
-| `invitation.resent` | authorization | CON-116 |
+| `invitation.resent` | authorization | identity store |
 | `invitation.cancelled` | authorization | identity store |
 | `invitation.accepted` | authorization | identity store |
-| `invitation.expired` | authorization | CON-116 |
+| `invitation.expired` | authorization | identity store |
+| `invitation.failed` | security | API |
 | `sso.settings_changed` | configuration | identity store |
 | `sso.tested` | configuration | identity store |
 | `sso.test_failed` | configuration | API |

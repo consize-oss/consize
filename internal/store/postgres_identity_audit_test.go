@@ -233,18 +233,19 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	// Invitations.
 	hash1, hash2 := fixtureHash(31), fixtureHash(32)
 	expires := time.Now().Add(24 * time.Hour)
-	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "guest@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: hash1, ExpiresAt: expires}); err != nil {
-		t.Fatal(err)
-	}
-	current, err := st.CreateInvitation(ctx, NewInvitation{Email: "Guest@Example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: hash2, ExpiresAt: expires})
+	firstInvitation, err := st.CreateInvitation(ctx, NewInvitation{Email: "guest@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: hash1, ExpiresAt: expires})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created := identityEvents(t, st, audit.EventInvitationCreated); len(created) != 2 || created[1].Details["target"] != current.ID {
+	current, err := st.ResendInvitation(ctx, ResendInvitation{ID: firstInvitation.ID, TokenHash: hash2, ExpiresAt: expires, Delivery: DeliveryNotConfigured})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created := identityEvents(t, st, audit.EventInvitationCreated); len(created) != 1 || created[0].Details["target"] != current.ID {
 		t.Fatalf("created: %+v", created)
 	}
-	if replaced := onlyEvent(t, st, audit.EventInvitationCancelled); replaced.ReasonCode != "invitation_replaced" {
-		t.Fatalf("replaced: %+v", replaced)
+	if resent := onlyEvent(t, st, audit.EventInvitationResent); resent.Details["target"] != current.ID {
+		t.Fatalf("resent: %+v", resent)
 	}
 	accepted, err := st.AcceptInvitation(context.Background(), AcceptInvitationInput{TokenHash: hash2, Username: "guest1", PasswordHash: fixturePasswordHash})
 	if err != nil {
@@ -261,14 +262,26 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	if _, err := st.RevokeInvitation(ctx, sso.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(identityEvents(t, st, audit.EventInvitationCancelled)) != 2 {
+	if len(identityEvents(t, st, audit.EventInvitationCancelled)) != 1 {
 		t.Fatal("a cancelled invitation was not recorded")
 	}
 	if _, err := st.RevokeInvitation(ctx, sso.ID); !errors.Is(err, ErrInvitationUnavailable) {
 		t.Fatalf("second cancel: %v", err)
 	}
-	if len(identityEvents(t, st, audit.EventInvitationCancelled)) != 2 {
+	if len(identityEvents(t, st, audit.EventInvitationCancelled)) != 1 {
 		t.Fatal("a refused cancel was recorded")
+	}
+	// An invitation that ran out no longer blocks the address, and is recorded as expired.
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(70), ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	st.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if _, err := st.CreateInvitation(ctx, NewInvitation{Email: "late@example.com", Role: RoleViewer, InvitedBy: admin.ID, TokenHash: fixtureHash(71), ExpiresAt: time.Now().Add(3 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	st.now = time.Now
+	if expired := onlyEvent(t, st, audit.EventInvitationExpired); expired.ReasonCode != "expired_before_new_invitation" {
+		t.Fatalf("expired: %+v", expired)
 	}
 
 	// Linking an identity and changing sign-in settings.
@@ -552,7 +565,7 @@ func TestPostgresIdentityAuditNeverHoldsASecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: fixtureCanaryInvite, Username: "canaryguest", External: &ExternalIdentityInput{Issuer: canaryIssuer, Subject: canarySubject}}); err != nil {
+	if _, err := st.AcceptInvitation(ctx, AcceptInvitationInput{TokenHash: fixtureCanaryInvite, Username: "canaryguest", External: &ExternalIdentityInput{Issuer: canaryIssuer, Subject: canarySubject, Email: canaryMail, EmailVerified: true}}); err != nil {
 		t.Fatal(err)
 	}
 	_ = invitation

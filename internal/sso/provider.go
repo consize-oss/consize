@@ -305,8 +305,26 @@ func (p *Provider) AuthorizationURL(ctx context.Context, redirect, state, nonce,
 	return p.oauth(m, redirect).AuthCodeURL(state, oidc.Nonce(nonce), oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "login")), nil
 }
 
-// Identity is what a verified ID token says.
-type Identity struct{ Issuer, Subject string }
+// Identity is what a verified ID token says. Email is the address the provider
+// put in the token, and EmailVerified is true only if the provider said, with a
+// true value, that it checked that address. Neither identifies the person:
+// only Issuer and Subject do.
+type Identity struct {
+	Issuer, Subject string
+	Email           string
+	EmailVerified   bool
+}
+
+// verifiedClaim reads email_verified. Providers send a boolean; a few send the
+// word "true" as a string. Anything else, including a missing claim, is false.
+func verifiedClaim(raw json.RawMessage) bool {
+	var flag bool
+	if json.Unmarshal(raw, &flag) == nil {
+		return flag
+	}
+	var word string
+	return json.Unmarshal(raw, &word) == nil && word == "true"
+}
 
 // Exchange trades the code for tokens and verifies the ID token. The tokens are
 // dropped.
@@ -336,7 +354,9 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 		return Identity{}, fail(CheckIdentity, "the ID token did not verify; check the client ID and the provider's signing keys and clock")
 	}
 	var claims struct {
-		AuthorizedParty string `json:"azp"`
+		AuthorizedParty string          `json:"azp"`
+		Email           string          `json:"email"`
+		EmailVerified   json.RawMessage `json:"email_verified"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return Identity{}, fail(CheckIdentity, "the ID token did not verify; check the client ID and the provider's signing keys and clock")
@@ -346,5 +366,5 @@ func (p *Provider) Exchange(ctx context.Context, redirect, code, nonce, verifier
 		len(idToken.Audience) > 1 && claims.AuthorizedParty == "" {
 		return Identity{}, fail(CheckIdentity, "the ID token does not belong to this sign-in")
 	}
-	return Identity{Issuer: idToken.Issuer, Subject: idToken.Subject}, nil
+	return Identity{Issuer: idToken.Issuer, Subject: idToken.Subject, Email: claims.Email, EmailVerified: verifiedClaim(claims.EmailVerified)}, nil
 }

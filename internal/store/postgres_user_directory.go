@@ -178,7 +178,7 @@ func (p *Postgres) applyAccess(ctx context.Context, tx pgx.Tx, before User, role
 		}
 	}
 	if before.Role == RoleAdmin && role != RoleAdmin {
-		if err := p.withdrawIssued(ctx, tx, before.ID); err != nil {
+		if err := p.withdrawIssued(ctx, tx, before.ID, "inviter_lost_access"); err != nil {
 			return User{}, err
 		}
 	}
@@ -204,30 +204,14 @@ func (p *Postgres) revokeSessions(ctx context.Context, tx pgx.Tx, userID, reason
 }
 
 // withdrawIssued cancels the invitations and reset links a person created and
-// have not been used.
-func (p *Postgres) withdrawIssued(ctx context.Context, tx pgx.Tx, userID string) error {
-	now := p.identityNow()
-	if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE created_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, now); err != nil {
+// have not been used. The invitations go first, through the same path as any
+// other cancellation, so each is ended and recorded with the reason.
+func (p *Postgres) withdrawIssued(ctx context.Context, tx pgx.Tx, userID, reason string) error {
+	if err := p.cancelInvitationsBy(ctx, tx, userID, reason); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE used_at IS NULL AND revoked_at IS NULL
-        AND id IN (SELECT token_id FROM invitations WHERE invited_by = $1 AND status = 'pending')`, userID, now); err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, `UPDATE invitations SET status = 'revoked', revoked_at = $2 WHERE invited_by = $1 AND status = 'pending' RETURNING id::text`, userID, now)
-	if err != nil {
-		return err
-	}
-	cancelled, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return err
-	}
-	for _, id := range cancelled {
-		if err := p.recordIdentity(ctx, tx, audit.EventInvitationCancelled, "inviter_lost_access", map[string]any{"target": id}); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE created_by = $1 AND used_at IS NULL AND revoked_at IS NULL`, userID, p.identityNow())
+	return err
 }
 
 // staleApprovals withdraws the open approvals a person decided and, if asked,

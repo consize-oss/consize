@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -55,8 +56,9 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Purpose  string `json:"purpose"`
-		ReturnTo string `json:"return_to"`
+		Purpose         string `json:"purpose"`
+		ReturnTo        string `json:"return_to"`
+		InvitationToken string `json:"invitation_token"`
 	}
 	if !s.decodePublic(w, r, &in) {
 		return
@@ -64,7 +66,8 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 	if in.ReturnTo == "" {
 		in.ReturnTo = "/"
 	}
-	if in.Purpose != "sign_in" || len(in.ReturnTo) > 512 || !returnPath.MatchString(in.ReturnTo) {
+	joining := in.Purpose == "accept_invitation"
+	if !joining && in.Purpose != "sign_in" || len(in.ReturnTo) > 512 || !returnPath.MatchString(in.ReturnTo) || joining != (in.InvitationToken != "") {
 		refuseInvalidRequest.write(w)
 		return
 	}
@@ -93,6 +96,14 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 		s.ssoUnavailable(w, err)
 		return
 	}
+	// A dead link is refused before anyone is sent to the provider.
+	var link []byte
+	if joining {
+		var ok bool
+		if link, ok = s.ssoInvitationStart(w, r, in.InvitationToken); !ok {
+			return
+		}
+	}
 	connection := s.transport.Describe(r)
 	binding := bindingValue(r, connection)
 	var values [4]string
@@ -115,7 +126,7 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 	}
 	stateHash, bindingHash := sha256.Sum256([]byte(state)), sha256.Sum256([]byte(binding))
 	err = s.sso.store.CreateSSOSignInAttempt(r.Context(), store.SSOSignInAttempt{StateHash: stateHash[:], BindingHash: bindingHash[:], Nonce: nonce,
-		CodeVerifier: verifier, Revision: p.Revision, CallbackURL: callback, ReturnTo: in.ReturnTo, ExpiresAt: time.Now().Add(ssoAttemptTimeout)})
+		CodeVerifier: verifier, Revision: p.Revision, CallbackURL: callback, ReturnTo: in.ReturnTo, ExpiresAt: time.Now().Add(ssoAttemptTimeout), InvitationTokenHash: link})
 	if err != nil {
 		s.ssoUnavailable(w, err)
 		return
@@ -199,6 +210,10 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		fail(code, failure.Check, nil)
 		return true
 	}
+	if len(attempt.InvitationTokenHash) > 0 {
+		s.completeSSOInvitation(w, r, attempt, identity)
+		return true
+	}
 	// Only the verified issuer and subject identify an account. Nobody is
 	// created or linked here.
 	link, err := s.identities.FindExternalIdentity(ctx, identity.Issuer, identity.Subject)
@@ -210,17 +225,26 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		s.ssoUnavailable(w, err)
 		return true
 	}
-	token, current, err := s.sessions.Start(ctx, link.UserID, store.AuthOIDC)
-	if errors.Is(err, store.ErrIdentityNotFound) {
+	if errors.Is(s.startSSOSession(w, r, ctx, connection, link.UserID, attempt.ReturnTo), store.ErrIdentityNotFound) {
 		fail("sso_failed", "account", map[string]any{"target_user_id": link.UserID})
-		return true
+	}
+	return true
+}
+
+// startSSOSession gives a person who came through the provider a session and
+// sends the browser on. It writes the answer, except for a person who cannot
+// sign in, which it returns as ErrIdentityNotFound for the caller to explain.
+func (s *Server) startSSOSession(w http.ResponseWriter, r *http.Request, ctx context.Context, connection session.Connection, userID, returnTo string) error {
+	token, current, err := s.sessions.Start(ctx, userID, store.AuthOIDC)
+	if errors.Is(err, store.ErrIdentityNotFound) {
+		return err
 	}
 	if err != nil {
 		s.ssoUnavailable(w, err)
-		return true
+		return nil
 	}
 	// Access is given only if the sign-in is on record.
-	if err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: link.UserID}, map[string]any{"method": "sso"}); err == nil {
+	if err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: userID}, map[string]any{"method": "sso"}); err == nil {
 		s.endReplacedSession(r, connection)
 		err = session.SetCookies(w, connection, token)
 	}
@@ -229,9 +253,69 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 			slog.Error("unfinished sign-in not ended", "error", endErr)
 		}
 		s.ssoUnavailable(w, err)
-		return true
+		return nil
 	}
 	// A redirect, so the code does not stay in the address bar or history.
-	http.Redirect(w, r, attempt.ReturnTo, http.StatusSeeOther)
-	return true
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+	return nil
+}
+
+// completeSSOInvitation finishes a sign-in that a person started to accept an
+// invitation. Whatever the provider says, the account is the invitation's:
+// its address, its role. The provider must return that address as verified.
+// An identity that is already linked to someone is never used here, and an
+// existing account is never reached through an address that matches.
+func (s *Server) completeSSOInvitation(w http.ResponseWriter, r *http.Request, attempt store.SSOSignInAttempt, identity sso.Identity) {
+	ctx := audit.WithOrigin(r.Context(), s.requestOrigin(r))
+	connection := s.transport.Describe(r)
+	fail := func(reason, check string) {
+		s.recordInvitationFailure(r, reason, "sso")
+		s.invitationRedirect(w, r, check)
+	}
+	if s.signedInAlready(r) {
+		fail("signed_in", "signed_in")
+		return
+	}
+	switch _, err := s.identities.FindExternalIdentity(ctx, identity.Issuer, identity.Subject); {
+	case err == nil:
+		fail("identity_already_linked", "already_linked")
+		return
+	case !errors.Is(err, store.ErrIdentityNotFound):
+		s.ssoUnavailable(w, err)
+		return
+	}
+	link := attempt.InvitationTokenHash
+	user, err := s.identities.AcceptInvitation(ctx, store.AcceptInvitationInput{TokenHash: link,
+		External: &store.ExternalIdentityInput{Issuer: identity.Issuer, Subject: identity.Subject, Email: identity.Email, EmailVerified: identity.EmailVerified}})
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrInvitationIdentity):
+		if !identity.EmailVerified {
+			fail("email_not_verified", "invitation_email_unverified")
+		} else {
+			fail("identity_mismatch", "invitation_email")
+		}
+		return
+	case errors.Is(err, store.ErrInvitationExpired):
+		fail(linkFailure(err), "invitation_expired")
+		return
+	case errors.Is(err, store.ErrInvitationUsed):
+		fail(linkFailure(err), "invitation_used")
+		return
+	case errors.Is(err, store.ErrInvitationCancelled), errors.Is(err, store.ErrSingleUseInvalid):
+		fail(linkFailure(err), "invitation_cancelled")
+		return
+	case errors.Is(err, store.ErrExternalIdentityLinked):
+		fail(linkFailure(err), "already_linked")
+		return
+	case errors.Is(err, store.ErrIdentifierTaken):
+		fail(linkFailure(err), "username_taken")
+		return
+	default:
+		s.ssoUnavailable(w, err)
+		return
+	}
+	if errors.Is(s.startSSOSession(w, r, ctx, connection, user.ID, attempt.ReturnTo), store.ErrIdentityNotFound) {
+		s.ssoUnavailable(w, store.ErrIdentityNotFound)
+	}
 }

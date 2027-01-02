@@ -19,7 +19,7 @@ var promisedEvents = map[string][]string{
 	"Password":      {"password.changed", "password.reset_requested", "password.reset_completed", "password.reset_cancelled"},
 	"Email":         {"email.verified", "email.settings_changed", "email.delivery_failed"},
 	"Users":         {"user.role_changed", "user.approval_permission_changed", "user.disabled", "user.enabled"},
-	"Invitations":   {"invitation.created", "invitation.resent", "invitation.cancelled", "invitation.accepted", "invitation.expired"},
+	"Invitations":   {"invitation.created", "invitation.resent", "invitation.cancelled", "invitation.accepted", "invitation.expired", "invitation.failed"},
 	"SSO":           {"sso.settings_changed", "sso.tested", "sso.test_failed", "sso.identity_linked", "sso.sign_in_denied", "sso.access_mapping_changed"},
 	"Service creds": {"service_credential.created", "service_credential.rotated", "service_credential.revoked", "service_credential.expired", "service_credential.first_used"},
 	"Access":        {"access.denied"},
@@ -90,7 +90,7 @@ func TestIdentityEventsRefuseSecretsAndTypedNames(t *testing.T) {
 }
 
 func TestFailedAttemptsAreRestrictedAndNothingElseIs(t *testing.T) {
-	want := map[string]bool{EventSetupCodeRejected: true, EventSignInFailed: true, EventSignInMFAFailed: true, EventSignInRateLimited: true, EventSSOSignInDenied: true}
+	want := map[string]bool{EventSetupCodeRejected: true, EventSignInFailed: true, EventSignInMFAFailed: true, EventSignInRateLimited: true, EventSSOSignInDenied: true, EventInvitationFailed: true}
 	for _, spec := range Catalogue {
 		if spec.Restricted != want[spec.Type] {
 			t.Errorf("%s restricted = %v", spec.Type, spec.Restricted)
