@@ -176,6 +176,16 @@ func (s *Store) GetIdentityInstance(context.Context) (store.IdentityInstance, er
 	return s.Instance, s.Err
 }
 
+// LocalSignInExceptionsActive and the methods after it answer for a store where
+// an operator has allowed nobody and left no notice.
+func (s *Store) LocalSignInExceptionsActive(context.Context) (bool, error) { return false, s.Err }
+
+func (s *Store) LocalSignInAllowed(context.Context, string) (bool, error) { return false, s.Err }
+
+func (s *Store) ListAdministratorNotices(context.Context, string) ([]store.AdministratorNotice, error) {
+	return nil, s.Err
+}
+
 func (s *Store) ReserveAttempt(_ context.Context, rules []limit.Rule) (limit.Decision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -96,6 +96,7 @@ Each event written for a request records `details.source_address` and `details.b
 Operational audit stays readable by every role. Only an Instance administrator, meaning a caller who can manage access, sees:
 
 - `source_address` and `browser` on any event;
+- `operator` and `recovery_reason` on the `recovery.*` events, which name the person who ran the local recovery command as they gave it and the reason they wrote;
 - failed sign-in attempts: `setup.token_rejected`, `sign_in.failed`, `sign_in.mfa_failed`, `sign_in.rate_limited` and `sso.sign_in_denied`.
 
 Everyone else receives the same events without those details, and without those events. This applies to `GET /api/audit` and `GET /api/audit/export`. The store leaves failed attempts out while selecting, so every page is full and the cursor moves past them. Details are removed when the response is built. Filters cannot be used to find hidden events.
@@ -154,9 +155,9 @@ Everyone else receives the same events without those details, and without those 
 | `approval.rejected` | authorization | CON-97 |
 | `approval.expired` | authorization | CON-97 |
 | `approval.invalidated` | authorization | CON-97 |
-| `recovery.started` | security | CON-115 |
-| `recovery.completed` | security | CON-115 |
-| `recovery.failed` | security | CON-115 |
+| `recovery.started` | security | identity store |
+| `recovery.completed` | security | identity store |
+| `recovery.failed` | security | identity store |
 
 Notes on individual events:
 
