@@ -32,7 +32,7 @@ Passwords, keys and tokens are generated for each run. The identity provider and
 | 12. Connect and discover | | Discovery runs against a real cluster in CI, but with the cluster's administrator. The read-only identity is tested by `TestClusterProviderIdentities`, which CI does not run |
 | 13. Service credentials | Create, use, rotate with and without overlap, revoke, restart | |
 
-Passkeys are covered after CON-114. Accessibility, both themes and browser storage need the sign-in and Settings pages.
+Passkeys work only over HTTPS, so they are tested with a virtual device in `internal/api`, not here. Accessibility, both themes and browser storage need the sign-in and Settings pages.
 
 ## Rules for every route
 
