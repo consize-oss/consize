@@ -25,6 +25,9 @@ type route struct {
 	needs   needs
 	public  bool
 	handler http.HandlerFunc
+	// orSession marks a public route whose handler also serves requests that
+	// need a session, and checks those itself.
+	orSession bool
 	// session serves one method to a signed-in person, whatever their role.
 	session *sessionRoute
 	// signedIn refuses tokens and the local caller: only a person's session
@@ -127,6 +130,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/auth/mfa/challenge", session: &sessionRoute{method: http.MethodPost, handler: s.handleChallenge, states: challenge}},
 		{pattern: "/api/auth/mfa/recovery", session: &sessionRoute{method: http.MethodPost, handler: s.handleRecoveryCode, states: challenge}},
 		{pattern: "/api/account/password", session: &sessionRoute{method: http.MethodPost, handler: s.handleChangePassword, recent: true}},
+		{pattern: "/api/account/sso-link", session: &sessionRoute{method: http.MethodDelete, handler: s.handleUnlinkSSO, recent: true}},
 		{pattern: "/api/account/profile", session: &sessionRoute{method: http.MethodPatch, handler: s.handleProfile}},
 		{pattern: "/api/account/sessions", session: &sessionRoute{method: http.MethodGet, handler: s.handleOwnSessions}},
 		{pattern: "/api/account/sessions/{session_id}", session: &sessionRoute{method: http.MethodDelete, handler: s.handleRevokeOwnSession}},
@@ -144,7 +148,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},
 		{pattern: "/api/service-credentials/{id}/revoke", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRevokeServiceCredential)},
 		// The provider redirects the browser here; the handler identifies it.
-		{pattern: "/api/auth/sso/start", public: true, handler: write(s.handleSSOStart)},
+		{pattern: "/api/auth/sso/start", public: true, orSession: true, handler: write(s.handleSSOStart)},
 		{pattern: "/api/auth/sso/callback", public: true, handler: readOnly(s.handleSSOCallback)},
 		{pattern: "/api/settings/email", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleEmailSettings,
 			signedIn: true, recent: []string{http.MethodPut}},
@@ -153,6 +157,12 @@ func (s *Server) routes() []route {
 			signedIn: true, recent: []string{http.MethodPut}},
 		{pattern: "/api/settings/sso/test", needs: post(access), handler: write(s.handleSSOTest), signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/settings/sso/test-sign-in", needs: post(access), handler: write(s.handleSSOTestSignIn), signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/settings/sso/group-mappings", needs: needs{http.MethodGet: access, http.MethodPost: access}, handler: s.handleGroupMappings,
+			signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/settings/sso/group-mappings/{id}", needs: needs{http.MethodPut: access, http.MethodDelete: access}, handler: s.handleGroupMapping,
+			signedIn: true, recent: []string{http.MethodPut, http.MethodDelete}},
+		{pattern: "/api/settings/sign-in", needs: needs{http.MethodGet: access, http.MethodPut: access}, handler: s.handleSignInSettings,
+			signedIn: true, recent: []string{http.MethodPut}},
 		{pattern: "/api/dashboard", needs: get(read), handler: s.handleDashboard},
 		{pattern: "/api/resources", needs: needs{http.MethodGet: read, http.MethodPost: integrations}, handler: s.handleResources},
 		{pattern: "/api/resources/inventory", needs: get(read), handler: s.handleInventory},
@@ -245,6 +255,9 @@ func validateRoutes(routes []route) error {
 			if rt.needs[verb] == "" || !rt.signedIn {
 				return fmt.Errorf("route %s %s needs recent authentication and so a permission and a session", verb, rt.pattern)
 			}
+		}
+		if rt.orSession && !rt.public {
+			return fmt.Errorf("route %s takes a session for some requests and so must be public", rt.pattern)
 		}
 		if rt.person != nil && !rt.signedIn {
 			return fmt.Errorf("route %s passes on the caller and so must need a person", rt.pattern)

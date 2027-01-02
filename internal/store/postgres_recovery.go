@@ -263,6 +263,14 @@ func (p *Postgres) recoverTx(ctx context.Context, tx pgx.Tx, req RecoveryRequest
 		return user.ID, ErrRecoveryAccountDisabled
 	}
 
+	// The operator has decided on this access, and a password is refused while
+	// groups do.
+	if req.Promote || len(req.ResetHash) > 0 || req.LocalSignInFor > 0 {
+		if err := setManualAccess(ctx, tx, user.ID); err != nil {
+			return user.ID, err
+		}
+	}
+
 	// Always: end the person's access and the values that could restore it.
 	tag, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = 'administrator_recovery' WHERE user_id = $1 AND revoked_at IS NULL`, user.ID, now)
 	if err != nil {

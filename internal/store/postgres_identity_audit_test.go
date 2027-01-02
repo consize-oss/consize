@@ -391,6 +391,7 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	onlyEvent(t, st, audit.EventEmailDeliveryFailed)
 
 	exerciseServiceCredentialEvents(t, st)
+	exerciseSSOAccessEvents(t, st, admin)
 
 	report := st.CheckAuditIntegrity(context.Background())
 	if !report.Valid {
@@ -599,6 +600,29 @@ func TestPostgresIdentityAuditNeverHoldsASecret(t *testing.T) {
 
 // The audit guide says which events the identity store writes. This holds that
 // claim to what the store wrote in the test above.
+// exerciseSSOAccessEvents disconnects the administrator and leaves the only
+// administrator who can sign in to the provider's groups.
+func exerciseSSOAccessEvents(t *testing.T, st *Postgres, admin User) {
+	t.Helper()
+	ctx := context.Background()
+	now := time.Now()
+	f := accessFixture{t: t, st: st, admin: admin}
+	f.save(func(p *SSOProvider) {
+		p.GroupClaim = "groups"
+		p.TestedRevision, p.TestedAt, p.TestedCallback, p.Enabled = p.Revision, &now, "cb", true
+	})
+	f.must(st.SetPasswordHash(ctx, admin.ID, fixturePasswordHash))
+	f.must(st.UnlinkSSO(ctx, admin.ID))
+	onlyEvent(t, st, audit.EventSSOIdentityUnlinked)
+	f.mapping("admins", RoleAdmin, false)
+	onlyEvent(t, st, audit.EventSSOAccessMapChanged)
+	f.enter(person("nina", "admins"))
+	_, err := st.pool.Exec(ctx, `DELETE FROM password_credentials`)
+	f.must(err)
+	f.admit(person("nina"))
+	onlyEvent(t, st, audit.EventSSOAdminKept)
+}
+
 func assertGuideMatchesIdentityStoreEvents(t *testing.T, st *Postgres) {
 	t.Helper()
 	page, err := os.ReadFile("../../docs/engineering/audit-subsystem.md")

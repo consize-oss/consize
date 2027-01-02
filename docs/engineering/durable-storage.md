@@ -49,7 +49,8 @@ Human accounts are stored in PostgreSQL only. Migration `011_identity.sql` adds 
 | `passkey_challenges` | Passkey challenges waiting for an answer, each for one session |
 | `recovery_codes` | Salted hashes of single-use recovery codes |
 | `auth_sessions` | Session token hashes with idle and absolute expiry |
-| `external_identities` | SSO identities, keyed by issuer and subject |
+| `external_identities` | SSO identities, keyed by issuer and subject. One person has at most one per issuer |
+| `sso_group_mappings` | The role and approval permission each provider group gives |
 | `one_time_tokens`, `invitations` | Setup, invitation, email verification and password-reset tokens (hashes only) and invitations |
 | `identity_instance` | One row: setup completion and sign-in settings |
 
@@ -60,7 +61,8 @@ The database enforces the rules that security depends on, so a code path that sk
 - Creating the first administrator, consuming the setup token and marking setup complete happen in one transaction. Setup can never be reopened, and only one setup token can be live at a time.
 - The last active administrator cannot be disabled or demoted, including by two concurrent requests. Users are disabled, never deleted, so audit references stay valid.
 - A password hash must be a PHC string, and session, token and recovery-code hashes must have the expected length. A plaintext value is refused by the store and by the database.
-- Local sign-in can be switched off only after a successful SSO administrator sign-in has been recorded.
+- Local sign-in can be switched off only after a successful SSO administrator sign-in has been recorded. While it is off, the last administrator is the last one linked to the provider.
+- `users.access_source` is `manual` or `sso`, never both. An account whose groups decide its access cannot have a password.
 
 ### Backends
 

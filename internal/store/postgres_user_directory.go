@@ -23,7 +23,8 @@ const directoryColumns = `u.id::text, u.username, u.username_normalized, u.email
     u.display_name, u.role, u.can_approve, u.status, u.created_at, u.updated_at, u.disabled_at, u.last_sign_in_at, u.version,
     EXISTS (SELECT 1 FROM password_credentials c WHERE c.user_id = u.id),
     EXISTS (SELECT 1 FROM external_identities e WHERE e.user_id = u.id),
-    EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id AND f.confirmed_at IS NOT NULL)`
+    EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id AND f.confirmed_at IS NOT NULL),
+    ` + managedByGroups
 
 // activeSession is a signed-in session that still works at time $1.
 const activeSession = `s.revoked_at IS NULL AND s.mfa_state <> 'pending' AND s.idle_expires_at > $1 AND s.absolute_expires_at > $1`
@@ -33,7 +34,7 @@ func scanDirectoryUser(row pgx.Row) (DirectoryUser, error) {
 	var password, sso bool
 	err := row.Scan(&d.ID, &d.Username, &d.UsernameNormalized, &d.Email, &d.EmailNormalized, &d.EmailVerifiedAt,
 		&d.DisplayName, &d.Role, &d.CanApprove, &d.Status, &d.CreatedAt, &d.UpdatedAt, &d.DisabledAt, &d.LastSignInAt, &d.Version,
-		&password, &sso, &d.MFAEnrolled, &d.ActiveSessions)
+		&password, &sso, &d.MFAEnrolled, &d.ManagedByGroups, &d.ActiveSessions)
 	d.SignInMethods = []string{}
 	if password {
 		d.SignInMethods = append(d.SignInMethods, AuthLocal)
@@ -125,6 +126,9 @@ func (p *Postgres) ChangeUserAccess(ctx context.Context, id string, change Acces
 		}
 		if version != change.Version {
 			return ErrVersionConflict
+		}
+		if err := takeManualAccess(ctx, tx, id); err != nil {
+			return err
 		}
 		role, canApprove := user.Role, user.CanApprove
 		if change.Role != nil {

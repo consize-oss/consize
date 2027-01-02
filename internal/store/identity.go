@@ -196,6 +196,8 @@ type NewSession struct {
 	// CredentialChangedAt is set for a password sign-in. The session starts only
 	// if the password has not changed since it was checked.
 	CredentialChangedAt *time.Time
+	// SSO is set for a sign-in through the provider.
+	SSO *SSOSessionProof
 }
 
 type ExternalIdentity struct {

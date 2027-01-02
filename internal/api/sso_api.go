@@ -45,9 +45,6 @@ type ssoService struct {
 	allowLoopback bool
 	// environment maps each variable Settings may name to its one issuer.
 	environment map[string]string
-	// signInServed is set by the sign-in flow. Until it exists the sign-in page
-	// must not offer a button that leads nowhere.
-	signInServed bool
 
 	mu     sync.Mutex
 	cached *sso.Provider
@@ -145,7 +142,7 @@ func (s *Server) active(p store.SSOProvider) bool {
 
 // ssoActive is whether the sign-in page offers single sign-on.
 func (s *Server) ssoActive(ctx context.Context) (bool, error) {
-	if s.sso.store == nil || !s.sso.signInServed {
+	if s.sso.store == nil {
 		return false, nil
 	}
 	p, err := s.sso.store.GetSSOProvider(ctx)
@@ -443,8 +440,8 @@ func (s *Server) provider(p store.SSOProvider) (*sso.Provider, error) {
 	default:
 		return nil, errors.New("no client secret is stored")
 	}
-	settings := sso.Settings{Issuer: p.IssuerURL, ClientID: p.ClientID, Credential: value, Scopes: p.Scopes, CACertificate: p.CACertificate, AllowLoopback: s.sso.allowLoopback}
-	key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %q", settings.Issuer, settings.ClientID, settings.Credential, settings.Scopes, settings.CACertificate))
+	settings := sso.Settings{Issuer: p.IssuerURL, ClientID: p.ClientID, Credential: value, Scopes: p.Scopes, CACertificate: p.CACertificate, GroupClaim: p.GroupClaim, AllowLoopback: s.sso.allowLoopback}
+	key := sha256.Sum256(fmt.Appendf(nil, "%q %q %q %q %q %q", settings.Issuer, settings.ClientID, settings.Credential, settings.Scopes, settings.CACertificate, settings.GroupClaim))
 	s.sso.mu.Lock()
 	defer s.sso.mu.Unlock()
 	if s.sso.cached == nil || s.sso.cache != key {

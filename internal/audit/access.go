@@ -78,6 +78,8 @@ const (
 	EventSSOTested             = "sso.tested"
 	EventSSOTestFailed         = "sso.test_failed"
 	EventSSOIdentityLinked     = "sso.identity_linked"
+	EventSSOIdentityUnlinked   = "sso.identity_unlinked"
+	EventSSOAdminKept          = "sso.administrator_kept"
 	EventSSOSignInDenied       = "sso.sign_in_denied"
 	EventSSOAccessMapChanged   = "sso.access_mapping_changed"
 	EventServiceCredCreated    = "service_credential.created"
@@ -160,6 +162,8 @@ var Catalogue = []Spec{
 	spec(EventSSOTested, FamilyConfiguration, KindObservation, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_tested", "Single sign-on tested"),
 	spec(EventSSOTestFailed, FamilyConfiguration, KindObservation, ResultFailed, SeverityWarning, VisibilitySummary, "sso_test_failed", "Single sign-on test failed"),
 	spec(EventSSOIdentityLinked, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_identity_linked", "Single sign-on identity linked"),
+	spec(EventSSOIdentityUnlinked, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_identity_unlinked", "Single sign-on identity unlinked"),
+	spec(EventSSOAdminKept, FamilyAuthorization, KindDecision, ResultAllowed, SeverityWarning, VisibilitySummary, "last_administrator_kept", "Last administrator kept although no group grants the role"),
 	restricted(spec(EventSSOSignInDenied, FamilySecurity, KindDecision, ResultDenied, SeverityWarning, VisibilitySummary, "sso_sign_in_denied", "Single sign-on sign-in denied")),
 	spec(EventSSOAccessMapChanged, FamilyAuthorization, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "sso_access_mapping_changed", "Access from single sign-on groups changed"),
 

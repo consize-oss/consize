@@ -84,12 +84,19 @@ checked, so enable authentication even on loopback.
 | POST | `/api/users/{user_id}/reset-mfa` | `access.manage` | Remove second factors and make the person enrol again; needs a recent confirmation |
 | POST | `/api/users/{user_id}/password-reset` | `access.manage` | Create a one-time reset link; needs a recent confirmation |
 | DELETE | `/api/users/{user_id}/password-reset` | `access.manage` | Cancel unused reset links; needs a recent confirmation |
-| POST | `/api/auth/sso/start` | public | Start single sign-on |
-| GET | `/api/auth/sso/callback` | public | Finish a sign-in or an administrator's test sign-in |
+| POST | `/api/auth/sso/start` | public | Start single sign-on, or connect it to your account (signed in, with a recent confirmation) |
+| DELETE | `/api/account/sso-link` | signed in | Disconnect single sign-on from your account; needs a recent confirmation |
+| GET | `/api/auth/sso/callback` | public | Finish a sign-in, a connection or an administrator's test sign-in |
 | GET | `/api/settings/sso` | `access.manage` | OIDC provider settings, without the secret; signed-in people only, not tokens |
 | PUT | `/api/settings/sso` | `access.manage` | Save, enable or disable the provider; signed-in people only, not tokens |
 | POST | `/api/settings/sso/test` | `access.manage` | Check DNS, TLS, discovery, issuer, features and keys; signed-in people only, not tokens |
 | POST | `/api/settings/sso/test-sign-in` | `access.manage` | Start a test sign-in; signed-in people only, not tokens |
+| GET | `/api/settings/sso/group-mappings` | `access.manage` | List group mappings and the people each is known to affect; signed-in people only, not tokens |
+| POST | `/api/settings/sso/group-mappings` | `access.manage` | Give a provider group a role; signed-in people only, not tokens |
+| PUT | `/api/settings/sso/group-mappings/{mapping_id}` | `access.manage` | Change a mapping; signed-in people only, not tokens |
+| DELETE | `/api/settings/sso/group-mappings/{mapping_id}` | `access.manage` | Remove a mapping; signed-in people only, not tokens |
+| GET | `/api/settings/sign-in` | `access.manage` | Whether local sign-in is on, and who depends on it; signed-in people only, not tokens |
+| PUT | `/api/settings/sign-in` | `access.manage` | Turn local sign-in on or off; signed-in people only, not tokens |
 
 The `/api/users` operations accept only a signed-in person who holds the
 permission, never an API token. See [Managing accounts](access.md#managing-accounts).

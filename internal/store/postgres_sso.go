@@ -35,7 +35,7 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	}
 	defer tx.Rollback(ctx)
 	// An advisory lock also covers the first save, when there is no row to lock.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('consize.sso_provider'))`); err != nil {
+	if _, err := tx.Exec(ctx, lockProvider); err != nil {
 		return SSOProvider{}, err
 	}
 	ctx = withCorrelation(ctx)
@@ -71,9 +71,14 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	// Turning the provider off, or pointing at another issuer, strands everyone
 	// who has no password.
 	if current != nil && (current.Enabled && !next.Enabled || current.IssuerURL != next.IssuerURL) {
+		// People are locked first, as everywhere else. They lose what the old
+		// provider gave them.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE access_source = 'sso' ORDER BY id FOR UPDATE`); err != nil {
+			return SSOProvider{}, err
+		}
 		// The lock the users table takes before an administrator is disabled or
 		// demoted, so the count below cannot change under it.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7340290614118201)`); err != nil {
+		if _, err := tx.Exec(ctx, lockAdministrators); err != nil {
 			return SSOProvider{}, err
 		}
 		var stranded bool
@@ -112,6 +117,11 @@ func (p *Postgres) UpdateSSOProvider(ctx context.Context, change func(*SSOProvid
 	}
 	if err := p.recordSSOChange(ctx, tx, current, next); err != nil {
 		return SSOProvider{}, err
+	}
+	if current != nil {
+		if err := p.followProviderChange(ctx, tx, stored, next); err != nil {
+			return SSOProvider{}, identityFailure("follow provider change", err)
+		}
 	}
 	return next, tx.Commit(ctx)
 }
@@ -180,9 +190,9 @@ func (p *Postgres) CreateSSOSignInAttempt(ctx context.Context, a SSOSignInAttemp
 	if _, err := p.pool.Exec(ctx, `DELETE FROM sso_sign_in_attempts WHERE expires_at <= $1`, p.identityNow()); err != nil {
 		return err
 	}
-	tag, err := p.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts (state_hash, binding_hash, nonce, code_verifier, revision, callback_url, return_to, expires_at)
-		SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT count(*) FROM sso_sign_in_attempts) < $9`,
-		a.StateHash, a.BindingHash, a.Nonce, a.CodeVerifier, a.Revision, a.CallbackURL, a.ReturnTo, a.ExpiresAt, MaxSSOSignInAttempts)
+	tag, err := p.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts (state_hash, binding_hash, nonce, code_verifier, revision, callback_url, return_to, expires_at, link_session_id)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8,NULLIF($10,'')::uuid WHERE (SELECT count(*) FROM sso_sign_in_attempts) < $9`,
+		a.StateHash, a.BindingHash, a.Nonce, a.CodeVerifier, a.Revision, a.CallbackURL, a.ReturnTo, a.ExpiresAt, MaxSSOSignInAttempts, a.LinkSessionID)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrSSOAttemptLimit
 	}
@@ -191,8 +201,8 @@ func (p *Postgres) CreateSSOSignInAttempt(ctx context.Context, a SSOSignInAttemp
 
 func (p *Postgres) TakeSSOSignInAttempt(ctx context.Context, stateHash, bindingHash []byte) (SSOSignInAttempt, error) {
 	a := SSOSignInAttempt{StateHash: stateHash, BindingHash: bindingHash}
-	err := p.pool.QueryRow(ctx, `DELETE FROM sso_sign_in_attempts WHERE state_hash=$1 AND binding_hash=$2 AND expires_at > $3 RETURNING nonce, code_verifier, revision, callback_url, return_to, expires_at`,
-		stateHash, bindingHash, p.identityNow()).Scan(&a.Nonce, &a.CodeVerifier, &a.Revision, &a.CallbackURL, &a.ReturnTo, &a.ExpiresAt)
+	err := p.pool.QueryRow(ctx, `DELETE FROM sso_sign_in_attempts WHERE state_hash=$1 AND binding_hash=$2 AND expires_at > $3 RETURNING nonce, code_verifier, revision, callback_url, return_to, expires_at, COALESCE(link_session_id::text, '')`,
+		stateHash, bindingHash, p.identityNow()).Scan(&a.Nonce, &a.CodeVerifier, &a.Revision, &a.CallbackURL, &a.ReturnTo, &a.ExpiresAt, &a.LinkSessionID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SSOSignInAttempt{}, ErrNotFound
 	}

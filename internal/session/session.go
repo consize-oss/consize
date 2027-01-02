@@ -119,17 +119,24 @@ func NeedsMFA(user store.User) bool { return needsMFA(user) }
 // its token. Nothing about an earlier session is reused. A password session
 // stays limited until MFA completes when the person has a factor or needs one.
 func (m *Manager) Start(ctx context.Context, userID, method string) (string, Current, error) {
-	return m.start(ctx, userID, method, nil)
+	return m.start(ctx, userID, method, nil, nil)
+}
+
+// StartWithSSO begins a session for a sign-in the provider verified and Consize
+// allowed. It returns store.ErrSSOChanged if the provider's settings or the
+// person's access have changed since that decision.
+func (m *Manager) StartWithSSO(ctx context.Context, userID string, proof store.SSOSessionProof) (string, Current, error) {
+	return m.start(ctx, userID, store.AuthOIDC, nil, &proof)
 }
 
 // StartWithPassword begins a session for a password that was correct when it
 // was last changed at changedAt. It returns store.ErrCredentialChanged if the
 // password has changed since.
 func (m *Manager) StartWithPassword(ctx context.Context, userID string, changedAt time.Time) (string, Current, error) {
-	return m.start(ctx, userID, store.AuthLocal, &changedAt)
+	return m.start(ctx, userID, store.AuthLocal, &changedAt, nil)
 }
 
-func (m *Manager) start(ctx context.Context, userID, method string, passwordChangedAt *time.Time) (string, Current, error) {
+func (m *Manager) start(ctx context.Context, userID, method string, passwordChangedAt *time.Time, proof *store.SSOSessionProof) (string, Current, error) {
 	user, err := m.store.GetUser(ctx, userID)
 	if err != nil {
 		return "", Current{}, err
@@ -139,7 +146,7 @@ func (m *Manager) start(ctx context.Context, userID, method string, passwordChan
 		return "", Current{}, err
 	}
 	now := m.now()
-	input := store.NewSession{UserID: userID, AuthMethod: method, MFAState: store.MFANotRequired, StrongAuth: true, CredentialChangedAt: passwordChangedAt,
+	input := store.NewSession{UserID: userID, AuthMethod: method, MFAState: store.MFANotRequired, StrongAuth: true, CredentialChangedAt: passwordChangedAt, SSO: proof,
 		IdleExpiresAt: now.Add(IdleLifetime), AbsoluteExpiresAt: now.Add(AbsoluteLifetime)}
 	if method == store.AuthLocal && (enrolled || needsMFA(user)) {
 		input.MFAState, input.StrongAuth = store.MFAPending, false

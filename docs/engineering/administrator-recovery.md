@@ -94,6 +94,13 @@ addresses. No event holds a value, a hash or a password.
 A dry run writes nothing. It takes every step inside a transaction and rolls it
 back, so what it prints is what a real run would do.
 
+## Accounts managed by groups
+
+If the provider's groups decide the account's access, a run that promotes it,
+issues a reset value or allows local sign-in also takes it out of their control.
+Its role is then managed in Consize. Otherwise the next single sign-on could
+undo the recovery.
+
 ## What administrators see
 
 After a run, every active Instance administrator sees a notice in their session

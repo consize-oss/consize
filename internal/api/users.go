@@ -34,6 +34,7 @@ var (
 		{store.ErrIdentityNotFound, refuseNoSuchRecord},
 		{store.ErrLastAdministrator, &refusal{http.StatusConflict, "last_administrator", store.ErrLastAdministrator.Error()}},
 		{store.ErrVersionConflict, &refusal{http.StatusConflict, "version_conflict", "the account changed since you opened it, reload and try again"}},
+		{store.ErrAccessManagedByGroups, &refusal{http.StatusConflict, "access_managed_by_groups", "the sign-in provider's groups decide this person's access; change their groups or the group mappings"}},
 		{store.ErrUserDisabled, &refusal{http.StatusConflict, "user_disabled", "the account is disabled"}},
 		{store.ErrNoLocalSignIn, &refusal{http.StatusConflict, "no_local_password", "the account does not sign in with a password"}},
 		{store.ErrSingleUseInvalid, refuseBadLink},
@@ -112,12 +113,14 @@ type directoryUserView struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	ActiveSessions int        `json:"active_sessions"`
 	Version        int64      `json:"version"`
+	// ManagedByGroups means the role and approval permission cannot be edited.
+	ManagedByGroups bool `json:"access_managed_by_groups"`
 }
 
 func viewUser(u store.DirectoryUser) directoryUserView {
 	return directoryUserView{ID: u.ID, Username: u.Username, Email: u.Email, EmailVerified: u.EmailVerifiedAt != nil,
 		DisplayName: u.DisplayName, Role: u.Role, CanApprove: u.CanApprove, Status: u.Status, SignInMethods: u.SignInMethods,
-		MFAEnrolled: u.MFAEnrolled, LastSignInAt: u.LastSignInAt, CreatedAt: u.CreatedAt, ActiveSessions: u.ActiveSessions, Version: u.Version}
+		MFAEnrolled: u.MFAEnrolled, LastSignInAt: u.LastSignInAt, CreatedAt: u.CreatedAt, ActiveSessions: u.ActiveSessions, Version: u.Version, ManagedByGroups: u.ManagedByGroups}
 }
 
 func (s *Server) handleUserList(w http.ResponseWriter, r *http.Request, _ caller) {

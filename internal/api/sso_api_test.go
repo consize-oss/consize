@@ -28,10 +28,12 @@ import (
 // ssoFake keeps provider settings in memory. The rules about who could still
 // sign in are tested against PostgreSQL.
 type ssoFake struct {
-	mu       sync.Mutex
-	provider *store.SSOProvider
-	attempts map[string]store.SSOTestAttempt
-	signIns  map[string]store.SSOSignInAttempt
+	store.SSOAccessStore // whatever is not implemented below panics
+	people               linkedStore
+	mu                   sync.Mutex
+	provider             *store.SSOProvider
+	attempts             map[string]store.SSOTestAttempt
+	signIns              map[string]store.SSOSignInAttempt
 }
 
 func (f *ssoFake) GetSSOProvider(context.Context) (store.SSOProvider, error) {
@@ -99,6 +101,20 @@ func (f *ssoFake) TakeSSOSignInAttempt(_ context.Context, hash, binding []byte) 
 	return a, nil
 }
 
+// AdmitSSO lets in the linked people of the fake. Everything else about access
+// is tested against PostgreSQL.
+func (f *ssoFake) AdmitSSO(ctx context.Context, i store.SSOIdentity, _ int64) (store.SSOAdmission, error) {
+	link, err := f.people.FindExternalIdentity(ctx, i.Issuer, i.Subject)
+	if err != nil {
+		return store.SSOAdmission{Refused: store.RefusedNotLinked}, nil
+	}
+	user, err := f.people.GetUser(ctx, link.UserID)
+	if err == nil && user.Status != store.UserActive {
+		return store.SSOAdmission{User: user, Refused: store.RefusedAccount}, nil
+	}
+	return store.SSOAdmission{User: user}, err
+}
+
 func (f *ssoFake) CountSSOOnlyUsers(context.Context) (int, error) { return 2, nil }
 
 type ssoHarness struct {
@@ -120,7 +136,7 @@ func newSSOHarness(t *testing.T) *ssoHarness {
 		t.Fatal(err)
 	}
 	s.sso.store, s.sso.keys, s.sso.publicOrigin, s.sso.allowLoopback = data, ring, siteOrigin, true
-	s.sso.signInServed, s.sso.environment = true, map[string]string{}
+	s.sso.environment = map[string]string{}
 	return &ssoHarness{t: t, s: s, users: users, data: data, idp: ssotest.New(t), admin: signIn(t, s, "admin", true)}
 }
 
@@ -483,19 +499,6 @@ func TestSSOSecretMovesToTheNewKey(t *testing.T) {
 	}
 	if got := h.signInTest(); got.Get("sso_test") != "passed" {
 		t.Fatalf("without the old key: %v", got)
-	}
-}
-
-// The sign-in page offers nothing until there is a flow behind the button.
-func TestSSOIsNotAdvertisedBeforeSignInExists(t *testing.T) {
-	h := newSSOHarness(t)
-	h.s.sso.signInServed = false
-	h.put(h.settings())
-	h.signInTest()
-	settings := h.settings()
-	settings["enabled"] = true
-	if _, body := h.put(settings); body["state"] != "enabled" || h.offered() {
-		t.Fatalf("%v", body)
 	}
 }
 

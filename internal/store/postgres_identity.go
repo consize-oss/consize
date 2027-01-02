@@ -64,6 +64,8 @@ func identityFailure(op string, err error) error {
 		return ErrLastAdministrator
 	case "CN002":
 		return ErrSetupCompleted
+	case "CN005":
+		return ErrAccessManagedByGroups
 	case "22P02", "23503":
 		return ErrIdentityNotFound
 	case "23505":
@@ -72,6 +74,10 @@ func identityFailure(op string, err error) error {
 			return ErrIdentifierTaken
 		case "external_identities_pkey":
 			return ErrExternalIdentityLinked
+		case "external_identities_user_issuer":
+			return ErrAccountHasLink
+		case "sso_group_mappings_group":
+			return ErrGroupMapped
 		case "mfa_factors_credential":
 			return ErrPasskeyRegistered
 		}
@@ -254,6 +260,9 @@ func (p *Postgres) UpdateUserAccess(ctx context.Context, id, role string, canApp
 	err := p.identityTx(ctx, "update user access", func(tx pgx.Tx) error {
 		before, _, err := lockUser(ctx, tx, id)
 		if err != nil {
+			return err
+		}
+		if err := takeManualAccess(ctx, tx, id); err != nil {
 			return err
 		}
 		out, err = p.applyAccess(ctx, tx, before, role, canApprove)
@@ -610,6 +619,11 @@ func (p *Postgres) CreateSession(ctx context.Context, input NewSession) (Session
 	}
 	var session Session
 	err := p.identityTx(ctx, "create session", func(tx pgx.Tx) (err error) {
+		if input.SSO != nil {
+			if err = checkSSOProof(ctx, tx, input.UserID, *input.SSO); err != nil {
+				return err
+			}
+		}
 		if input.CredentialChangedAt != nil {
 			// The lock makes a password change wait, so its revocation sees this
 			// session; if the change came first, the time no longer matches.
@@ -1054,7 +1068,7 @@ func (p *Postgres) RecordSSOVerified(ctx context.Context) (IdentityInstance, err
 		if err := tx.QueryRow(ctx, `SELECT sso_verified_at IS NOT NULL FROM identity_instance FOR UPDATE`).Scan(&verified); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET sso_verified_at = COALESCE(sso_verified_at, $1), updated_at = $1`, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE identity_instance SET sso_verified_at = $1, updated_at = $1`, now); err != nil {
 			return err
 		}
 		var err error
@@ -1062,7 +1076,7 @@ func (p *Postgres) RecordSSOVerified(ctx context.Context) (IdentityInstance, err
 		if err != nil || verified {
 			return err
 		}
-		// Later calls change nothing, so only the first verification is recorded.
+		// Each call moves the time, but only the first is an event of its own.
 		return p.recordIdentity(ctx, tx, audit.EventSSOTested, "sso_first_verified", nil)
 	})
 	return out, err

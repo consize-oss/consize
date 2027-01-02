@@ -64,9 +64,17 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 	if in.ReturnTo == "" {
 		in.ReturnTo = "/"
 	}
-	if in.Purpose != "sign_in" || len(in.ReturnTo) > 512 || !returnPath.MatchString(in.ReturnTo) {
+	linking := in.Purpose == "link"
+	if in.Purpose != "sign_in" && !linking || len(in.ReturnTo) > 512 || !returnPath.MatchString(in.ReturnTo) {
 		refuseInvalidRequest.write(w)
 		return
+	}
+	sessionID := ""
+	if linking {
+		var ok bool
+		if sessionID, ok = s.linkingSession(w, r); !ok {
+			return
+		}
 	}
 	// Every start counts: it is unauthenticated and stores a row.
 	if _, ok := s.beginAttempt(w, r, s.limits.SSOStart(s.source(r))); !ok {
@@ -115,7 +123,7 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 	}
 	stateHash, bindingHash := sha256.Sum256([]byte(state)), sha256.Sum256([]byte(binding))
 	err = s.sso.store.CreateSSOSignInAttempt(r.Context(), store.SSOSignInAttempt{StateHash: stateHash[:], BindingHash: bindingHash[:], Nonce: nonce,
-		CodeVerifier: verifier, Revision: p.Revision, CallbackURL: callback, ReturnTo: in.ReturnTo, ExpiresAt: time.Now().Add(ssoAttemptTimeout)})
+		CodeVerifier: verifier, Revision: p.Revision, CallbackURL: callback, ReturnTo: in.ReturnTo, ExpiresAt: time.Now().Add(ssoAttemptTimeout), LinkSessionID: sessionID})
 	if err != nil {
 		s.ssoUnavailable(w, err)
 		return
@@ -124,6 +132,15 @@ func (s *Server) handleSSOStart(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: bindingCookieName(connection), Value: binding, Path: "/", MaxAge: int(ssoAttemptTimeout.Seconds()),
 		HttpOnly: true, Secure: connection.Secure, SameSite: http.SameSiteLaxMode})
 	writeJSON(w, http.StatusOK, map[string]string{"authorization_url": target})
+}
+
+// ssoRefusals are the checks that turned away someone the provider verified.
+var ssoRefusals = map[string]bool{store.RefusedAccount: true, store.RefusedNotLinked: true, store.RefusedNoAccess: true, store.RefusedInvitationPending: true,
+	store.RefusedEmailInUse: true, store.RefusedEmailMissing: true, store.GroupsInvalid: true, store.GroupsIncomplete: true}
+
+func claimsOf(i sso.Identity) store.SSOIdentity {
+	return store.SSOIdentity{Issuer: i.Issuer, Subject: i.Subject, Email: i.Email, EmailVerified: i.EmailVerified, Name: i.Name,
+		PreferredUsername: i.PreferredUsername, Groups: i.Groups, GroupsProblem: i.GroupsProblem}
 }
 
 // completeSSOSignIn finishes a sign-in this browser started. It reports false,
@@ -150,8 +167,12 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 	// fail records why and sends a fixed code. Provider text is never passed on.
 	// A person the provider verified, but who may not come in, is "denied".
 	fail := func(code, check string, details map[string]any) {
+		if attempt.LinkSessionID != "" {
+			s.finishLink(w, r, attempt.ReturnTo, code, check)
+			return
+		}
 		event := audit.EventSignInFailed
-		if check == "not_linked" || check == "account" {
+		if ssoRefusals[check] {
 			event = audit.EventSSOSignInDenied
 		}
 		if details == nil {
@@ -199,20 +220,32 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		fail(code, failure.Check, nil)
 		return true
 	}
-	// Only the verified issuer and subject identify an account. Nobody is
-	// created or linked here.
-	link, err := s.identities.FindExternalIdentity(ctx, identity.Issuer, identity.Subject)
-	if errors.Is(err, store.ErrIdentityNotFound) {
-		fail("sso_failed", "not_linked", nil)
+	if attempt.LinkSessionID != "" {
+		s.completeSSOLink(w, r, attempt, identity)
 		return true
 	}
+	// Only the verified issuer and subject identify an account.
+	admission, err := s.sso.store.AdmitSSO(ctx, claimsOf(identity), attempt.Revision)
 	if err != nil {
 		s.ssoUnavailable(w, err)
 		return true
 	}
-	token, current, err := s.sessions.Start(ctx, link.UserID, store.AuthOIDC)
+	if admission.Refused != "" {
+		details := map[string]any{}
+		if admission.User.ID != "" {
+			details["target_user_id"] = admission.User.ID
+		}
+		fail("sso_failed", admission.Refused, details)
+		return true
+	}
+	userID := admission.User.ID
+	token, current, err := s.sessions.StartWithSSO(ctx, userID, store.SSOSessionProof{Revision: attempt.Revision, UserUpdatedAt: admission.User.UpdatedAt})
+	if errors.Is(err, store.ErrSSOChanged) {
+		fail("sso_failed", store.RefusedSettingsChanged, map[string]any{"target_user_id": userID})
+		return true
+	}
 	if errors.Is(err, store.ErrIdentityNotFound) {
-		fail("sso_failed", "account", map[string]any{"target_user_id": link.UserID})
+		fail("sso_failed", store.RefusedAccount, map[string]any{"target_user_id": userID})
 		return true
 	}
 	if err != nil {
@@ -220,7 +253,7 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		return true
 	}
 	// Access is given only if the sign-in is on record.
-	if err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: link.UserID}, map[string]any{"method": "sso"}); err == nil {
+	if err = s.recordSignIn(r, audit.EventSignInSucceeded, string(current.State), audit.Actor{Type: audit.ActorPerson, ID: userID}, map[string]any{"method": "sso"}); err == nil {
 		s.endReplacedSession(r, connection)
 		err = session.SetCookies(w, connection, token)
 	}
@@ -230,6 +263,12 @@ func (s *Server) completeSSOSignIn(w http.ResponseWriter, r *http.Request, state
 		}
 		s.ssoUnavailable(w, err)
 		return true
+	}
+	if current.User.Role == store.RoleAdmin {
+		// Local sign-in can be turned off for a while after this.
+		if _, err := s.identities.RecordSSOVerified(ctx); err != nil {
+			slog.Error("administrator sign-in through the provider not recorded", "error", err)
+		}
 	}
 	// A redirect, so the code does not stay in the address bar or history.
 	http.Redirect(w, r, attempt.ReturnTo, http.StatusSeeOther)

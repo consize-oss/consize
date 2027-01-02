@@ -46,6 +46,8 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"GET /api/auth/mfa/factors", "POST /api/auth/mfa/totp", "POST /api/auth/mfa/totp/confirm", "PATCH /api/auth/mfa/factors/{factor_id}",
 		"DELETE /api/auth/mfa/factors/{factor_id}", "POST /api/auth/mfa/recovery-codes", "POST /api/auth/mfa/challenge", "POST /api/auth/mfa/challenge/passkey-options", "POST /api/auth/mfa/passkeys", "POST /api/auth/mfa/passkeys/options", "POST /api/auth/reauthenticate/passkey-options", "POST /api/auth/mfa/recovery",
 		"GET /api/auth/sso/callback", "GET /api/settings/sso", "PUT /api/settings/sso", "POST /api/settings/sso/test", "POST /api/settings/sso/test-sign-in",
+		"DELETE /api/account/sso-link", "GET /api/settings/sso/group-mappings", "POST /api/settings/sso/group-mappings", "PUT /api/settings/sso/group-mappings/{mapping_id}",
+		"DELETE /api/settings/sso/group-mappings/{mapping_id}", "GET /api/settings/sign-in", "PUT /api/settings/sign-in",
 		"GET /api/settings/email", "PUT /api/settings/email", "POST /api/settings/email/test",
 		"GET /api/action-records", "GET /api/actions", "GET /api/audit", "GET /api/audit/export",
 		"GET /api/audit/health", "GET /api/audit/integrity", "GET /api/dashboard", "GET /api/health", "GET /api/jobs", "GET /api/jobs/health", "GET /api/jobs/{job_id}", "GET /api/jobs/{job_id}/timeline",

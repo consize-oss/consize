@@ -33,6 +33,9 @@ type DirectoryUser struct {
 	LastSignInAt   *time.Time
 	Version        int64
 	ActiveSessions int
+	// ManagedByGroups means the sign-in provider's groups decide the role and
+	// approval permission, so ChangeUserAccess is refused.
+	ManagedByGroups bool
 }
 
 // UserQuery filters the directory. Users come in username order, and After is
@@ -89,7 +92,8 @@ type ResetLink struct {
 type UserDirectory interface {
 	ListDirectory(ctx context.Context, query UserQuery) (users []DirectoryUser, more bool, err error)
 	GetDirectoryUser(ctx context.Context, id string) (DirectoryUser, error)
-	// ChangeUserAccess withdraws what the person issued or approved when it
+	// ChangeUserAccess returns ErrAccessManagedByGroups while the provider's
+	// groups decide. It withdraws what the person issued or approved when it
 	// removes access. Their next request is checked against the new access.
 	ChangeUserAccess(ctx context.Context, id string, change AccessChange) error
 	DisableUser(ctx context.Context, id string) (User, error)
