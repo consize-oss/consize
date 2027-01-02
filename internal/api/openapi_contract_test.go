@@ -36,7 +36,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 	sort.Strings(got)
 	want := []string{
 		"GET /api/auth/status", "GET /api/auth/session", "POST /api/auth/sign-out",
-		"POST /api/auth/email/verify", "POST /api/auth/password-reset/request", "POST /api/auth/password-reset/complete", "POST /api/account/email/verification", "POST /api/auth/sign-in", "POST /api/auth/setup", "POST /api/auth/setup/verify", "POST /api/auth/reauthenticate", "POST /api/account/password",
+		"POST /api/auth/sso/start", "POST /api/auth/email/verify", "POST /api/auth/password-reset/request", "POST /api/auth/password-reset/complete", "POST /api/account/email/verification", "POST /api/auth/sign-in", "POST /api/auth/setup", "POST /api/auth/setup/verify", "POST /api/auth/reauthenticate", "POST /api/account/password",
 		"GET /api/service-credentials", "POST /api/service-credentials", "POST /api/service-credentials/{credential_id}/rotate", "POST /api/service-credentials/{credential_id}/revoke",
 		"GET /api/auth/mfa/factors", "POST /api/auth/mfa/totp", "POST /api/auth/mfa/totp/confirm", "PATCH /api/auth/mfa/factors/{factor_id}",
 		"DELETE /api/auth/mfa/factors/{factor_id}", "POST /api/auth/mfa/recovery-codes", "POST /api/auth/mfa/challenge", "POST /api/auth/mfa/recovery",

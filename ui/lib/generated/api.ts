@@ -1683,7 +1683,7 @@ export interface paths {
         put?: never;
         /**
          * Start an SSO flow
-         * @description Planned in CON-89, not served yet. Returns the provider address to navigate to and binds the attempt (state, nonce, PKCE) to this browser with a short-lived HTTP-only cookie. Purposes reauthenticate and link need an active session, never a partial one, and the CSRF header. Reauthenticate asks the provider for a fresh login (prompt=login, max_age=0). Purpose link attaches the provider identity to the signed-in account and also needs recent authentication.
+         * @description Returns the provider address to navigate to, and binds the attempt (state, nonce, PKCE) to this browser with an HTTP-only cookie that lasts ten minutes. Only purpose sign_in is served: accept_invitation, reauthenticate and link are answered with invalid_request until they are built. The request must come from this site.
          */
         post: operations["startSso"];
         delete?: never;
@@ -1701,7 +1701,7 @@ export interface paths {
         };
         /**
          * Finish an SSO flow
-         * @description The provider's redirect lands here. It finishes an administrator's test sign-in, in the session that started it: no session changes and no account is created or linked. It always answers with a redirect to a UI path, with sso_test=passed, or with error=sso_failed, sso_cancelled or sso_provider_unavailable and check naming what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, dns, tls, discovery, issuer, features or keys. The user sign-in, invitation, reauthentication and link flows are not served yet.
+         * @description The provider's redirect lands here, and the answer is always a redirect to a UI path. A sign-in started by this browser gets a Consize session and goes to its return_to path, only when the verified issuer and subject are already linked to an active account; otherwise it goes to /sign-in with error and check. An administrator's test sign-in changes no session and goes to / with sso_test=passed or error. error is sso_failed, sso_cancelled or sso_provider_unavailable, and check names what failed: session, state, provider, settings_changed, client_credential, token_endpoint, id_token, not_linked, account, dns, tls, discovery, issuer, features or keys. Each attempt is used once. The invitation, reauthentication and link flows are not served yet.
          */
         get: operations["completeSso"];
         put?: never;
@@ -9552,10 +9552,7 @@ export interface operations {
     startSso: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Required when the request carries a session cookie. */
-                "X-Consize-CSRF"?: components["parameters"]["CsrfHeaderWithSession"];
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -9641,7 +9638,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessError"];
                 };
             };
-            /** @description unavailable */
+            /** @description unavailable or sso_provider_unavailable */
             503: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];

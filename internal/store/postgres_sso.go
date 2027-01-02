@@ -176,6 +176,29 @@ func (p *Postgres) TakeSSOTestAttempt(ctx context.Context, stateHash []byte, ses
 	return a, err
 }
 
+func (p *Postgres) CreateSSOSignInAttempt(ctx context.Context, a SSOSignInAttempt) error {
+	if _, err := p.pool.Exec(ctx, `DELETE FROM sso_sign_in_attempts WHERE expires_at <= $1`, p.identityNow()); err != nil {
+		return err
+	}
+	tag, err := p.pool.Exec(ctx, `INSERT INTO sso_sign_in_attempts (state_hash, binding_hash, nonce, code_verifier, revision, callback_url, return_to, expires_at)
+		SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE (SELECT count(*) FROM sso_sign_in_attempts) < $9`,
+		a.StateHash, a.BindingHash, a.Nonce, a.CodeVerifier, a.Revision, a.CallbackURL, a.ReturnTo, a.ExpiresAt, MaxSSOSignInAttempts)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrSSOAttemptLimit
+	}
+	return err
+}
+
+func (p *Postgres) TakeSSOSignInAttempt(ctx context.Context, stateHash, bindingHash []byte) (SSOSignInAttempt, error) {
+	a := SSOSignInAttempt{StateHash: stateHash, BindingHash: bindingHash}
+	err := p.pool.QueryRow(ctx, `DELETE FROM sso_sign_in_attempts WHERE state_hash=$1 AND binding_hash=$2 AND expires_at > $3 RETURNING nonce, code_verifier, revision, callback_url, return_to, expires_at`,
+		stateHash, bindingHash, p.identityNow()).Scan(&a.Nonce, &a.CodeVerifier, &a.Revision, &a.CallbackURL, &a.ReturnTo, &a.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SSOSignInAttempt{}, ErrNotFound
+	}
+	return a, err
+}
+
 func (p *Postgres) CountSSOOnlyUsers(ctx context.Context) (int, error) {
 	var n int
 	err := p.pool.QueryRow(ctx, `SELECT count(*) FROM users u WHERE u.status = 'active'
