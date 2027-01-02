@@ -365,6 +365,42 @@ func (p *Postgres) CreateResetLink(ctx context.Context, link ResetLink) (time.Ti
 	return expires, err
 }
 
+func (p *Postgres) ResetMFA(ctx context.Context, reset MFAReset) error {
+	if reset.ResetBy == "" || reset.Reason == "" {
+		return fmt.Errorf("%w: an MFA reset needs who made it and a reason", ErrInvalidIdentityInput)
+	}
+	ctx = withCorrelation(ctx)
+	return p.identityTx(ctx, "reset mfa", func(tx pgx.Tx) error {
+		// Enrolment and removal take the same lock, so neither runs alongside.
+		user, _, err := lockUser(ctx, tx, reset.UserID)
+		if err != nil {
+			return err
+		}
+		if user.Status != UserActive {
+			return ErrUserDisabled
+		}
+		removed, err := tx.Exec(ctx, `DELETE FROM mfa_factors WHERE user_id = $1`, user.ID)
+		if err != nil {
+			return err
+		}
+		now := p.identityNow()
+		if _, err := tx.Exec(ctx, `UPDATE recovery_codes SET revoked_at = $2 WHERE user_id = $1 AND used_at IS NULL AND revoked_at IS NULL`, user.ID, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE users SET mfa_enrolment_required = true, updated_at = $2 WHERE id = $1`, user.ID, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO credential_resets (user_id, reset_by, reset_at) VALUES ($1, $2, $3)`, user.ID, reset.ResetBy, now); err != nil {
+			return err
+		}
+		if err := p.recordIdentity(ctx, tx, audit.EventMFAReset, "", map[string]any{"target_user_id": user.ID, "reason": reset.Reason, "count": removed.RowsAffected()}); err != nil {
+			return err
+		}
+		_, err = p.revokeSessions(ctx, tx, user.ID, "mfa_reset")
+		return err
+	})
+}
+
 // requireLocalPassword allows a reset only for an active account that signs in
 // with a password, while password sign-in is on.
 func requireLocalPassword(ctx context.Context, tx pgx.Tx, user User) error {

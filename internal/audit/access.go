@@ -57,6 +57,7 @@ const (
 	EventMFAFactorRemoved      = "mfa.factor_removed"
 	EventMFACodesGenerated     = "mfa.recovery_codes_generated"
 	EventMFACodesReplaced      = "mfa.recovery_codes_replaced"
+	EventMFAReset              = "mfa.reset"
 	EventPassChanged           = "password.changed"
 	EventPassResetAsked        = "password.reset_requested"
 	EventPassResetDone         = "password.reset_completed"
@@ -128,6 +129,7 @@ var Catalogue = []Spec{
 	spec(EventMFAFactorRemoved, FamilySecurity, KindOutcome, ResultSucceeded, SeverityWarning, VisibilitySummary, "factor_removed", "Second factor removed"),
 	spec(EventMFACodesGenerated, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "recovery_codes_generated", "Recovery codes generated"),
 	spec(EventMFACodesReplaced, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "recovery_codes_replaced", "Recovery codes replaced"),
+	spec(EventMFAReset, FamilySecurity, KindOutcome, ResultSucceeded, SeverityWarning, VisibilitySummary, "mfa_reset", "Second factors reset by an administrator"),
 
 	// Password.
 	spec(EventPassChanged, FamilySecurity, KindOutcome, ResultSucceeded, SeverityInfo, VisibilitySummary, "password_changed", "Password changed"),

@@ -104,7 +104,9 @@ func (m *Manager) Recent(c Current) bool { return m.now().Before(c.RecentAuthUnt
 
 // needsMFA reports whether a person must use MFA to sign in with a password.
 // SSO relies on the provider's MFA.
-func needsMFA(user store.User) bool { return user.Role == store.RoleAdmin || user.CanApprove }
+func needsMFA(user store.User) bool {
+	return user.Role == store.RoleAdmin || user.CanApprove || user.MustEnrolMFA
+}
 
 // NeedsMFA reports whether a person must use a second factor to sign in with a
 // password: an Instance administrator, or anyone who can approve changes.

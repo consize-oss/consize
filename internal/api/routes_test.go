@@ -58,6 +58,7 @@ var routePermissions = []string{
 	"GET /api/users/{id}/sessions access.manage",
 	"DELETE /api/users/{id}/sessions/{id} access.manage recent",
 	"POST /api/users/{id}/revoke-sessions access.manage recent",
+	"POST /api/users/{id}/reset-mfa access.manage recent",
 	"POST /api/users/{id}/password-reset access.manage recent",
 	"DELETE /api/users/{id}/password-reset access.manage recent",
 	"GET /api/service-credentials access.manage",

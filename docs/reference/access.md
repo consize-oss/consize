@@ -270,6 +270,24 @@ Without `public_url` the link is a path to put after your Consize address.
 
 While password sign-in is turned off, no link can be created or used.
 
+### Resetting lost two-factor authentication
+
+When someone has lost their authenticator and recovery codes, an administrator
+confirms who they are by another route and resets their factors, giving a
+reason. This removes every factor and recovery code and ends every session. The
+person must set up a factor at their next sign-in, even if their role does not
+require one. Nobody can reset their own, and for 24 hours the person cannot
+approve that administrator's change requests.
+
+Until they enrol, their password is the only thing protecting the account. If
+the password may also be known to someone else, reset it too.
+
+### Security notices
+
+When [email](configuration.md#email) is configured and a person's address is
+verified, Consize tells them that a reset link was created for them, that their
+password was reset, or that their factors were reset. Notices contain no link.
+
 ### Address settings
 
 | Setting | Use |

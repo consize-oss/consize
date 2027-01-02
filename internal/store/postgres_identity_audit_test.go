@@ -324,6 +324,12 @@ func TestPostgresIdentityChangesRecordOneEventEach(t *testing.T) {
 	if onlyEvent(t, st, audit.EventUserEnabled).Details["target_user_id"] != accepted.ID {
 		t.Fatal("enable event names the wrong person")
 	}
+	if err := st.ResetMFA(ctx, MFAReset{UserID: accepted.ID, ResetBy: admin.ID, Reason: "lost the phone"}); err != nil {
+		t.Fatal(err)
+	}
+	if onlyEvent(t, st, audit.EventMFAReset).Details["target_user_id"] != accepted.ID {
+		t.Fatal("reset event names the wrong person")
+	}
 
 	// Reaching an attempt limit, and clearing it.
 	limits, err := limit.New(limit.Config{})

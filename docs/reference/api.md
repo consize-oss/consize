@@ -76,6 +76,7 @@ checked, so enable authentication even on loopback.
 | GET | `/api/users/{user_id}/sessions` | `access.manage` | A person's live sessions |
 | DELETE | `/api/users/{user_id}/sessions/{session_id}` | `access.manage` | End one of them; needs a recent confirmation |
 | POST | `/api/users/{user_id}/revoke-sessions` | `access.manage` | End all of them; needs a recent confirmation |
+| POST | `/api/users/{user_id}/reset-mfa` | `access.manage` | Remove second factors and make the person enrol again; needs a recent confirmation |
 | POST | `/api/users/{user_id}/password-reset` | `access.manage` | Create a one-time reset link; needs a recent confirmation |
 | DELETE | `/api/users/{user_id}/password-reset` | `access.manage` | Cancel unused reset links; needs a recent confirmation |
 | POST | `/api/auth/sso/start` | public | Start single sign-on |

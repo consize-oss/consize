@@ -24,7 +24,7 @@ type identityQuerier interface {
 }
 
 const (
-	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at`
+	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at, mfa_enrolment_required`
 	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at`
 	sessionColumns   = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
 	singleUseColumns = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
@@ -108,7 +108,7 @@ func newUUID() (string, error) {
 
 func scanUser(row pgx.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Username, &u.UsernameNormalized, &u.Email, &u.EmailNormalized, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.CanApprove, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.DisabledAt)
+	err := row.Scan(&u.ID, &u.Username, &u.UsernameNormalized, &u.Email, &u.EmailNormalized, &u.EmailVerifiedAt, &u.DisplayName, &u.Role, &u.CanApprove, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.DisabledAt, &u.MustEnrolMFA)
 	return u, err
 }
 

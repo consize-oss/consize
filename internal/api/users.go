@@ -437,6 +437,41 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, c caller)
 
 // handleResetLink makes or cancels a one-time link an administrator hands to a
 // person who lost their password. The link is returned once and never stored.
+// decodeReason reads why an administrator is resetting someone's credential.
+func decodeReason(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeAccess(w, r, &in) {
+		return "", false
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" || !utf8.ValidString(reason) || len(reason) > maxReasonLength || strings.ContainsRune(reason, 0) {
+		invalidField(w, "reason", "say why, in up to 500 bytes")
+		return "", false
+	}
+	return reason, true
+}
+
+func (s *Server) handleResetMFA(w http.ResponseWriter, r *http.Request, c caller) {
+	id, ok := s.otherUser(w, r, c)
+	if !ok {
+		return
+	}
+	reason, ok := decodeReason(w, r)
+	if !ok {
+		return
+	}
+	if err := s.directory.ResetMFA(r.Context(), store.MFAReset{UserID: id, ResetBy: c.identity.Subject, Reason: reason}); err != nil {
+		refuseDirectory(w, "mfa reset", err)
+		return
+	}
+	s.notify(r.Context(), id, "Your two-factor authentication was reset",
+		"An administrator removed the second factors and recovery codes on your Consize account and signed you out.",
+		"You will set up a new factor the next time you sign in.")
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleResetLink(w http.ResponseWriter, r *http.Request, c caller) {
 	id, ok := s.otherUser(w, r, c)
 	if !ok {
@@ -450,15 +485,8 @@ func (s *Server) handleResetLink(w http.ResponseWriter, r *http.Request, c calle
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	var in struct {
-		Reason string `json:"reason"`
-	}
-	if !decodeAccess(w, r, &in) {
-		return
-	}
-	reason := strings.TrimSpace(in.Reason)
-	if reason == "" || !utf8.ValidString(reason) || len(reason) > maxReasonLength || strings.ContainsRune(reason, 0) {
-		invalidField(w, "reason", "say why, in up to 500 bytes")
+	reason, ok := decodeReason(w, r)
+	if !ok {
 		return
 	}
 	instance, err := s.identities.GetIdentityInstance(r.Context())
@@ -485,6 +513,9 @@ func (s *Server) handleResetLink(w http.ResponseWriter, r *http.Request, c calle
 	}
 	// The token is in the fragment, which browsers do not send to servers or
 	// in a referrer.
+	s.notify(r.Context(), id, "A password reset link was created",
+		"An administrator created a link that can set a new password on your Consize account.",
+		"Your password has not changed. The administrator will pass the link to you.")
 	writeJSON(w, http.StatusCreated, struct {
 		URL       string    `json:"url"`
 		ExpiresAt time.Time `json:"expires_at"`
@@ -551,5 +582,7 @@ func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Requ
 		refuseDirectory(w, "password reset", err)
 		return
 	}
+	s.notify(ctx, user.ID, "Your password was reset",
+		"The password on your Consize account was set with a reset link, and every session was ended.")
 	w.WriteHeader(http.StatusNoContent)
 }

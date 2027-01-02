@@ -44,3 +44,18 @@ CREATE TABLE credential_resets (
     reset_at timestamptz NOT NULL
 );
 CREATE INDEX credential_resets_user ON credential_resets(user_id, reset_at);
+
+-- Set when an administrator resets someone's factors, so they must enrol again
+-- whatever their role. Confirming a factor clears it.
+ALTER TABLE users ADD COLUMN mfa_enrolment_required boolean NOT NULL DEFAULT false;
+
+CREATE FUNCTION mfa_factors_satisfy_enrolment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.confirmed_at IS NOT NULL THEN
+        UPDATE users SET mfa_enrolment_required = false WHERE id = NEW.user_id AND mfa_enrolment_required;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER mfa_factors_satisfy_enrolment AFTER INSERT OR UPDATE OF confirmed_at ON mfa_factors
+FOR EACH ROW EXECUTE FUNCTION mfa_factors_satisfy_enrolment();

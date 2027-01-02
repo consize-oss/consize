@@ -118,6 +118,8 @@ type User struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	UpdatedAt          time.Time  `json:"updated_at"`
 	DisabledAt         *time.Time `json:"disabled_at,omitempty"`
+	// MustEnrolMFA is set after an administrator resets the person's factors.
+	MustEnrolMFA bool `json:"-"`
 }
 
 type NewUser struct {

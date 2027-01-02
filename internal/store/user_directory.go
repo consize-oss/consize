@@ -74,6 +74,13 @@ type SessionCursor struct {
 }
 
 // ResetLink is the stored half of a password-reset link.
+// MFAReset is an administrator's removal of someone's second factors.
+type MFAReset struct {
+	UserID  string
+	ResetBy string
+	Reason  string
+}
+
 type ResetLink struct {
 	UserID    string
 	CreatedBy string
@@ -84,8 +91,8 @@ type ResetLink struct {
 type UserDirectory interface {
 	ListDirectory(ctx context.Context, query UserQuery) (users []DirectoryUser, more bool, err error)
 	GetDirectoryUser(ctx context.Context, id string) (DirectoryUser, error)
-	// ChangeUserAccess revokes the person's sessions when it adds access, and
-	// withdraws what they issued or approved when it removes it.
+	// ChangeUserAccess withdraws what the person issued or approved when it
+	// removes access. Their next request is checked against the new access.
 	ChangeUserAccess(ctx context.Context, id string, change AccessChange) error
 	DisableUser(ctx context.Context, id string) (User, error)
 	// EnableUser restores sign-in. Earlier sessions stay revoked.
@@ -97,6 +104,10 @@ type UserDirectory interface {
 	RevokeUserSession(ctx context.Context, userID, sessionID, reason string) error
 	RevokeOtherSessions(ctx context.Context, userID, keepID, reason string) (int, error)
 	RevokeUserSessions(ctx context.Context, userID, reason string) (int, error)
+
+	// ResetMFA removes a person's factors and recovery codes, ends their
+	// sessions and makes them enrol again at their next sign-in.
+	ResetMFA(ctx context.Context, reset MFAReset) error
 
 	// CreateResetLink cancels earlier unused links and returns when this one
 	// expires. It changes neither the password nor any session.

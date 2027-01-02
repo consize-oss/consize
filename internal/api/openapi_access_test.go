@@ -373,6 +373,7 @@ var accessTable = []string{
 	"disableUser access.manage!",
 	"enableUser access.manage!",
 	"revokeUserSessions access.manage!",
+	"resetUserMfa access.manage!",
 	"listUserSessions access.manage",
 	"revokeUserSession access.manage!",
 	"createPasswordResetLink access.manage!",

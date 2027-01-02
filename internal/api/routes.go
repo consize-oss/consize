@@ -132,6 +132,7 @@ func (s *Server) routes() []route {
 		{pattern: "/api/users/{user_id}/sessions", needs: get(access), person: s.handleUserSessions, signedIn: true},
 		{pattern: "/api/users/{user_id}/sessions/{session_id}", needs: needs{http.MethodDelete: access}, person: s.handleRevokeUserSession, signedIn: true, recent: []string{http.MethodDelete}},
 		{pattern: "/api/users/{user_id}/revoke-sessions", needs: post(access), person: s.handleRevokeUserSessions, signedIn: true, recent: []string{http.MethodPost}},
+		{pattern: "/api/users/{user_id}/reset-mfa", needs: post(access), person: s.handleResetMFA, signedIn: true, recent: []string{http.MethodPost}},
 		{pattern: "/api/users/{user_id}/password-reset", needs: needs{http.MethodPost: access, http.MethodDelete: access}, person: s.handleResetLink, signedIn: true, recent: []string{http.MethodPost, http.MethodDelete}},
 		{pattern: "/api/service-credentials", needs: needs{http.MethodGet: access, http.MethodPost: access}, signedIn: true, recent: []string{http.MethodPost}, handler: s.handleServiceCredentials},
 		{pattern: "/api/service-credentials/{id}/rotate", needs: post(access), signedIn: true, recent: []string{http.MethodPost}, handler: write(s.handleRotateServiceCredential)},

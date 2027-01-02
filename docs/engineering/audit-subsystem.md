@@ -122,6 +122,7 @@ Everyone else receives the same events without those details, and without those 
 | `mfa.factor_removed` | security | identity store |
 | `mfa.recovery_codes_generated` | security | identity store |
 | `mfa.recovery_codes_replaced` | security | identity store |
+| `mfa.reset` | security | identity store |
 | `password.changed` | security | identity store |
 | `password.reset_requested` | security | identity store |
 | `password.reset_completed` | security | identity store |

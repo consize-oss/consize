@@ -41,7 +41,7 @@ func TestOpenAPITracksImplementedRoutes(t *testing.T) {
 		"DELETE /api/account/sessions/{session_id}", "POST /api/account/revoke-other-sessions",
 		"GET /api/users", "GET /api/users/{user_id}", "PATCH /api/users/{user_id}", "POST /api/users/{user_id}/disable",
 		"POST /api/users/{user_id}/enable", "GET /api/users/{user_id}/sessions", "DELETE /api/users/{user_id}/sessions/{session_id}",
-		"POST /api/users/{user_id}/revoke-sessions", "POST /api/users/{user_id}/password-reset", "DELETE /api/users/{user_id}/password-reset",
+		"POST /api/users/{user_id}/revoke-sessions", "POST /api/users/{user_id}/password-reset", "POST /api/users/{user_id}/reset-mfa", "DELETE /api/users/{user_id}/password-reset",
 		"GET /api/service-credentials", "POST /api/service-credentials", "POST /api/service-credentials/{credential_id}/rotate", "POST /api/service-credentials/{credential_id}/revoke",
 		"GET /api/auth/mfa/factors", "POST /api/auth/mfa/totp", "POST /api/auth/mfa/totp/confirm", "PATCH /api/auth/mfa/factors/{factor_id}",
 		"DELETE /api/auth/mfa/factors/{factor_id}", "POST /api/auth/mfa/recovery-codes", "POST /api/auth/mfa/challenge", "POST /api/auth/mfa/recovery",
