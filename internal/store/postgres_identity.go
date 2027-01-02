@@ -25,7 +25,7 @@ type identityQuerier interface {
 
 const (
 	userColumns      = `id::text, username, username_normalized, email, email_normalized, email_verified_at, display_name, role, can_approve, status, created_at, updated_at, disabled_at`
-	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at`
+	factorColumns    = `id::text, user_id::text, type, label, credential_id, public_key, sign_count, confirmed_at, last_used_at, created_at, relying_party, transports, backup_eligible, backed_up`
 	sessionColumns   = `id::text, user_id::text, auth_method, mfa_state, created_at, last_seen_at, idle_expires_at, absolute_expires_at, last_strong_auth_at, revoked_at, COALESCE(revoked_reason, '')`
 	singleUseColumns = `id::text, purpose, COALESCE(user_id::text, ''), created_at, expires_at, used_at, revoked_at`
 	// inviteColumns reads an invitation aliased as i. The last value is whether
@@ -121,7 +121,7 @@ func scanUser(row pgx.Row) (User, error) {
 func scanFactor(row pgx.Row) (MFAFactor, error) {
 	var f MFAFactor
 	var count int64
-	err := row.Scan(&f.ID, &f.UserID, &f.Type, &f.Label, &f.CredentialID, &f.PublicKey, &count, &f.ConfirmedAt, &f.LastUsedAt, &f.CreatedAt)
+	err := row.Scan(&f.ID, &f.UserID, &f.Type, &f.Label, &f.CredentialID, &f.PublicKey, &count, &f.ConfirmedAt, &f.LastUsedAt, &f.CreatedAt, &f.RelyingParty, &f.Transports, &f.BackupEligible, &f.BackedUp)
 	f.SignCount = uint32(count)
 	return f, err
 }
@@ -966,6 +966,9 @@ func (p *Postgres) PurgeExpiredIdentity(ctx context.Context, before time.Time) (
 		// not kept for the longer retention of the records above.
 		enrolments, err := tx.Exec(ctx, `DELETE FROM mfa_factors WHERE confirmed_at IS NULL AND created_at < $1`, p.identityNow().Add(-EnrolmentLifetime))
 		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM passkey_challenges WHERE expires_at <= $1`, p.identityNow()); err != nil {
 			return err
 		}
 		sessions, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE absolute_expires_at < $1 OR idle_expires_at < $1 OR revoked_at < $1`, before)
