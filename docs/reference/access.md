@@ -184,6 +184,48 @@ without what was typed.
 How passwords are stored is in
 [Password hashing](../engineering/password-hashing.md).
 
+### Recovering a locked-out administrator
+
+If an administrator has lost their password, authenticator and recovery codes,
+or the identity provider is down and local sign-in is off, the person who runs
+Consize can restore that one account. Run this where Consize runs, with the same
+database settings and `CONSIZE_IDENTITY_SECRET_KEY` as the server:
+
+```sh
+consize recover-administrator -dry-run -reason "phone lost" -reset-password -clear-mfa sam
+consize recover-administrator -reason "phone lost" -confirm "recover sam" -reset-password -clear-mfa sam
+```
+
+It ends the person's sessions and recovery codes, and can print a one-time value
+that sets a new password (30 minutes, once), remove second factors, turn the
+account back on, or allow local sign-in for that person for a few hours. The
+person must set up a second factor again before anything opens. Every run is in
+the audit history, and every administrator sees a notice at next sign-in. Full
+details: [Administrator recovery](../engineering/administrator-recovery.md).
+
+### Email links and notices
+
+These need email to be set up, and links need an HTTPS
+`auth.public_url`. With email off, the operations answer
+`feature_not_configured` and nothing is sent.
+
+A new or changed address is sent a verification link, and a signed-in person
+can ask for another. A link works once, only for the address it was sent to:
+60 minutes for verification, 30 for a password reset. Opening it changes
+nothing; the page must post it back. Neither link signs anyone in.
+
+A reset goes only to the verified address of an active account that has a
+password, and every request gets the same answer. It ends every session and
+leaves MFA as it is. A single sign-on account cannot gain a password this way.
+An address the provider's signed token reports as verified counts as verified
+when it is the account's own.
+
+A verified address is told when its password is changed or reset, an MFA method
+is added or removed, recovery codes are used or replaced, the role or approval
+permission changes, the account is disabled, an operator recovers it, or the
+address changes. A notice holds no link, and a mail failure never undoes the
+change. A notice not queued within a day is dropped.
+
 ### Attempt limits
 
 Wrong passwords and setup tokens are followed by a wait, which doubles each time.

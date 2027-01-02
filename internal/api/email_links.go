@@ -12,7 +12,6 @@ import (
 
 	"github.com/consize-oss/consize/internal/audit"
 	"github.com/consize-oss/consize/internal/email"
-	"github.com/consize-oss/consize/internal/password"
 	"github.com/consize-oss/consize/internal/store"
 )
 
@@ -210,69 +209,5 @@ func (s *Server) handleVerifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	try.succeeded()
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) handleResetComplete(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if s.emailLinks == nil || s.sessions == nil {
-		refuseBadLink.write(w)
-		return
-	}
-	var in struct {
-		Token string `json:"token"`
-		New   string `json:"new_password"`
-	}
-	if !s.decodePublic(w, r, &in) {
-		return
-	}
-	if in.New == "" {
-		refuseInvalidRequest.write(w)
-		return
-	}
-	ctx := audit.WithOrigin(r.Context(), s.requestOrigin(r))
-	fail := func(err error) {
-		slog.Error("password reset unavailable", "error", err)
-		refuseUnavailable.write(w)
-	}
-	instance, err := s.identities.GetIdentityInstance(ctx)
-	if err != nil {
-		fail(err)
-		return
-	}
-	if !instance.LocalSignInEnabled {
-		refuseNoLocalSignIn.write(w)
-		return
-	}
-	user, hash, try, ok := s.openLink(w, r, store.PurposeReset, in.Token)
-	if !ok {
-		return
-	}
-	if problem := password.Check(in.New, user.Username, user.Email); problem != "" {
-		// The link is good, so nothing was guessed.
-		try.dropped()
-		writeViolations(w, violation{Field: "new_password", Message: problem})
-		return
-	}
-	hashed, err := s.hasher.Hash(ctx, in.New)
-	if err != nil {
-		try.dropped()
-		fail(err)
-		return
-	}
-	user, err = s.emailLinks.ResetPasswordWithLink(ctx, hash, hashed)
-	if err != nil {
-		s.refuseLink(w, try, err)
-		return
-	}
-	try.succeeded()
-	// The password has changed whether or not the notice can be sent.
-	if err := s.mailer.Queue(context.WithoutCancel(ctx), "reset-done-"+hex.EncodeToString(hash[:16]), "security_notice", user.Email, email.Content{
-		Subject:    "Your password was reset",
-		Lines:      []string{"The password of your Consize account was reset, and you were signed out everywhere."},
-		Unexpected: "If this was not you, tell your Consize administrator now.",
-	}); err != nil && !errors.Is(err, email.ErrNotConfigured) {
-		slog.Error("password reset notice not queued", "error", err)
-	}
 	w.WriteHeader(http.StatusNoContent)
 }

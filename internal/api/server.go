@@ -259,6 +259,9 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	if s.mailer != nil {
 		workers = append(workers, s.mailer.Run)
+		if s.emailLinks != nil {
+			workers = append(workers, s.runAccountMail)
+		}
 	}
 	workerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

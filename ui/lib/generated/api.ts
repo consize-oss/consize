@@ -1020,6 +1020,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/notices/{notice_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a notice
+         * @description Hides one administrator notice from the signed-in Instance administrator. Dismissing one that is already dismissed succeeds. A person who is not an administrator, and an unknown notice, get not_found.
+         */
+        post: operations["dismissNotice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/session": {
         parameters: {
             query?: never;
@@ -1355,7 +1375,7 @@ export interface paths {
         put?: never;
         /**
          * Set a new password from a reset link
-         * @description Sets the password, ends every session and cancels other reset links of the account, then sends a notice. It does not sign the person in, and MFA is still required. The link works once, for 30 minutes.
+         * @description Spends a one-time reset value, sets the new password and revokes every session and other reset value of the account. It gives no session: sign in next, and the second factor is still required, or must be set up. The value comes from the operator recovery command or from the emailed request. An emailed value works only for the address it was sent to. The value stays counted against the address and the value until it proves valid.
          */
         post: operations["completePasswordReset"];
         delete?: never;
@@ -3759,6 +3779,18 @@ export interface components {
             absolute_expires_at?: string;
             /** Format: date-time */
             recent_auth_expires_at?: string;
+            /** @description Only for Instance administrators, in the active state: what an operator did to an account with the local recovery command, until each notice is dismissed. */
+            notices?: components["schemas"]["AdministratorNotice"][];
+        };
+        AdministratorNotice: {
+            id: string;
+            /** @enum {string} */
+            kind: "administrator_recovery";
+            /** @description The username of the restored account. */
+            account: string;
+            actions: ("reset_password" | "clear_mfa" | "re_enable" | "local_sign_in" | "promote")[];
+            /** Format: date-time */
+            created_at: string;
         };
         SignInRequest: {
             identifier: string;
@@ -6362,6 +6394,81 @@ export interface operations {
             };
             /** @description csrf_failed */
             403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description rate_limited */
+            429: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    "Retry-After": components["headers"]["RetryAfter"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description unavailable */
+            503: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+        };
+    };
+    dismissNotice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Copy of the consize_csrf cookie, which the server binds to the session. Required on every state-changing request that uses the session cookie. The server also refuses a foreign Origin. */
+                "X-Consize-CSRF": components["parameters"]["CsrfHeader"];
+            };
+            path: {
+                notice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done. */
+            204: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description not_signed_in or session_expired */
+            401: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description csrf_failed or mfa_required or mfa_enrolment_required */
+            403: {
+                headers: {
+                    "X-Request-ID": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessError"];
+                };
+            };
+            /** @description not_found */
+            404: {
                 headers: {
                     "X-Request-ID": components["headers"]["RequestId"];
                     [name: string]: unknown;

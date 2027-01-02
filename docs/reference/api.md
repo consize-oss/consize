@@ -49,6 +49,8 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/setup` | public | Create the first administrator |
 | POST | `/api/auth/sign-in` | public | Sign in with a password |
 | POST | `/api/auth/reauthenticate` | signed in | Confirm your identity before a sensitive change |
+| POST | `/api/auth/password-reset/complete` | public | Set a new password from a one-time reset value; gives no session |
+| POST | `/api/auth/notices/{notice_id}/dismiss` | signed in | Dismiss an administrator notice |
 | POST | `/api/account/password` | signed in | Change your password; needs a recent confirmation |
 | GET | `/api/service-credentials` | `access.manage` | List service credentials; a signed-in administrator only |
 | POST | `/api/service-credentials` | `access.manage` | Create a service credential; needs a recent confirmation |
@@ -65,7 +67,6 @@ checked, so enable authentication even on loopback.
 | POST | `/api/auth/sign-out` | any session | End the browser session |
 | POST | `/api/auth/email/verify` | public | Verify an address from its link |
 | POST | `/api/auth/password-reset/request` | public | Email a password reset link |
-| POST | `/api/auth/password-reset/complete` | public | Set a new password from a reset link |
 | POST | `/api/account/email/verification` | signed in | Email yourself a verification link |
 | POST | `/api/auth/sso/start` | public | Start single sign-on |
 | GET | `/api/auth/sso/callback` | public | Finish a sign-in or an administrator's test sign-in |

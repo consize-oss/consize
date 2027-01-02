@@ -366,8 +366,9 @@ func RestrictedTypes() []string {
 	return out
 }
 
-// Restricted details that only Instance administrators see.
-var restrictedDetails = []string{"source_address", "browser"}
+// Restricted details that only Instance administrators see. The operator and
+// the written reason of a recovery can name people and incidents.
+var restrictedDetails = []string{"source_address", "browser", "operator", "recovery_reason"}
 
 // Restrict returns the events a reader may see. An Instance administrator sees
 // everything. Anyone else loses the source address and browser of every event,

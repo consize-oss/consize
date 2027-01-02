@@ -26,8 +26,10 @@ type EmailLinkStore interface {
 	// VerifyEmailWithLink uses a verification link and marks the address it
 	// was sent to as verified.
 	VerifyEmailWithLink(ctx context.Context, hash []byte) error
-	// ResetPasswordWithLink uses a reset link, stores the password, ends every
-	// session and cancels other reset links, or does none of it. Second factors
-	// are left as they are.
-	ResetPasswordWithLink(ctx context.Context, hash []byte, passwordHash string) (User, error)
+	// VerifyEmailFromProvider marks the account's address verified, if it is
+	// the one a validated sign-in token says its provider verified.
+	VerifyEmailFromProvider(ctx context.Context, userID, address string) error
+	// SendAccountMail passes the oldest message an account change owes to
+	// send, and reports whether there may be more.
+	SendAccountMail(ctx context.Context, send func(context.Context, AccountMail) error) (bool, error)
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -76,9 +77,114 @@ func TestPostgresEmailLinksStopWorking(t *testing.T) {
 	if _, err := st.pool.Exec(ctx, `DELETE FROM password_credentials WHERE user_id = $1`, user.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.ResetPasswordWithLink(ctx, reset, stored); !errors.Is(err, ErrLinkInvalid) {
+	if _, err := st.CompletePasswordReset(ctx, reset, stored); !errors.Is(err, ErrSingleUseInvalid) {
 		t.Errorf("gave an account a password: %v", err)
 	}
 	// The failed reset left nothing half done.
 	want("after a failed reset", PurposeReset, reset, nil)
+	if err := st.SetPasswordHash(ctx, user.ID, stored); err != nil {
+		t.Fatal(err)
+	}
+	setAddress("moved@example.com")
+	if _, err := st.CompletePasswordReset(ctx, reset, stored); !errors.Is(err, ErrSingleUseInvalid) {
+		t.Errorf("reset with a link sent to an old address: %v", err)
+	}
+	if _, err := st.pool.Exec(ctx, `UPDATE users SET email_verified_at = now() WHERE id = $1`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Anyone can ask for a reset, so asking must not cancel the operator's.
+	operator, _ := identityTestToken(t, st, PurposeReset, user.ID, time.Hour)
+	issue(PurposeReset)
+	if _, err := st.CompletePasswordReset(ctx, operator, stored); err != nil {
+		t.Errorf("the operator's link after an emailed request: %v", err)
+	}
+}
+
+func TestPostgresAccountChangesOweMail(t *testing.T) {
+	st := identityTestStore(t)
+	ctx := context.Background()
+	identityTestUser(t, st, "root", RoleAdmin)
+	user := identityTestUser(t, st, "sam", RoleViewer)
+	drain := func() []string {
+		t.Helper()
+		var got []string
+		for {
+			more, err := st.SendAccountMail(ctx, func(_ context.Context, m AccountMail) error {
+				if m.UserID == user.ID {
+					got = append(got, m.Kind+" "+m.Recipient)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				slices.Sort(got)
+				return got
+			}
+		}
+	}
+	want := func(what string, messages ...string) {
+		t.Helper()
+		if got := drain(); !slices.Equal(got, messages) {
+			t.Errorf("%s: %q, want %q", what, got, messages)
+		}
+	}
+	want("a new account", "verification sam@example.com")
+
+	// An unverified address is told nothing about the account.
+	if _, err := st.UpdateUserAccess(ctx, user.ID, RoleAdmin, false); err != nil {
+		t.Fatal(err)
+	}
+	want("a change before verification")
+	if _, err := st.MarkEmailVerified(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateUserAccess(ctx, user.ID, RoleViewer, true); err != nil {
+		t.Fatal(err)
+	}
+	want("role and approval", "user.approval_permission_changed sam@example.com", "user.role_changed sam@example.com")
+
+	// The old and the new address both hear of a change, and the new one is
+	// not verified.
+	if _, err := st.pool.Exec(ctx, `UPDATE users SET email = 'new@example.com', email_normalized = 'new@example.com' WHERE id = $1`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("a new address", "email.changed new@example.com", "email.changed sam@example.com", "verification new@example.com")
+	if changed, err := st.GetUser(ctx, user.ID); err != nil || changed.EmailVerifiedAt != nil {
+		t.Fatalf("the new address counts as verified: %+v %v", changed, err)
+	}
+
+	// A provider verifies only the address the account has.
+	if err := st.VerifyEmailFromProvider(ctx, user.ID, "sam@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if other, _ := st.GetUser(ctx, user.ID); other.EmailVerifiedAt != nil {
+		t.Fatal("another address verified this one")
+	}
+	if err := st.VerifyEmailFromProvider(ctx, user.ID, "new@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DisableUser(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DisableUser(ctx, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("disabled twice", "user.disabled new@example.com")
+
+	// A message that cannot be queued waits, and does not block the next.
+	identityTestUser(t, st, "kim", RoleViewer)
+	more, err := st.SendAccountMail(ctx, func(context.Context, AccountMail) error { return errors.New("mail is down") })
+	if !more || err == nil {
+		t.Fatalf("%v %v", more, err)
+	}
+	if more, err = st.SendAccountMail(ctx, func(context.Context, AccountMail) error { return nil }); more || err != nil {
+		t.Fatalf("retried at once: %v %v", more, err)
+	}
+	var waiting int
+	if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM account_mail`).Scan(&waiting); err != nil || waiting != 1 {
+		t.Fatalf("%d %v", waiting, err)
+	}
 }

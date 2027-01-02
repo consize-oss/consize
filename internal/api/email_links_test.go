@@ -48,6 +48,17 @@ func mailText(t *testing.T, data string) string {
 	return string(raw)
 }
 
+// slowFind holds up the account lookup until released.
+type slowFind struct {
+	store.IdentityStore
+	release chan struct{}
+}
+
+func (f slowFind) FindUser(ctx context.Context, identifier string) (store.User, error) {
+	<-f.release
+	return f.IdentityStore.FindUser(ctx, identifier)
+}
+
 func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	s, st := postgresServer(t)()
 	t.Cleanup(func() { st.Close() })
@@ -113,6 +124,9 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Creating the account with email on sends its first verification link.
+	nextLink("verify-email")
+
 	// An unverified address gets no reset link, and neither does anyone unknown.
 	for _, identifier := range []string{"sam", "sam@example.com", "nobody"} {
 		if w := askReset(identifier); w.Code != 202 || w.Body.Len() != 0 {
@@ -120,7 +134,7 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 		}
 	}
 	time.Sleep(200 * time.Millisecond)
-	if got := server.Received(); len(got) != 0 {
+	if got := server.Received(); len(got) != read {
 		t.Fatalf("sent to an unverified address: %+v", got)
 	}
 
@@ -143,7 +157,7 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	if w := do(sendJSON("/api/auth/email/verify", "", map[string]string{"token": second}, "Origin", "https://elsewhere.example")); w.Code != 403 {
 		t.Fatalf("another origin: %d", w.Code)
 	}
-	if w := post("/api/auth/password-reset/complete", map[string]string{"token": second, "new_password": next}); w.Code != 400 {
+	if w := post("/api/auth/password-reset/complete", map[string]string{"token": second, "password": next}); w.Code != 400 {
 		t.Fatalf("a verification link reset a password: %d %s", w.Code, w.Body)
 	}
 	if w := verify(second); w.Code != 204 || len(w.Result().Cookies()) != 0 {
@@ -161,7 +175,7 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	}
 	link := nextLink("reset-password")
 	complete := func(token, phrase string) *httptest.ResponseRecorder {
-		return post("/api/auth/password-reset/complete", map[string]string{"token": token, "new_password": phrase})
+		return post("/api/auth/password-reset/complete", map[string]string{"token": token, "password": phrase})
 	}
 	if w := complete(link, "short"); w.Code != 422 {
 		t.Fatalf("weak password: %d %s", w.Code, w.Body)
@@ -178,7 +192,7 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 	for _, code := range codes {
 		if code == 204 {
 			wins++
-		} else if code != 410 && code != 429 {
+		} else if code != 400 && code != 429 {
 			t.Fatalf("codes %v", codes)
 		}
 	}
@@ -201,9 +215,31 @@ func TestPostgresEmailVerificationAndPasswordReset(t *testing.T) {
 			t.Fatalf("%q: %v %v", phrase, ok, err)
 		}
 	}
-	if w := do(signInRequest("sam", next)); w.Code != 200 {
+	// The factor is still asked for: a reset does not get past MFA.
+	if w := do(signInRequest("sam", next)); w.Code != 200 || !strings.Contains(w.Body.String(), "mfa") {
 		t.Fatalf("sign in with the new password: %d %s", w.Code, w.Body)
 	}
+
+	// The response does not wait for the account to be looked up, so its time
+	// says nothing about whether there is one.
+	identities, release := s.identities, make(chan struct{})
+	s.identities = slowFind{identities, release}
+	answered := make(chan int, 1)
+	go func() {
+		answered <- post("/api/auth/password-reset/request", map[string]string{"identifier": "sam"}).Code
+	}()
+	select {
+	case code := <-answered:
+		if code != 202 {
+			t.Fatalf("%d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the response waited for the account lookup")
+	}
+	close(release)
+	s.background.Wait()
+	s.identities = identities
+	nextLink("reset-password")
 
 	// A link stops working when the account is disabled.
 	if w := askReset("sam"); w.Code != 202 {

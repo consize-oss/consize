@@ -64,6 +64,8 @@ func run(ctx context.Context, args []string) (resultErr error) {
 		return runClearLimit(ctx, args[1:])
 	case "setup-token":
 		return runSetupToken(ctx, args[1:])
+	case "recover-administrator":
+		return runRecoverAdministrator(ctx, args[1:])
 	case "storage":
 		return runStorage(ctx, args[1:])
 	case "discover":
@@ -375,7 +377,7 @@ func foundation(ctx context.Context, path string) (store.RuntimeStore, *plugin.M
 }
 
 func usage() error {
-	return fmt.Errorf("usage: consize <init|doctor|up|down|status|logs|first-run|discover|plugins|health|metrics|recommend|plan|execute|run|serve|setup-token|clear-sign-in-limit|storage> [flags]")
+	return fmt.Errorf("usage: consize <init|doctor|up|down|status|logs|first-run|discover|plugins|health|metrics|recommend|plan|execute|run|serve|setup-token|recover-administrator|clear-sign-in-limit|storage> [flags]")
 }
 
 const defaultStorageOperationTimeout = 30 * time.Second

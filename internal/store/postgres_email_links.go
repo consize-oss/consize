@@ -40,8 +40,10 @@ func (p *Postgres) IssueEmailLink(ctx context.Context, purpose, userID string, h
 			}
 		}
 		now := p.identityNow()
+		// Only emailed links are replaced. Anyone can ask for one, so asking
+		// must not cancel a link the operator's recovery command issued.
 		if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $3
-			WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL AND revoked_at IS NULL`, userID, purpose, now); err != nil {
+			WHERE user_id = $1 AND purpose = $2 AND email_normalized IS NOT NULL AND used_at IS NULL AND revoked_at IS NULL`, userID, purpose, now); err != nil {
 			return err
 		}
 		if token, err = insertToken(ctx, tx, NewOneTimeToken{Purpose: purpose, Hash: hash, UserID: userID, ExpiresAt: now.Add(lifetime)}, now); err != nil {
@@ -128,40 +130,4 @@ func (p *Postgres) VerifyEmailWithLink(ctx context.Context, hash []byte) error {
 		}
 		return p.recordIdentity(actedBy(ctx, user.ID), tx, audit.EventEmailVerified, "", map[string]any{"target_user_id": user.ID})
 	})
-}
-
-func (p *Postgres) ResetPasswordWithLink(ctx context.Context, hash []byte, passwordHash string) (User, error) {
-	if err := validatePasswordHash(passwordHash); err != nil {
-		return User{}, err
-	}
-	var user User
-	ctx = withCorrelation(ctx)
-	err := p.identityTx(ctx, "reset password", func(tx pgx.Tx) error {
-		var err error
-		if user, err = p.useLink(ctx, tx, PurposeReset, hash); err != nil {
-			return err
-		}
-		now := p.identityNow()
-		// Credential, sessions, tokens: the order a password change takes them.
-		// The time moves forward, so a sign-in checked against the old password
-		// cannot start. A person without a password gains none here.
-		tag, err := tx.Exec(ctx, `UPDATE password_credentials SET hash = $2, changed_at = GREATEST($3, changed_at + interval '1 microsecond') WHERE user_id = $1`, user.ID, passwordHash, now)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrLinkInvalid
-		}
-		if _, err := tx.Exec(ctx, `UPDATE auth_sessions SET revoked_at = $2, revoked_reason = 'password_reset' WHERE user_id = $1 AND revoked_at IS NULL`, user.ID, now); err != nil {
-			return err
-		}
-		if _, err := consumeToken(ctx, tx, PurposeReset, hash, now); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE one_time_tokens SET revoked_at = $2 WHERE user_id = $1 AND purpose = $3 AND used_at IS NULL AND revoked_at IS NULL`, user.ID, now, PurposeReset); err != nil {
-			return err
-		}
-		return p.recordIdentity(actedBy(ctx, user.ID), tx, audit.EventPassResetDone, "", map[string]any{"target_user_id": user.ID})
-	})
-	return user, err
 }
